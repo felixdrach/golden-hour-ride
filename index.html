@@ -1478,6 +1478,19 @@ if (real && real.osm.buildings.length) {
     });
     for (const m of [rails, posts]) { m.count = R.length; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
+
+  // kerbs: only what OpenStreetMap maps (kind 3). A low concrete edge, sunk a little into the ground.
+  const K = L.filter(l => l[4] === 3);
+  if (K.length) {
+    const kerb = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0xa8a69f, roughness: 0.9 }), K.length);
+    K.forEach(([x1, z1, x2, z2], i) => {
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1);
+      q.setFromAxisAngle(up, -Math.atan2(z2 - z1, x2 - x1));
+      const nr = nearRoad(mx, mz), gy = Math.max(meshH(mx, mz), nr ? nr.y : -1e9);       // stand on the road's own level where the road is raised
+      kerb.setMatrixAt(i, m4.compose(ps.set(mx, gy - 0.04, mz), q, sc.set(len + 0.04, 0.16, 0.18)));
+    });
+    kerb.count = K.length; kerb.castShadow = true; kerb.receiveShadow = true; kerb.frustumCulled = false; scene.add(kerb);
+  }
 }
 
 /* ---------- clouds and dust motes ---------- */

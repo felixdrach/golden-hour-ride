@@ -160,7 +160,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 5;   // 5: guard rails
+export const MAP_VERSION = 6;   // 5: guard rails, 6: kerbs
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback }, log = () => {}, progress = () => {}) {
   const t0 = performance.now(), quick = quality === 'quick';
@@ -246,7 +246,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let ways = [], els = [], mapOk = false;
   {
     const qRoads = `[out:json][timeout:120];way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${rbb});out tags geom;`;
-    const qMap = `[out:json][timeout:180];(way["building"](${bb});relation["building"](${bb});way["natural"="wood"](${bb});way["landuse"="forest"](${bb});relation["natural"="wood"](${bb});relation["landuse"="forest"](${bb});node["natural"="tree"](${bb});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail)$"](${bb});node["place"~"^(city|town|village|suburb|hamlet)$"](${bb}););out geom;`;
+    const qMap = `[out:json][timeout:180];(way["building"](${bb});relation["building"](${bb});way["natural"="wood"](${bb});way["landuse"="forest"](${bb});relation["natural"="wood"](${bb});relation["landuse"="forest"](${bb});node["natural"="tree"](${bb});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb)$"](${bb});node["place"~"^(city|town|village|suburb|hamlet)$"](${bb}););out geom;`;
     // both at once; the quick build waits 25 s at most, and the survey build in the background fetches them again
     const both = Promise.all([overpass(qRoads, log, quick ? 25000 : 150000, quick ? 1 : 2), overpass(qMap, log, quick ? 25000 : 150000, quick ? 1 : 2)]);
     try {
@@ -498,6 +498,15 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
           for (let m = 0; m < n; m++) {
             const ax = x1 + (x2 - x1) * m / n, az = z1 + (z2 - z1) * m / n, bx = x1 + (x2 - x1) * (m + 1) / n, bz = z1 + (z2 - z1) * (m + 1) / n, mx = (ax + bx) / 2, mz = (az + bz) / 2, d = roadDist(mx, mz);
             if (inside(mx, mz, 20) && d > 2.6 && d < 14) lines.push([ax, az, bx, bz].map(v => +v.toFixed(1)).concat(2));
+          }
+        }
+      }
+      else if (t.barrier === 'kerb') {            // only where OpenStreetMap maps one: pieces of about 6 m, kind 3
+        for (let k = 1; k < pts.length; k++) {
+          const [x1, z1] = pts[k - 1], [x2, z2] = pts[k], n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) / 6));
+          for (let m = 0; m < n; m++) {
+            const ax = x1 + (x2 - x1) * m / n, az = z1 + (z2 - z1) * m / n, bx = x1 + (x2 - x1) * (m + 1) / n, bz = z1 + (z2 - z1) * (m + 1) / n, mx = (ax + bx) / 2, mz = (az + bz) / 2, d = roadDist(mx, mz);
+            if (inside(mx, mz, 20) && d > 2.4 && d < 10) lines.push([ax, az, bx, bz].map(v => +v.toFixed(1)).concat(3));
           }
         }
       }
