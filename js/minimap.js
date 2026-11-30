@@ -1,7 +1,7 @@
 // A small map of the course in the top left corner: north up, the road you have ridden this lap picked out,
 // where you are and which way you face, the cars coming the other way, and the height profile underneath.
 // Click it to make it bigger or smaller; it hides with everything else (H).
-import { utmToLl } from './geo.js';
+import { utmToLl, llToUtm } from './geo.js';
 import { get } from './net.js';
 
 const RANK = { city: 0, town: 1, suburb: 2, village: 3, hamlet: 4 };
@@ -46,7 +46,17 @@ async function loadPlaces(id, real) {
   return out;
 }
 
+// optional map behind the course: OpenStreetMap's standard map, or CyclOSM (a cycling style of the same data). Light use only:
+// a few tiles per view, cached by the browser. Google's maps are not allowed to be used this way, and OpenCycleMap needs a paid key.
+const MAPKEY = 'golden-hour-ride-minimap-map';
+const MAPS = {
+  osm: { label: 'OSM', url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, credit: '© OpenStreetMap contributors' },
+  cycle: { label: 'Cycle', url: (z, x, y) => `https://a.tile-cyclosm.openstreetmap.fr/cyclosm/${z}/${x}/${y}.png`, credit: '© OpenStreetMap contributors, CyclOSM' },
+};
+
 const CSS = `
+  #minimap-map { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
+    background: rgba(20,16,12,.65); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 8px; cursor: pointer; }
   #minimap { position: fixed; left: 18px; top: 18px; border-radius: 14px; overflow: hidden; cursor: pointer; z-index: 2;
     background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); }
   #minimap canvas { display: block; }
@@ -63,6 +73,15 @@ export function init(ctx) {
   const cv = document.createElement('canvas'); box.append(cv); document.body.append(box);
   document.body.classList.add('has-minimap');
   let big = localStorage.getItem('golden-hour-ride-minimap') === 'big';
+  const georef = !!(real && real.zone && real.origin);                  // only the German courses carry UTM coordinates, so only they can show a map
+  let mapMode = 'plain'; try { const m = localStorage.getItem(MAPKEY); if (MAPS[m]) mapMode = m; } catch {}
+  const tiles = new Map(); let redo = 0;
+  const tileImg = (mode, z, x, y) => {
+    const k = mode + z + '/' + x + '/' + y; let t = tiles.get(k);
+    if (!t) { t = { img: new Image(), ok: false }; t.img.onload = () => { t.ok = true; clearTimeout(redo); redo = setTimeout(() => { layout(); draw(); }, 150); }; t.img.src = MAPS[mode].url(z, x, y); tiles.set(k, t); }
+    return t;
+  };
+  const mapOn = () => georef && mapMode !== 'plain';
   const dpr = Math.min(2, devicePixelRatio || 1);
   let W, MH, PH, base, g, toPx;
 
@@ -78,17 +97,44 @@ export function init(ctx) {
     const pad = 14, sc = Math.min((W - 2 * pad) / (x1 - x0 || 1), (MH - 2 * pad) / (z1 - z0 || 1));
     const ox = (W - (x1 - x0) * sc) / 2, oz = (MH - (z1 - z0) * sc) / 2;
     toPx = (x, z) => [ox + (x - x0) * sc, oz + (z - z0) * sc];      // world z runs south, as the canvas does
+    const toWorld = (px, py) => [x0 + (px - ox) / sc, z0 + (py - oz) / sc];
     // what doesn't move: side roads, the course, the profile
     base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     const b = base.getContext('2d'); b.setTransform(dpr, 0, 0, dpr, 0, 0);
     b.lineCap = b.lineJoin = 'round';
-    if (real && real.osm && real.osm.side) {
+    if (mapOn()) {
+      const [cE, cN] = real.origin, zone = real.zone;
+      const cs = [[0, 0], [W, 0], [0, MH], [W, MH]].map(([px, py]) => { const [wx, wz] = toWorld(px, py); return utmToLl(cE + wx, cN - wz, zone); });
+      const lat0 = cs.reduce((a, c) => a + c[0], 0) / 4;
+      let z = Math.max(8, Math.min(16, Math.round(Math.log2(156543.03 * Math.cos(lat0 * Math.PI / 180) * sc * dpr))));
+      const X = (lon, zz) => (lon + 180) / 360 * 2 ** zz, Y = (lat, zz) => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** zz;
+      let r;
+      for (;;) {
+        const xs = cs.map(c => X(c[1], z)), ys = cs.map(c => Y(c[0], z));
+        r = [Math.floor(Math.min(...xs)), Math.floor(Math.max(...xs)), Math.floor(Math.min(...ys)), Math.floor(Math.max(...ys))];
+        if ((r[1] - r[0] + 1) * (r[3] - r[2] + 1) <= 30 || z <= 8) break;       // never more than a few tiles
+        z--;
+      }
+      const n = 2 ** z, corner = (tx, ty) => { const lon = tx / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI; const [E, Nn] = llToUtm(lat, lon, zone); return toPx(E - cE, cN - Nn); };
+      b.save(); b.beginPath(); b.rect(0, 0, W, MH); b.clip();
+      b.fillStyle = '#d9d5cc'; b.fillRect(0, 0, W, MH);
+      for (let ty = r[2]; ty <= r[3]; ty++) for (let tx = r[0]; tx <= r[1]; tx++) {
+        const t = tileImg(mapMode, z, tx, ty); if (!t.ok) continue;
+        const [ax, ay] = corner(tx, ty), [bx, by] = corner(tx + 1, ty), [cx, cy] = corner(tx, ty + 1);
+        b.save(); b.transform((bx - ax) / 256, (by - ay) / 256, (cx - ax) / 256, (cy - ay) / 256, ax, ay); b.drawImage(t.img, -0.3, -0.3, 256.6, 256.6); b.restore();
+      }
+      b.fillStyle = 'rgba(20,16,12,.16)'; b.fillRect(0, 0, W, MH);          // a little dimmer, so the course reads
+      b.restore();
+    }
+    if (!mapOn() && real && real.osm && real.osm.side) {
       b.strokeStyle = 'rgba(255,255,255,.22)'; b.lineWidth = 1.2;
       for (const [, , f] of real.osm.side) { b.beginPath(); for (let k = 0; k < f.length; k += 3) b[k ? 'lineTo' : 'moveTo'](...toPx(f[k], f[k + 2])); b.stroke(); }
     }
-    b.strokeStyle = 'rgba(255,255,255,.7)'; b.lineWidth = big ? 3.2 : 2.6; b.beginPath();
-    for (let i = 0; i <= N; i += 2) b[i ? 'lineTo' : 'moveTo'](...toPx(P[i % N].x, P[i % N].z));
-    b.stroke();
+    for (const casing of mapOn() ? [true, false] : [false]) {
+      b.strokeStyle = casing ? 'rgba(15,12,9,.85)' : mapOn() ? '#fff' : 'rgba(255,255,255,.7)'; b.lineWidth = (big ? 3.2 : 2.6) + (casing ? 2.6 : 0); b.beginPath();
+      for (let i = 0; i <= N; i += 2) b[i ? 'lineTo' : 'moveTo'](...toPx(P[i % N].x, P[i % N].z));
+      b.stroke();
+    }
     // towns and villages: a dot and the name, the bigger places first; a name that would overlap another is left out
     const taken = [];
     b.textBaseline = 'middle';
@@ -109,6 +155,7 @@ export function init(ctx) {
       b.fillStyle = kind === 'hamlet' ? 'rgba(255,255,255,.7)' : 'rgba(255,255,255,.95)'; b.fillText(name, fit[4], fit[5]);
     }
     b.textAlign = 'left'; b.textBaseline = 'alphabetic';
+    if (mapOn()) { b.font = '8px -apple-system, Helvetica, Arial, sans-serif'; b.lineWidth = 2.5; b.strokeStyle = 'rgba(15,12,9,.7)'; b.strokeText(MAPS[mapMode].credit, 4, MH - 4); b.fillStyle = 'rgba(255,255,255,.9)'; b.fillText(MAPS[mapMode].credit, 4, MH - 4); }
     const [sx, sy] = toPx(P[0].x, P[0].z);                          // the start line
     b.fillStyle = '#fff'; b.fillRect(sx - 3, sy - 3, 6, 6);
     // height profile
@@ -121,6 +168,16 @@ export function init(ctx) {
     b.font = '10px -apple-system, Helvetica, Arial, sans-serif'; b.fillStyle = 'rgba(255,255,255,.7)';
     b.fillText(`${Math.round(y1)} m`, 4, MH + 11); b.fillText(`${Math.round(y0)} m`, 4, MH + PH - 3);
   }
+  if (georef) {                                                         // a small button in the corner: plain course, OpenStreetMap, or the cycling map
+    const mb = document.createElement('button'); mb.id = 'minimap-map'; mb.title = 'Map behind the course: none, OpenStreetMap, or CyclOSM';
+    const label = () => { mb.textContent = 'Map: ' + (mapMode === 'plain' ? 'off' : MAPS[mapMode].label); };
+    mb.addEventListener('click', e => {
+      e.stopPropagation(); mapMode = { plain: 'osm', osm: 'cycle', cycle: 'plain' }[mapMode];
+      try { localStorage.setItem(MAPKEY, mapMode); } catch {}
+      label(); layout(); draw();
+    });
+    label(); box.append(mb);
+  }
   layout();
   if (real) loadPlaces(COURSE_INFO.id, real).then(p => { places = p; layout(); draw(); }).catch(() => {});
   box.addEventListener('click', () => { big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); layout(); draw(); });
@@ -130,9 +187,12 @@ export function init(ctx) {
     g.drawImage(base, 0, 0, W, MH + PH);
     const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N;
     // the part of the lap you have ridden
-    g.strokeStyle = '#ffcf8f'; g.lineWidth = big ? 3.6 : 3; g.lineCap = g.lineJoin = 'round'; g.beginPath();
-    for (let k = 0; k <= i; k += 2) g[k ? 'lineTo' : 'moveTo'](...toPx(P[k].x, P[k].z));
-    g.lineTo(...toPx(P[i].x, P[i].z)); g.stroke();
+    g.lineCap = g.lineJoin = 'round';
+    for (const casing of mapOn() ? [true, false] : [false]) {
+      g.strokeStyle = casing ? 'rgba(15,12,9,.85)' : '#ffcf8f'; g.lineWidth = (big ? 3.6 : 3) + (casing ? 2.6 : 0); g.beginPath();
+      for (let k = 0; k <= i; k += 2) g[k ? 'lineTo' : 'moveTo'](...toPx(P[k].x, P[k].z));
+      g.lineTo(...toPx(P[i].x, P[i].z)); g.stroke();
+    }
     // the cars
     if (st.cars) {
       g.fillStyle = 'rgba(255,255,255,.95)';
