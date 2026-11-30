@@ -51,4 +51,6 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     print(f'Golden Hour Ride on http://localhost:{PORT}/  (Ctrl+C to stop)')
-    ThreadingHTTPServer(('localhost', PORT), Handler).serve_forever()
+    # on a host such as Render the platform sets PORT and needs the server reachable from outside; locally it stays on localhost
+    HOST = '0.0.0.0' if os.environ.get('PORT') else 'localhost'
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
