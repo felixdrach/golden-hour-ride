@@ -4,6 +4,9 @@ import * as store from './store.js';
 const CSS = `
   #planner { position: fixed; top: 64px; right: 18px; width: 380px; max-height: calc(100vh - 90px); overflow: auto; padding: 16px 18px; border-radius: 14px; z-index: 5;
     background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(10px); font-size: 13px; color: #fff; letter-spacing: .02em; }
+  #planner { box-sizing: border-box; }
+  @media (max-width: 480px) { #planner { top: 8px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 12px; }
+    #planner .lab { width: 34px; } #planner .row { flex-wrap: wrap; } #planner .row:has(.lab) { flex-wrap: nowrap; } }
   #planner h3 { margin: 4px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
   #planner .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
   #planner input[type=text] { flex: 1; font: inherit; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 7px 9px; }
