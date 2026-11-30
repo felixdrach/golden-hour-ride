@@ -55,6 +55,27 @@
   #creditbox summary:hover, #creditbox[open] summary { opacity: .95; }
   #creditbox[open] #credit { position: absolute; right: 0; bottom: 18px; width: max-content; max-width: min(46vw, 520px); text-align: left; line-height: 1.5;
     padding: 10px 12px; border-radius: 10px; background: rgba(20,18,16,.82); backdrop-filter: blur(6px); }
+  /* phones: one slim bar (power + Menu); everything else opens from the Menu button */
+  #menu { display: none; }
+  @media (max-width: 640px) {
+    canvas#c { height: 100dvh; }
+    #ctl { top: 10px !important; left: 10px !important; right: 10px; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; align-content: flex-start; }
+    #ctl #pwr { flex: 1; min-width: 0; width: auto; }
+    #menu { display: inline-block; order: 5; white-space: nowrap; }
+    #keys { display: none; }
+    #ctl > :where(:not(#menu, #pwl, #pwr, #keys)) { display: none !important; }
+    body.menuopen #ctl { flex-wrap: wrap; background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.25); border-radius: 14px; padding: 10px; backdrop-filter: blur(10px);
+      max-height: calc(100dvh - 20px); overflow: auto; justify-content: flex-start; z-index: 6; }
+    body.menuopen #ctl > #pwl { order: 0; } body.menuopen #ctl > #pwr { order: 1; flex: 1 1 120px; } body.menuopen #ctl > #menu { order: 2; }
+    body.menuopen #ctl > :where(:not(#menu, #pwl, #pwr, #keys)):not([hidden]) { display: inline-block !important; order: 3; }
+    body.menuopen #ctl > #hills { display: flex !important; }
+    body.has-minimap #minimap { top: 62px !important; left: 10px !important; transform: scale(.72); transform-origin: top left; }
+    #hud { left: 14px; bottom: 30px; gap: 14px; }
+    #creditbox { bottom: 8px; right: 10px; }
+    #hud b { font-size: 24px; } #hud div { min-width: 52px; } #hud span { font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
+    #refine { left: 14px; bottom: 78px; }
+    #log { right: 10px; left: 10px; width: auto; top: 62px; }
+  }
 </style>
 <script type="importmap">
 { "imports": {
@@ -73,9 +94,10 @@
   <div><b id="h-di">0.00</b><span>km</span></div>
 </div>
 <div id="ctl">
-  <span>POWER</span>
+  <button id="menu" aria-label="Menu">☰ Menu</button>
+  <span id="pwl">POWER</span>
   <input id="pwr" type="range" min="0" max="600" step="5" value="220" aria-label="Power in watts">
-  <span>↑ ↓ keys</span>
+  <span id="keys">↑ ↓ keys</span>
   <button id="skip" title="Jump 250 m up the road (→ key; ← goes back)">Skip 250 m ›</button>
   <button id="sound" title="Sound mixer: wind and tyres, rain, traffic and radio">Sound</button>
   <button id="voice" title="Say: rain, mist, overcast, sunny, skip, back, hide or show. For a smart trainer: easier or gear down, harder or gear up, flat, full">Voice: off</button>
@@ -259,6 +281,7 @@ for (const c of COURSES) {
 }
 (await import('./js/sound.js')).attachMixer($('sound'));      // the mixer opens on hover, a click mutes
 const { choiceMenu } = await import('./js/hovermenu.js');
+$('menu').addEventListener('click', () => document.body.classList.toggle('menuopen'));
 $('plan').addEventListener('click', async () => (await import('./js/planner.js')).togglePlanner({ current: COURSE }));
 $('course').addEventListener('change', e => {
   const q = new URLSearchParams(location.search); q.delete('course');
