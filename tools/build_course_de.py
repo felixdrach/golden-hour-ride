@@ -109,7 +109,7 @@ s_, w_ = utm_to_ll(cE - HALF, cN - HALF); n_, e_ = utm_to_ll(cE + HALF, cN + HAL
 s_, w_ = min(s_, utm_to_ll(cE + HALF, cN - HALF)[0]), min(w_, utm_to_ll(cE - HALF, cN + HALF)[1])
 n_, e_ = max(n_, utm_to_ll(cE - HALF, cN + HALF)[0]), max(e_, utm_to_ll(cE + HALF, cN - HALF)[1])
 bb = f'{s_:.5f},{w_:.5f},{n_:.5f},{e_:.5f}'
-query = f'[out:json][timeout:180];(way["building"]({bb});way["natural"="wood"]({bb});way["landuse"="forest"]({bb});relation["natural"="wood"]({bb});relation["landuse"="forest"]({bb});node["natural"="tree"]({bb});way["barrier"~"^(hedge|wall|retaining_wall)$"]({bb});node["place"~"^(city|town|village|suburb|hamlet)$"]({bb}););out geom;'
+query = f'[out:json][timeout:180];(way["building"]({bb});way["natural"="wood"]({bb});way["landuse"="forest"]({bb});relation["natural"="wood"]({bb});relation["landuse"="forest"]({bb});node["natural"="tree"]({bb});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail)$"]({bb});node["place"~"^(city|town|village|suburb|hamlet)$"]({bb}););out geom;'
 def overpass(query, name):
     for k, server in enumerate(('https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter')):
         try:
@@ -326,6 +326,13 @@ for e in els:
             buildings.append([round(x, 1), round(z, 1), round(w, 1), round(d, 1), round(ang, 3), round(h, 1), 0 if (small or d > 14) else 1])
         elif t.get('natural') == 'wood' or t.get('landuse') == 'forest':
             if len(pts) >= 4: woods.append(pts)
+        elif t.get('barrier') == 'guard_rail':      # only where OpenStreetMap maps one: pieces of about 4 m (a post at each), kind 2
+            for (x1, z1), (x2, z2) in zip(pts, pts[1:]):
+                n = max(1, math.ceil(math.hypot(x2 - x1, z2 - z1) / 4))
+                for k in range(n):
+                    ax, az = x1 + (x2 - x1) * k / n, z1 + (z2 - z1) * k / n; bx, bz = x1 + (x2 - x1) * (k + 1) / n, z1 + (z2 - z1) * (k + 1) / n
+                    mx, mz = (ax + bx) / 2, (az + bz) / 2
+                    if inside(mx, mz, 20) and 2.6 < road_dist(mx, mz) < 14: lines.append([round(ax, 1), round(az, 1), round(bx, 1), round(bz, 1), 2])
         elif t.get('barrier') in ('hedge', 'wall', 'retaining_wall'):
             kind = 0 if t['barrier'] == 'hedge' else 1
             for (x1, z1), (x2, z2) in zip(pts, pts[1:]):
