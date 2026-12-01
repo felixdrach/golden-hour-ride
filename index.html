@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 32 · 01.12. 22:20';
+  const BUILD = 'build 33 · 01.12. 22:27';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -524,7 +524,8 @@ tGeo.computeVertexNormals();
   const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
-    const rk = smooth(0.86, 0.66, ny), sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
+    // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
+    const rk = real ? 0 : smooth(0.86, 0.66, ny), sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
     col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
     if (real && real.lu && !XMAS) {                          // what the map says grows here
       const u = real.landuse(x, z), v = fbm(x / 140 + 7, z / 140, 2);
@@ -757,7 +758,15 @@ for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [
 
 // pavements where OpenStreetMap maps them: a granite kerb, a paved strip 1.6 m wide, then the verge falls away
 {
-  const kerbMat = new THREE.MeshStandardMaterial({ color: 0x9a9891, roughness: 0.9 }), paveMat = new THREE.MeshStandardMaterial({ color: 0x7f7c76, roughness: 0.95 });
+  // paving: small concrete setts in rows (20 x 10 cm), each a slightly different shade, a row of cobbles along the kerb
+  const [pc, pg2] = canvas2d(256, 512);
+  pg2.fillStyle = '#6f6a63'; pg2.fillRect(0, 0, 256, 512);
+  for (let y = 0; y < 512; y += 10) for (let x = -((y / 10) % 2) * 16; x < 256; x += 32) {
+    const l = 138 + rnd() * 28 | 0; pg2.fillStyle = `rgb(${l},${l - 4},${l - 10})`; pg2.fillRect(x + 1, y + 1, 30, 8);
+  }
+  for (let y = 0; y < 512; y += 16) { const l = 120 + rnd() * 30 | 0; pg2.fillStyle = `rgb(${l},${l - 3},${l - 8})`; pg2.fillRect(1, y + 1, 22, 14); }   // the gutter row
+  const pt = new THREE.CanvasTexture(pc); pt.wrapS = pt.wrapT = THREE.RepeatWrapping; pt.colorSpace = THREE.SRGBColorSpace; pt.anisotropy = 8;
+  const kerbMat = new THREE.MeshStandardMaterial({ color: 0x8a8882, roughness: 0.9 }), paveMat = new THREE.MeshStandardMaterial({ map: pt, color: 0xd8d4cc, roughness: 0.95 });
   for (const outer of [0, 1]) {
     const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
     if (!any) continue;
@@ -1526,6 +1535,9 @@ if (real && real.osm.buildings.length) {
     -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
   hip.computeVertexNormals();
   const B = real.osm.buildings, box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  // the old village cores lie round their churches: there half-timbered houses are common, in the new streets rare
+  const CHURCH = B.filter(b => b[7] === 3).map(b => [b[0], b[1]]);
+  const oldCore = (x, z) => { let d = 1e9; for (const [cx, cz] of CHURCH) d = Math.min(d, Math.hypot(cx - x, cz - z)); return smooth(380, 120, d); };
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   const SHOW_TOWN = !COURSE_INFO.vintage;     // 19th-century Leckhampton: a village among fields, so the modern town is left out
   // Simple house shapes hold up best at a distance; the rider chooses whether the ones by the road are drawn too
@@ -1653,7 +1665,7 @@ if (real && real.osm.buildings.length) {
       } else {
         const floors = tagged ? Math.max(1, Math.round((h - 0.5) / 2.8)) : rnd() < 0.72 ? 2 : 3;
         h = tagged ? h : floors * storey + 0.3; storey = (h - 0.3) / floors;
-        style = h <= 9 && rnd() < (kind === 4 ? 0.2 : 0.07) ? 2 : 0;                     // half-timbering is the exception today
+        style = h <= 12 && rnd() < (kind === 4 ? 0.2 : 0.05) + 0.4 * oldCore(x, z) ? 2 : 0;     // common round the church, rare in the new streets
         colour = style === 2 ? pick(['#ffffff', '#f6efe2', '#f2e7d0']) : pick(PLASTER);
         roofCol = rnd() < 0.72 ? pick(TILE) : pick(DARK); pitch = 0.95 + rnd() * 0.35;          // steep, as the country builds them
         shut = style === 0 && rnd() < 0.45 ? 1 + Math.floor(rnd() * 4) : 0;
@@ -1723,7 +1735,10 @@ if (real && real.osm.buildings.length) {
   // the materials are shared by all squares
   const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 500; i++) { const l = 30 + rnd() * 50 | 0; hg.fillStyle = `rgb(${l * 0.7 | 0},${l + 20},${l * 0.4 | 0})`; hg.fillRect(rnd() * 64, rnd() * 64, 2 + rnd() * 3, 2 + rnd() * 3); }
-  const [sc2, sg] = canvas2d(64, 64); sg.fillStyle = '#9c927c'; sg.fillRect(0, 0, 64, 64); speck(sg, 64, 64, 150, 90, 500);
+  // walls: the local yellow-brown sandstone in courses of blocks, with darker joints
+  const [sc2, sg] = canvas2d(128, 128); sg.fillStyle = '#6e6252'; sg.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 21) for (let x = -(y / 21 % 2) * 20; x < 128; x += 40) { const l = rnd() * 26 | 0; sg.fillStyle = `rgb(${172 + l},${156 + l},${124 + l})`; sg.fillRect(x + 1.5, y + 1.5, 37, 18); }
+  speck(sg, 128, 128, 150, 90, 900);
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
   const hedgeMat = new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), stoneWallMat = new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 });
   seasonal.hedge = { material: hedgeMat };
@@ -2058,7 +2073,7 @@ const snowMesh = (() => {
 const hz = [hazeCol.r, hazeCol.g, hazeCol.b], grey = (r, g, b) => [r * hazeLum, g * hazeLum, b * hazeLum];
 const warmLit = grey(2.6, 1.75, 1.05), warmDark = grey(0.42, 0.45, 0.58);
 const WEATHER = {
-  day:      { sun: 6.5, sunCol: [1, 0.97, 0.9], hemi: 3.6, fog: 0.00026, fogCol: grey(0.5, 0.6, 0.76), dome: 1, domeH: grey(0.24, 0.36, 0.64), domeZ: grey(0.08, 0.17, 0.5),
+  day:      { sun: 6.5, sunCol: [1, 0.97, 0.9], hemi: 3.6, fog: 0.00026, fogCol: grey(0.5, 0.6, 0.76), dome: 1, domeH: grey(0.24, 0.36, 0.64), domeZ: grey(0.08, 0.17, 0.5), envH: grey(0.62, 0.64, 0.68), envZ: grey(0.5, 0.55, 0.64),
               cloud: 0.7, cLit: grey(1.25, 1.25, 1.28), cDark: grey(0.72, 0.76, 0.86), mote: 0, rays: 0.3, rain: 0, rough: 1, tint: 1.12, ground: 1.08, paint: 0, expo: 0.42 },
   golden:   { sun: 10,  sunCol: [1, 0.69, 0.44], hemi: 2.7, fog: 0.0007, fogCol: hz, dome: 0, domeH: hz, domeZ: hz,
               cloud: 1, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1, rain: 0, rough: 1, tint: 1, ground: 1, paint: 0, expo: 0.37 },
@@ -2087,7 +2102,7 @@ function setWeather(name, instant) {
   if (instant) Object.assign(wx, JSON.parse(JSON.stringify(wxTarget)));
   // re-bake what the road and bike reflect, using the new sky
   const u = dome.material.uniforms, was = [u.uA.value, u.uH.value.clone(), u.uZ.value.clone(), u.uPaint.value];
-  u.uA.value = wxTarget.dome; u.uH.value.fromArray(wxTarget.domeH); u.uZ.value.fromArray(wxTarget.domeZ); u.uPaint.value = wxTarget.paint;
+  u.uA.value = wxTarget.dome; u.uH.value.fromArray(wxTarget.envH || wxTarget.domeH); u.uZ.value.fromArray(wxTarget.envZ || wxTarget.domeZ); u.uPaint.value = wxTarget.paint;   // (what walls and road reflect: a paler, greyer sky than the one you see, or everything turns blue)
   envScene.add(sky, dome);
   const rt = pmrem.fromScene(envScene, 0, 0.1, 20000);
   scene.add(sky, dome);
@@ -2100,6 +2115,7 @@ function stepWeather(dt) {
   const k = Math.min(1, dt * (SCENERY !== null ? 0.07 : 1.2));
   for (const key in wx) {
     const a = wx[key], b = wxTarget[key];
+    if (b === undefined) continue;
     if (Array.isArray(a)) for (let i = 0; i < a.length; i++) a[i] += (b[i] - a[i]) * k;
     else wx[key] += (b - a) * (key === 'dome' ? Math.min(1, dt * (SCENERY !== null ? 0.25 : 4)) : k);      // the cloud lid closes fast, so the sun doesn't linger
   }
