@@ -2234,11 +2234,13 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || (mapOnly && Date.now
   const failed = () => { if (mapOnly) { localStorage.setItem(MAP_TRIED, Date.now()); setTimeout(() => chip.remove(), 8000); } };
   chip.textContent = what + ': starting…';
   chip.title = 'This route was built from quick terrain tiles so you could set off. The 1 m state survey is loading in the background.';
+  let pct = 0; const mapDone = [0, 0];
   const w = new Worker(new URL('./js/refine-worker.js', location.href), { type: 'module' });
   w.onmessage = e => {
     const m = e.data;
-    if (m.total) chip.textContent = `${what}: ${m.tile} of ${m.total} squares`;
-    else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) chip.textContent = what + ': ' + m.log.replace(/…$/, '').toLowerCase() + '…';
+    if (m.total) { pct = Math.round(m.tile / m.total * 60); chip.textContent = `${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`; }
+    else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(60 + (mapDone[0] + mapDone[1]) * 20); chip.textContent = `${what}: ${pct} % (map area ${a} of ${t})`; }
+    else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) chip.textContent = `${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…';
     else if (m.error) { chip.textContent = what + ' failed: ' + m.error + ' (tried again later)'; failed(); }
     else if (m.done) {
       w.terminate();

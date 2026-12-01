@@ -232,7 +232,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const t = await fetchTile(zone, i, j, log);
     if (t.fresh) {
       fresh++;
-      log(`  tile ${n + 1} of ${keys.length}${keys.length - n > 1 ? ` (about ${Math.ceil((keys.length - n - 1) * 3.4 / 60)} min left)` : ''}`, true);
+      log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)${keys.length - n > 1 ? ` (about ${Math.ceil((keys.length - n - 1) * 3.4 / 60)} min left)` : ''}`, true);
       if (n < keys.length - 1) await sleep(3100);          // the service allows about 20 tiles a minute
     }
     if (!t.empty) { terrain.set(i, j, t); if (t.credit) t.credit.split('; ').forEach(c => credits.add(c)); }

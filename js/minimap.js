@@ -55,8 +55,9 @@ const MAPS = {
 };
 
 const CSS = `
-  #minimap-map { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
+  #minimap-map, #minimap-zoom { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
     background: rgba(20,16,12,.65); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 8px; cursor: pointer; }
+  #minimap-zoom { left: 6px; right: auto; }
   #minimap { position: fixed; left: 18px; top: 18px; border-radius: 14px; overflow: hidden; cursor: pointer; z-index: 2;
     background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); }
   #minimap canvas { display: block; }
@@ -89,15 +90,18 @@ export function init(ctx) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of P) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
 
+  // zoom: 0 the whole course, 1 about 2.4 km across, 2 about 0.8 km, following you
+  const ZS = [0, 1200, 400]; let zoom = 0, vcx = 0, vcz = 0;
   function layout() {
     W = big ? 340 : 200; MH = W; PH = big ? 64 : 44;
     cv.width = W * dpr; cv.height = (MH + PH) * dpr; cv.style.width = W + 'px'; cv.style.height = (MH + PH) + 'px';
     document.body.classList.toggle('big-minimap', big);
     g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const pad = 14, sc = Math.min((W - 2 * pad) / (x1 - x0 || 1), (MH - 2 * pad) / (z1 - z0 || 1));
-    const ox = (W - (x1 - x0) * sc) / 2, oz = (MH - (z1 - z0) * sc) / 2;
-    toPx = (x, z) => [ox + (x - x0) * sc, oz + (z - z0) * sc];      // world z runs south, as the canvas does
-    const toWorld = (px, py) => [x0 + (px - ox) / sc, z0 + (py - oz) / sc];
+    const S = ZS[zoom], bx0 = zoom ? vcx - S : x0, bx1 = zoom ? vcx + S : x1, bz0 = zoom ? vcz - S : z0, bz1 = zoom ? vcz + S : z1;
+    const pad = zoom ? 0 : 14, sc = Math.min((W - 2 * pad) / (bx1 - bx0 || 1), (MH - 2 * pad) / (bz1 - bz0 || 1));
+    const ox = (W - (bx1 - bx0) * sc) / 2, oz = (MH - (bz1 - bz0) * sc) / 2;
+    toPx = (x, z) => [ox + (x - bx0) * sc, oz + (z - bz0) * sc];      // world z runs south, as the canvas does
+    const toWorld = (px, py) => [bx0 + (px - ox) / sc, bz0 + (py - oz) / sc];
     // what doesn't move: side roads, the course, the profile
     base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     const b = base.getContext('2d'); b.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -180,12 +184,20 @@ export function init(ctx) {
   }
   layout();
   if (real) loadPlaces(COURSE_INFO.id, real).then(p => { places = p; layout(); draw(); }).catch(() => {});
+  const zb = document.createElement('button'); zb.id = 'minimap-zoom'; zb.title = 'Zoom the map: whole course, a few kilometres around you, or a few hundred metres';
+  const zlabel = () => { zb.textContent = ['Zoom: all', 'Zoom: 2 km', 'Zoom: 1 km'][zoom]; };
+  zb.addEventListener('click', e => {
+    e.stopPropagation(); zoom = (zoom + 1) % 3; zlabel();
+    const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; layout(); draw();
+  });
+  zlabel(); box.append(zb);
   box.addEventListener('click', () => { big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); layout(); draw(); });
 
   function draw() {
     g.clearRect(0, 0, W, MH + PH);
     g.drawImage(base, 0, 0, W, MH + PH);
     const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N;
+    if (zoom && Math.hypot(P[i].x - vcx, P[i].z - vcz) > ZS[zoom] * 0.3) { vcx = P[i].x; vcz = P[i].z; layout(); draw(); return; }     // the window follows you
     // the part of the lap you have ridden
     g.lineCap = g.lineJoin = 'round';
     for (const casing of mapOn() ? [true, false] : [false]) {
