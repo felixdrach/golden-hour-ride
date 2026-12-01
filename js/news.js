@@ -61,10 +61,12 @@ export async function init(ctx) {
   const btn = document.createElement('button'); btn.id = 'newsbtn';
   btn.title = 'Roadside boards with the latest headlines (' + feeds.map(f => f.name).join(', ') + ')';
   ctx.$('clean').before(btn);
-  let on = localStorage.getItem(KEY) !== 'off';
+  // on real roads they are off unless you turn them on: such boards do not stand there (on the invented valley they are on)
+  const key = ctx.real ? KEY + '-real' : KEY;
+  let on = ctx.real ? localStorage.getItem(key) === 'on' : localStorage.getItem(key) !== 'off';
   const group = new THREE.Group(); scene.add(group);
   const label = () => { btn.textContent = 'News: ' + (on ? 'on' : 'off'); btn.classList.toggle('on', on); group.visible = on; };
-  btn.onclick = () => { on = !on; localStorage.setItem(KEY, on ? 'on' : 'off'); label(); if (on) refresh(); };
+  btn.onclick = () => { on = !on; localStorage.setItem(key, on ? 'on' : 'off'); label(); if (on) refresh(); };
   label();
 
   // where the boards go: on the rider's side of the road, every 1 to 1.5 km, never on a bridge or across a side road
