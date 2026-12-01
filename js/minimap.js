@@ -55,9 +55,10 @@ const MAPS = {
 };
 
 const CSS = `
-  #minimap-map, #minimap-zoom { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
+  #minimap-map, #minimap-zoom, #minimap-up { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
     background: rgba(20,16,12,.65); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 8px; cursor: pointer; }
   #minimap-zoom { left: 6px; right: auto; }
+  #minimap-up { left: 6px; right: auto; top: 28px; }
   #minimap { position: fixed; left: 18px; top: 18px; border-radius: 14px; overflow: hidden; cursor: pointer; z-index: 2;
     background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); }
   #minimap canvas { display: block; }
@@ -92,6 +93,11 @@ export function init(ctx) {
 
   // zoom: 0 the whole course, 1 about 2.4 km across, 2 about 0.8 km, following you
   const ZS = [0, 1200, 400]; let zoom = 0, vcx = 0, vcz = 0;
+  // heading up: the map turns so the way you ride is always at the top (only when zoomed in, as it follows you)
+  let up = false; try { up = localStorage.getItem('golden-hour-ride-minimap-up') === '1'; } catch {}
+  let phi = 0, headA = 0;
+  const looped = !(real && real.loop === false);
+  const heading = i => { const j = looped ? (i + 8) % N : Math.min(N - 1, i + 8), k = looped ? i : Math.max(0, Math.min(i, N - 9)); return Math.atan2(P[j].z - P[k].z, P[j].x - P[k].x); };
   function layout() {
     W = big ? 340 : 200; MH = W; PH = big ? 64 : 44;
     cv.width = W * dpr; cv.height = (MH + PH) * dpr; cv.style.width = W + 'px'; cv.style.height = (MH + PH) + 'px';
@@ -100,12 +106,20 @@ export function init(ctx) {
     const S = ZS[zoom], bx0 = zoom ? vcx - S : x0, bx1 = zoom ? vcx + S : x1, bz0 = zoom ? vcz - S : z0, bz1 = zoom ? vcz + S : z1;
     const pad = zoom ? 0 : 14, sc = Math.min((W - 2 * pad) / (bx1 - bx0 || 1), (MH - 2 * pad) / (bz1 - bz0 || 1));
     const ox = (W - (bx1 - bx0) * sc) / 2, oz = (MH - (bz1 - bz0) * sc) / 2;
-    toPx = (x, z) => [ox + (x - bx0) * sc, oz + (z - bz0) * sc];      // world z runs south, as the canvas does
-    const toWorld = (px, py) => [bx0 + (px - ox) / sc, bz0 + (py - oz) / sc];
+    let toWorld;
+    if (zoom && up) {                                                     // turned so that the direction of travel points up, you a little below the middle
+      const cph = Math.cos(phi), sph = Math.sin(phi), cy0 = MH * 0.64;
+      toPx = (x, z) => { const rx = x - vcx, rz = z - vcz; return [W / 2 + (rx * cph - rz * sph) * sc, cy0 + (rx * sph + rz * cph) * sc]; };
+      toWorld = (px, py) => { const u = (px - W / 2) / sc, v = (py - cy0) / sc; return [vcx + u * cph + v * sph, vcz - u * sph + v * cph]; };
+    } else {
+      toPx = (x, z) => [ox + (x - bx0) * sc, oz + (z - bz0) * sc];      // world z runs south, as the canvas does
+      toWorld = (px, py) => [bx0 + (px - ox) / sc, bz0 + (py - oz) / sc];
+    }
     // what doesn't move: side roads, the course, the profile
     base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     const b = base.getContext('2d'); b.setTransform(dpr, 0, 0, dpr, 0, 0);
     b.lineCap = b.lineJoin = 'round';
+    b.save(); b.beginPath(); b.rect(0, 0, W, MH); b.clip();
     if (mapOn()) {
       const [cE, cN] = real.origin, zone = real.zone;
       const cs = [[0, 0], [W, 0], [0, MH], [W, MH]].map(([px, py]) => { const [wx, wz] = toWorld(px, py); return utmToLl(cE + wx, cN - wz, zone); });
@@ -162,6 +176,7 @@ export function init(ctx) {
     if (mapOn()) { b.font = '8px -apple-system, Helvetica, Arial, sans-serif'; b.lineWidth = 2.5; b.strokeStyle = 'rgba(15,12,9,.7)'; b.strokeText(MAPS[mapMode].credit, 4, MH - 4); b.fillStyle = 'rgba(255,255,255,.9)'; b.fillText(MAPS[mapMode].credit, 4, MH - 4); }
     const [sx, sy] = toPx(P[0].x, P[0].z);                          // the start line
     b.fillStyle = '#fff'; b.fillRect(sx - 3, sy - 3, 6, 6);
+    b.restore();
     // height profile
     b.fillStyle = 'rgba(0,0,0,.22)'; b.fillRect(0, MH, W, PH);
     const prof = i => MH + PH - 6 - (P[i].y - y0) / (y1 - y0 || 1) * (PH - 14);
@@ -188,16 +203,28 @@ export function init(ctx) {
   const zlabel = () => { zb.textContent = ['Zoom: all', 'Zoom: 2 km', 'Zoom: 1 km'][zoom]; };
   zb.addEventListener('click', e => {
     e.stopPropagation(); zoom = (zoom + 1) % 3; zlabel();
-    const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; layout(); draw();
+    const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; headA = heading(i); phi = -Math.PI / 2 - headA; layout(); draw();
   });
   zlabel(); box.append(zb);
+  const ub = document.createElement('button'); ub.id = 'minimap-up'; ub.title = 'North at the top, or the way you ride at the top (the map turns in bends)';
+  const ulabel = () => { ub.textContent = up ? 'Heading ↑' : 'North ↑'; };
+  ub.addEventListener('click', e => {
+    e.stopPropagation(); up = !up; try { localStorage.setItem('golden-hour-ride-minimap-up', up ? '1' : '0'); } catch {}
+    if (up && !zoom) { zoom = 1; zlabel(); }
+    const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; headA = heading(i); phi = -Math.PI / 2 - headA; ulabel(); layout(); draw();
+  });
+  ulabel(); box.append(ub);
   box.addEventListener('click', () => { big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); layout(); draw(); });
 
   function draw() {
     g.clearRect(0, 0, W, MH + PH);
     g.drawImage(base, 0, 0, W, MH + PH);
     const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N;
-    if (zoom && Math.hypot(P[i].x - vcx, P[i].z - vcz) > ZS[zoom] * 0.3) { vcx = P[i].x; vcz = P[i].z; layout(); draw(); return; }     // the window follows you
+    if (zoom) {                                                           // the window follows you, and turns with you when heading up
+      const a = heading(i), turned = Math.abs(Math.atan2(Math.sin(a - headA), Math.cos(a - headA)));
+      if (Math.hypot(P[i].x - vcx, P[i].z - vcz) > ZS[zoom] * (up ? 0.05 : 0.3) || (up && turned > 0.04)) { vcx = P[i].x; vcz = P[i].z; headA = a; phi = -Math.PI / 2 - a; layout(); draw(); return; }
+    }
+    g.save(); g.beginPath(); g.rect(0, 0, W, MH); g.clip();
     // the part of the lap you have ridden
     g.lineCap = g.lineJoin = 'round';
     for (const casing of mapOn() ? [true, false] : [false]) {
@@ -211,10 +238,16 @@ export function init(ctx) {
       for (const c of st.cars) if (c.car.parent && c.car.parent.visible) { const [cx, cy] = toPx(c.car.position.x, c.car.position.z); g.beginPath(); g.arc(cx, cy, 2.2, 0, 6.283); g.fill(); }
     }
     // you, and the way you face
-    const [px, py] = toPx(P[i].x, P[i].z), j = (i + 6) % N, a = Math.atan2(P[j].z - P[i].z, P[j].x - P[i].x);
+    const [px, py] = toPx(P[i].x, P[i].z), j = (i + 6) % N, a = Math.atan2(P[j].z - P[i].z, P[j].x - P[i].x) + (zoom && up ? phi : 0);
     g.save(); g.translate(px, py); g.rotate(a);
     g.fillStyle = '#ffcf8f'; g.strokeStyle = '#1a140e'; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(8, 0); g.lineTo(-5, 5); g.lineTo(-2, 0); g.lineTo(-5, -5); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    if (zoom && up) {                                                     // where north is
+      const [nx, ny] = toPx(vcx, vcz - ZS[zoom] * 0.75);
+      g.font = '700 10px -apple-system, Helvetica, Arial, sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(15,12,9,.8)'; g.fillStyle = '#fff';
+      const X = Math.max(9, Math.min(W - 9, nx)), Y = Math.max(12, Math.min(MH - 6, ny)); g.strokeText('N', X, Y); g.fillText('N', X, Y); g.textAlign = 'left';
+    }
     g.restore();
     // where you are on the profile, and how far round
     const cx = i / N * W;

@@ -2150,7 +2150,7 @@ const { level: soundLevel } = await import('./js/sound.js');     // the mixer: e
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
 
 /* ---------- ride ---------- */
-const MASS = 80, LANE = (COURSE_INFO.drive === 'right' ? 1 : -1) * 1.75, clock = new THREE.Clock();     // keep left in the UK, right in Germany
+const MASS = +new URLSearchParams(location.search).get('mass') || 80, LANE = (COURSE_INFO.drive === 'right' ? 1 : -1) * 1.75, clock = new THREE.Clock();     // keep left in the UK, right in Germany
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
 let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
 // scenery mode's weather, in order, and how many seconds each one stays
@@ -2288,8 +2288,8 @@ function tick() {
   at(st.s, pose);
   // Descents count half, and above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
   const v = st.v, slope = pose.t.y > 0 ? pose.t.y : pose.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-  const force = st.power / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;
-  st.v = Math.max(0.5, v + force / MASS * dt);
+  const force = st.power * 0.975 / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
+  st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
