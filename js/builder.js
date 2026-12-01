@@ -250,13 +250,47 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   log('Map: roads, bridges, buildings and woods from OpenStreetMap…');
   let ways = [], els = [], mapOk = false;
   {
-    const qRoads = `[out:json][timeout:120];way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${rbb});out tags geom;`;
-    const qMap = `[out:json][timeout:180];(way["building"](${bb});relation["building"](${bb});way["natural"="wood"](${bb});way["landuse"="forest"](${bb});relation["natural"="wood"](${bb});relation["landuse"="forest"](${bb});node["natural"="tree"](${bb});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb)$"](${bb});node["place"~"^(city|town|village|suburb|hamlet)$"](${bb}););out geom;`;
+    const mkRoads = box => `[out:json][timeout:120];way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});out tags geom;`;
+    const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
     // both at once; the quick build waits 25 s at most, and the survey build in the background fetches them again
-    const both = Promise.all([overpass(qRoads, log, quick ? 25000 : 150000, quick ? 1 : 2), overpass(qMap, log, quick ? 25000 : 150000, quick ? 1 : 2)]);
+    // A long route covers a big square, far too much for one request to the public map servers (they give up on it).
+    // So the map is asked for in 2 km areas along the route, a few at a time, and put together.
+    let partial = false;
+    const areas = R => {
+      const seen = new Set(), out = [];
+      for (let k = 0; k < line.length; k += 20) {
+        const [E, N] = line[k];
+        for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
+          for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) if (!seen.has(a + '_' + b)) {
+            seen.add(a + '_' + b);
+            const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
+            out.push([Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(','));
+          }
+      }
+      return out;
+    };
+    const chunked = async (boxes, mk, what) => {
+      const got = new Map(); let next = 0, done = 0, failed = 0;
+      const run = async () => {
+        while (next < boxes.length) {
+          const box = boxes[next++];
+          try { for (const e of await overpass(mk(box), () => {}, 90000, 2)) got.set(e.type + e.id, e); } catch { failed++; }
+          log(`Map: ${what}, area ${++done} of ${boxes.length}…`);
+        }
+      };
+      await Promise.all([run(), run()]);
+      if (failed === boxes.length) throw new Error('OpenStreetMap (Overpass) did not answer; try again in a few minutes');
+      if (failed) partial = true;
+      return [...got.values()];
+    };
+    const big = size > 3000;
+    const both = quick ? Promise.all([overpass(mkRoads(rbb), log, 25000, 1), big ? Promise.resolve([]) : overpass(mkMap(bb), log, 25000, 1)])
+      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
+      : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
       [ways, els] = quick ? await Promise.race([both, sleep(26000).then(() => { throw new Error('the map server is slow'); })]) : await both;
-      mapOk = true;
+      mapOk = !partial || quick;
+      if (partial) warnings.push('part of the map did not load: it is fetched again on the next ride');
     } catch (err) {
       both.catch(() => {});
       warnings.push(err.message + (quick ? ' – buildings, woods, bridges and side roads come with the survey heights' : ' – the course has no buildings, woods, bridges or side roads'));
