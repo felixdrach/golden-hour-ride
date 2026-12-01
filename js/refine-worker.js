@@ -12,7 +12,7 @@ onmessage = async e => {
     // the routed line it was built on (stored since map version 3); older routes are routed again, and only if the
     // routing server is down rebuilt along a curve smoothed through the stored road (every 15 m)
     const c = rec.course, fallback = c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback, focus },
+    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback, focus, near: rec.info.quality === 'quick' ? 3000 : 0 },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });
   } catch (err) { postMessage({ error: err.message }); }

@@ -162,7 +162,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 8;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0 }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -218,10 +218,25 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       }
   }
   let terrain = new Terrain();
-  const credits = new Set(), keys = [...want.entries()].sort((a, c) => a[1] - c[1]).map(e => e[0]);
+  let keys = [...want.entries()].sort((a, c) => a[1] - c[1]).map(e => e[0]);
+  const credits = new Set();
   // every survey square of this route is already saved in the browser: no need for the quick stage, the full build takes no longer
   if (quick && keys.length && (await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).catch(() => null)))).every(Boolean)) {
     quick = false; quality = 'survey'; log('The survey heights for this route are already saved: building at full quality.');
+  }
+  // near: a first survey build of only what lies close ahead of the rider (the rest on the quick terrain), so the
+  // ride gets the 1 m survey in a minute instead of after all of it; the whole route follows in a second build
+  let part = false;
+  if (near && !quick) {
+    const have = await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).then(Boolean, () => false)));
+    const inWin = keys.filter((k, n) => have[n] || want.get(k) < near);
+    if (keys.length - inWin.length > 6) { keys = inWin; part = true; log(`First the ${keys.length} squares round you, the rest of the route next`); }
+  }
+  let rough = null;
+  if (part) {
+    const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
+    rough = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);
+    credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
   }
   if (quick) {
     const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
@@ -242,6 +257,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   }
   if (!quick) log(`  ${keys.length - fresh} tiles were already saved, ${fresh} downloaded`);
   if (!terrain.tiles.size) throw new Error('no terrain data for this route: is it in Germany?');
+  if (part) { const sv = terrain; terrain = { tiles: sv.tiles, at: (E, N) => { const h = sv.at(E, N); return h !== null ? h : rough.at(E, N); } }; }
 
   // OpenStreetMap: buildings, woods, trees, hedges; and the roads, for bridges and junctions
   const [sLat, wLon] = utmToLl(cE - HALF, cN - HALF, zone), [nLat, eLon] = utmToLl(cE + HALF, cN + HALF, zone);
@@ -265,7 +281,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
           for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
       }
-      return [...best.entries()].sort((p, q) => p[1] - q[1]).map(([key]) => {
+      return [...best.entries()].filter(e => !part || e[1] < near * 1.5).sort((p, q) => p[1] - q[1]).map(([key]) => {
         const [a, b] = key.split('_').map(Number);
         const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
         return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
@@ -649,7 +665,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const id = keepId || 'my-' + Date.now().toString(36), old = keepId ? await store.getCourse(keepId).catch(() => null) : null;
   const km = +(line.length * STEP / 1000).toFixed(1);
   if (old) course.name = old.info.name;
-  const saved = quality === 'survey' && !mapOk ? 'nomap' : quality;      // 'nomap': survey heights, but the map server failed; fetched again next time
+  const saved = part ? 'part' : quality === 'survey' && !mapOk ? 'nomap' : quality;      // 'nomap': survey heights, but the map server failed; fetched again next time
   await store.putCourse({ id, info: { id, name: old ? old.info.name : title, short: old ? old.info.short : title, km, climb: Math.round(climb), start: 0, drive: 'right', quality: saved, mapVersion: MAP_VERSION },
     places: names, resolved: places, loop, track: ll.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]), fav: old ? old.fav : false, created: old ? old.created : Date.now(), course, osm });
   log(`Done in ${Math.round((performance.now() - t0) / 1000)} s: ${km} km, ${Math.round(climb)} m of climbing.`);
