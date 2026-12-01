@@ -38,7 +38,7 @@ export async function togglePlanner({ current }) {
   // keys typed here must not steer the ride
   for (const ev of ['keydown', 'keyup', 'keypress']) panel.addEventListener(ev, e => e.stopPropagation());
   document.body.append(panel);
-  const last = JSON.parse(localStorage.getItem('golden-hour-ride-plan') || 'null') || { names: ['', '', ''], loop: true };
+  const last = JSON.parse(localStorage.getItem('golden-hour-ride-plan') || 'null') || { names: ['Unterweissach', 'Prevorst'], loop: false };   // the default: Unterweissach up to Prevorst
   panel.innerHTML = `
     <div class="top"><h3>Plan a route</h3><button class="x" id="pl-close" aria-label="Close">✕</button></div>
     <div id="pl-places"></div>
@@ -64,7 +64,7 @@ export async function togglePlanner({ current }) {
   };
   const relabel = () => [...places.children].forEach((r, i, a) => { r.querySelector('.lab').textContent = i === 0 ? 'Start' : (i === a.length - 1 && !$('pl-loop').checked ? 'End' : 'Via'); });
   $('pl-loop').onchange = relabel;
-  (last.names.length >= 2 ? last.names : ['', '']).forEach(addPlace);
+  (last.names.length >= 2 ? last.names : ['Unterweissach', 'Prevorst']).forEach(addPlace);
   $('pl-add').onclick = () => { addPlace(); places.lastChild.querySelector('input').focus(); };
 
   const logBox = $('pl-log');
