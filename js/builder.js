@@ -511,14 +511,16 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     if (b === 'farm') return 4;
     return 0;
   };
+  const NAMES = { white: '#f4f1ea', grey: '#b5b5b2', gray: '#b5b5b2', red: '#a5442f', brown: '#7a5538', yellow: '#e8cf80', beige: '#e3d3b0', cream: '#efe4c8', black: '#3a3c40', orange: '#d9894a', green: '#8aa27a', blue: '#8fa6bd', pink: '#e2b5ab', tan: '#c9b08a' };
+  const colourOf = v => !v ? '' : /^#[0-9a-f]{6}$/i.test(v) ? v : NAMES[String(v).toLowerCase()] || '';
   const addBuilding = (rings, t) => {
-    const h = height(t), kind = kindOf(t);
+    const h = height(t), kind = kindOf(t), bc = colourOf(t['building:colour'] || t.colour), rc = colourOf(t['roof:colour']), rs = { flat: 1, hipped: 2, gabled: 3, half_hipped: 2, skillion: 3 }[t['roof:shape']] || 0;
     for (let [x, z, w, d, ang, whole] of footprint(rings)) {
       if (w < d) { [w, d] = [d, w]; ang += Math.PI / 2; }
       if (!inside(x, z, 40) || w > 150 || w < 2 || d < 2) continue;
       const rd = roadDist(x, z);
       if (rd > 700 || rd < d / 2 + 4.5 || stubGap(x, z) < d / 2 + 1) continue;
-      buildings.push([+x.toFixed(1), +z.toFixed(1), +w.toFixed(1), +d.toFixed(1), +ang.toFixed(3), +h.toFixed(1), (!whole || h < 3.5 || d > 22) ? 0 : 1, kind]);
+      buildings.push([+x.toFixed(1), +z.toFixed(1), +w.toFixed(1), +d.toFixed(1), +ang.toFixed(3), +h.toFixed(1), (!whole || h < 3.5 || d > 22) ? 0 : 1, kind, bc, rc, rs]);
     }
   };
   for (const e of els) {

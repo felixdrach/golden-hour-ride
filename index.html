@@ -1477,7 +1477,7 @@ if (real && real.osm.buildings.length) {
     const pitched = inst(hip, roofMat), flat = inst(box, roofMat), gables = inst(gable, tileMat), gableEnds = inst(ends, endMat), chimneys = inst(box, roofMat, n * 2);
     const spires = inst(spire, tileMat, Math.max(1, churches));
     for (const b of list) {
-      let [x, z, w, d, ang, h, roof, kind = 0] = b;
+      let [x, z, w, d, ang, h, roof, kind = 0, bcol = '', rcol = '', rshape = 0] = b;
       const c = Math.cos(ang), sn = Math.sin(ang);
       let lo = 1e9, hi = -1e9;
       for (const [u, v] of [[0, 0], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]]) { const y = meshH(x + u * c - v * sn, z + u * sn + v * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
@@ -1519,12 +1519,15 @@ if (real && real.osm.buildings.length) {
         if (kind === 4 && rnd() < 0.4) door = 2;                                               // a farmhouse with a gate into the yard
         if (roof === 0 && d <= 24) roof = 1;                                                   // a pitched roof, also on the parts of a bigger house
       }
+      if (bcol && kind !== 2) colour = bcol;                  // colours and roof shape as the map gives them
+      if (rcol) roofCol = rcol;
+      if (rshape === 1) roof = 0; else if (rshape) roof = 1;
       if (toRoad > 80 && kind !== 3) door = rnd() < 0.5 ? door : 0;
       wall(x, lo - 0.4, z, w, h + hi - lo + 0.4, d, colour, hi - lo + 0.4, storey, style, front, door, shut, shop);
       st0.shops = (st0.shops || 0) + shop; if (shop) (st0.shopAt = st0.shopAt || []).push([x, z]); st0.styles = st0.styles || [0, 0, 0, 0, 0]; st0.styles[style]++;
       const top = hi + h;
       if (!roof) { add(flat, x, top, z, w + 0.3, 0.3, d + 0.3, pick(DARK)); }
-      else if (kind !== 3 && kind !== 2 && rnd() < 0.12) add(pitched, x, top, z, w + 0.8, Math.min(4.5, d * 0.45), d + 0.8, roofCol);   // now and then a hipped roof
+      else if (rshape === 2 || (!rshape && kind !== 3 && kind !== 2 && rnd() < 0.12)) add(pitched, x, top, z, w + 0.8, Math.min(4.5, d * 0.45), d + 0.8, roofCol);   // now and then a hipped roof
       else {
         const rh = Math.min(kind === 3 ? 12 : 7.5, d / 2 * pitch), slope = rh / (d / 2);
         add(gableEnds, x, top, z, w, rh, d, colour);
@@ -2010,7 +2013,7 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
-window.ride = st; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0;
+window.ride = st; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
