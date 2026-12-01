@@ -274,7 +274,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 29 · 01.12. 19:13';
+  const BUILD = 'build 30 · 01.12. 19:26';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -424,12 +424,24 @@ function nearSide(x, z) {             // how far from the edge of a side road (n
   sideAt.d = best; sideAt.y = y; return sideAt;
 }
 const onBridge = new Uint8Array(N), bridgeRuns = [];
-if (real && real.bridges) for (const [x0, z0, x1, z1] of real.bridges) {
-  let a = nearRoad(x0, z0).i, b = nearRoad(x1, z1).i;
-  if ((b - a + N) % N > N / 2) [a, b] = [b, a];
-  const run = [];
-  for (let i = a; ; i = (i + 1) % N) { onBridge[i] = 1; run.push(i); if (i === b || run.length > N / 2) break; }
-  bridgeRuns.push(run);
+// The bridges come in the order the route meets them. Each is looked for after the last one, and its far end only
+// within its own length: a route that comes back the same way passes every bridge twice, and the nearest point of the
+// far end may lie on the way back (that once made one short bridge kilometres long).
+if (real && real.bridges) {
+  let from = 0;
+  const d2 = (i, x, z) => (P[i].x - x) ** 2 + (P[i].z - z) ** 2;
+  for (const [x0, z0, x1, z1] of real.bridges) {
+    const span = Math.hypot(x1 - x0, z1 - z0), win = Math.ceil((span * 1.3 + 15) / (LEN / N));
+    let a = -1;
+    for (let i = from; i < N; i++) if (d2(i, x0, z0) < 64) { a = i; while (a + 1 < N && d2(a + 1, x0, z0) < d2(a, x0, z0)) a++; break; }
+    if (a < 0) { const r = nearRoad(x0, z0); if (!r || r.d > 8) continue; a = r.i; }
+    let b = a, bd = 1e18;
+    for (let k = 0; k <= win; k++) { const i = LOOPED ? (a + k) % N : a + k; if (i >= N) break; const d = d2(i, x1, z1); if (d < bd) { bd = d; b = i; } }
+    if (bd > 100) continue;                                         // the far end is not on the road just after: not ours
+    const run = [];
+    for (let k = 0; k <= win; k++) { const i = LOOPED ? (a + k) % N : a + k; onBridge[i] = 1; run.push(i); if (i === b) break; }
+    bridgeRuns.push(run); from = LOOPED ? 0 : b;
+  }
 }
 
 /* ---------- terrain ---------- */
@@ -1211,6 +1223,45 @@ if (XMAS) {
   if (real) {
     for (const [bx, bz, w] of real.osm.buildings) for (let dx = -w / 2 - 4; dx <= w / 2 + 4; dx += 10) for (let dz = -w / 2 - 4; dz <= w / 2 + 4; dz += 10) built.add(cellKey(bx + dx, bz + dz));
     for (const [x, z] of real.osm.trees) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
+    // orchards (Streuobstwiesen) and scrub as the map draws them: fruit trees in loose rows about 10 m apart, low bushes
+    if (real.lu) {
+      let n = 0;
+      for (let z = -TS * 0.39; z < TS * 0.39 && n < 16000; z += 10) for (let x = -TS * 0.39; x < TS * 0.39 && n < 16000; x += 10) {
+        const u = real.landuse(x, z); if (u !== 4 && u !== 7) continue;
+        const jx = x + (rnd() - 0.5) * 4, jz = z + (rnd() - 0.5) * 4, nr = nearRoad(jx, jz);
+        if ((nr && nr.d < 8) || built.has(cellKey(jx, jz))) continue;
+        const sd = nearSide(jx, jz); if (sd && sd.d < 3) continue;
+        if (u === 4) { if (rnd() < 0.15) continue; spots.push([jx, meshH(jx, jz), jz, 0.55]); n++; }
+        else for (let k = 0; k < 2; k++) { const bx = jx + (rnd() - 0.5) * 8, bz = jz + (rnd() - 0.5) * 8; spots.push([bx, meshH(bx, bz), bz, 0.32]); n++; }
+      }
+    }
+    // streams and rivers: the water, and the alders, willows and bushes along their banks (a stream through the fields
+    // in this country nearly always has them)
+    const W = real.osm.water || [];
+    if (W.length) {
+      const pos = [], idx = [];
+      for (const [w, ...c] of W) {
+        const n = c.length / 2, base = pos.length / 3;
+        for (let k = 0; k < n; k++) {
+          const x = c[k * 2], z = c[k * 2 + 1], a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1);
+          let dx = c[b * 2] - c[a * 2], dz = c[b * 2 + 1] - c[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const nx = -dz * w / 2, nz = dx * w / 2, y = Math.min(meshH(x, z), meshH(x + nx, z + nz), meshH(x - nx, z - nz)) + 0.06;
+          pos.push(x + nx, y, z + nz, x - nx, y, z - nz);
+          if (k) { const i = base + k * 2; idx.push(i - 2, i - 1, i, i - 1, i + 1, i); }
+          // the banks, both sides, about every 5 m
+          for (const sd of [1, -1]) {
+            if (rnd() < 0.25) continue;
+            const off = w / 2 + 1 + rnd() * 3, bx = x + sd * -dz * off + (rnd() - 0.5) * 3, bz = z + sd * dx * off + (rnd() - 0.5) * 3;
+            const nr = nearRoad(bx, bz); if ((nr && nr.d < 7) || built.has(cellKey(bx, bz))) continue;
+            const sdr = nearSide(bx, bz); if (sdr && sdr.d < 3) continue;
+            spots.push([bx, meshH(bx, bz), bz, rnd() < 0.45 ? 0.35 + rnd() * 0.2 : 0.7 + rnd() * 0.5]);
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      const water = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3d4a45, roughness: 0.15, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 }));
+      water.receiveShadow = true; scene.add(water);
+    }
   }
   for (let n = 0; n < (real ? 320000 : 70000) && spots.length < (real ? 26000 : 7000); n++) {
     const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78, nr = nearRoad(x, z), d = nr ? nr.d : 999;
@@ -1232,8 +1283,8 @@ if (XMAS) {
   let off = 0;
   for (const [key, list] of groups) {
   const fol = new THREE.InstancedMesh(folGeo, folMat, list.length), trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
-  list.forEach(([x, y, z], i) => {
-    const s = 0.9 + rnd() * 0.9;
+  list.forEach(([x, y, z, small], i) => {
+    const s = small ? small * (0.85 + rnd() * 0.3) : 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
     m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
