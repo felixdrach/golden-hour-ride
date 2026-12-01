@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 35 · 01.12. 23:06';
+  const BUILD = 'build 36 · 01.12. 23:28';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -629,17 +629,20 @@ function asphaltTex(paint = true) {
   g.scale(2, 2);
   for (let x = 0; x < W; x += 439) for (let y = 0; y < Hh; y += 512) g.drawImage(imgAsphalt, x, y, 439, 512);   // 3 m scan tiles
   g.fillStyle = 'rgba(8,8,12,0.06)'; g.fillRect(0, 0, W, Hh);                                                     // damp
+  // a road kept in repair: the scan's own cracks and patches washed out under an even surface, its fine grain kept
+  g.fillStyle = 'rgba(92,90,86,0.5)'; g.fillRect(0, 0, W, Hh);
+  for (let i = 0; i < 26000; i++) { const l = 60 + rnd() * 80 | 0; g.fillStyle = `rgba(${l},${l - 2},${l - 6},0.5)`; g.fillRect(rnd() * W, rnd() * Hh, 1.5, 1.5); }
   for (const x of [0.2, 0.36, 0.64, 0.8]) {            // darker wheel tracks
     const gr = g.createLinearGradient((x - 0.06) * W, 0, (x + 0.06) * W, 0);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.17)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect((x - 0.06) * W, 0, 0.12 * W, Hh);
   }
-  for (let i = 0; i < 3; i++) {                        // repair patches
+  for (let i = 0; i < 1; i++) {                        // a repair patch
     const w = 120 + rnd() * 200, h = 200 + rnd() * 400;
     g.fillStyle = 'rgba(18,18,20,0.13)'; g.fillRect(rnd() * (W - w), rnd() * (Hh - h), w, h);
   }
   g.lineCap = 'round';
-  for (let i = 0; i < 9; i++) {                        // cracks, only along a third of the texture: older stretches between newer ones
+  for (let i = 0; i < 3; i++) {                        // a few cracks, only along a third of the texture: older stretches between newer ones
     let x = rnd() * W, y = rnd() * Hh * 0.35, a = rnd() * 6.28;
     g.strokeStyle = 'rgba(10,10,12,0.75)'; g.lineWidth = 1 + rnd() * 2; g.beginPath(); g.moveTo(x, y);
     for (let k = 0, n = 20 + rnd() * 50; k < n; k++) { a += (rnd() - 0.5) * 1.1; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
@@ -686,7 +689,7 @@ function wetTex() {   // roughness: mostly damp, with glassy standing water in t
   return t;
 }
 const asphaltMap = asphaltTex();
-const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);
+const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);   // (used gently: the scan's deep cracks are not this road's)
 // where a side road leaves the route: [i * 2] on the left, [i * 2 + 1] on the right. The edge line stops across its mouth,
 // and the verge folds away, so the side road meets the asphalt directly.
 const mouth = new Uint8Array(N * 2);
@@ -712,7 +715,7 @@ const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
 }
 const asphaltPlain = asphaltTex(false), asphaltCentre = asphaltTex('centre');
 const road = new THREE.Mesh(roadGeo,
-  new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
+  new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
 road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
@@ -928,7 +931,7 @@ if (SIDE.length) {
       if (i) for (const e of [0, 2]) { const q1 = bank.pos.length / 3 - 4 + e, q0 = q1 - 4; bank.idx.push(q0, q0 + 1, q1, q0 + 1, q1 + 1, q1); }
     }
   }
-  const mats = [new THREE.MeshStandardMaterial({ map: asphaltPlain, roughnessMap: road.material.roughnessMap, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2) }),
+  const mats = [new THREE.MeshStandardMaterial({ map: asphaltPlain, roughnessMap: road.material.roughnessMap, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45) }),
                 new THREE.MeshStandardMaterial({ map: gravelMap, roughness: 1 })];
   bufs.forEach((b, kind) => {
     if (!b.idx.length) return;
@@ -1533,20 +1536,21 @@ if (real && real.osm.buildings.length) {
   const facadeMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
   facadeMat.onBeforeCompile = s => {
     s.uniforms.uWinLit = uWinLit;
-    s.vertexShader = 'attribute vec4 aFac, aFac2; varying vec3 vFac; varying vec4 vInfo, vInfo2;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    s.vertexShader = 'attribute vec4 aFac, aFac2; varying vec3 vFac; varying vec4 vInfo, vInfo2; varying float vTop;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       {
         float sx = length(instanceMatrix[0].xyz), sy = length(instanceMatrix[1].xyz), sz = length(instanceMatrix[2].xyz);
         bool alongX = abs(normal.x) > 0.5;
         float face = alongX ? (normal.x > 0. ? 0. : 1.) : (abs(normal.z) > 0.5 ? (normal.z > 0. ? 2. : 3.) : -1.);
         float W = alongX ? sz : sx;
         float u = alongX ? -position.z * sz * sign(normal.x) : position.x * sx * sign(normal.z);
-        vFac = vec3(u + W * 0.5, position.y * sy - aFac.x, W);
+        vFac = vec3(u + W * 0.5, position.y * sy - aFac.x, W); vTop = sy - aFac.x;
         vInfo = vec4(aFac.yzw, face == aFac2.x ? 1. : 0.);
         vInfo2 = vec4(aFac2.yzw, face);
       }`);
-    s.fragmentShader = `uniform float uWinLit; varying vec3 vFac; varying vec4 vInfo, vInfo2;
+    s.fragmentShader = `uniform float uWinLit; varying vec3 vFac; varying vec4 vInfo, vInfo2; varying float vTop;
       float fh(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
       float rect(vec2 p, vec2 lo, vec2 hi, vec2 aa) { vec2 a = smoothstep(lo - aa, lo + aa, p) * (1. - smoothstep(hi - aa, hi + aa, p)); return a.x * a.y; }
+      float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(fh(vec3(i, 1.)), fh(vec3(i + vec2(1, 0), 1.)), f.x), mix(fh(vec3(i + vec2(0, 1), 1.)), fh(vec3(i + vec2(1, 1), 1.)), f.x), f.y); }
       ` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       vec3 facGlow = vec3(0.);
       if (vInfo2.w >= 0.) {
@@ -1566,8 +1570,13 @@ if (real && real.osm.buildings.length) {
         } else if (style == 3.) {                            // boards
           float bd = floor(u / 0.3); c = base * (0.82 + 0.28 * fh(vec3(bd, seed, 3.)));
           c *= 1. - 0.35 * (1. - smoothstep(0.0, 0.08, fract(u / 0.3))) * (1. - smoothstep(0.01, 0.05, fwidth(u)));
-        } else c = base * (0.95 + 0.05 * fh(vec3(floor(u * 0.7), floor(v * 0.7), seed)));
+        } else {                                             // render: its grain, cloudy patches where it has weathered
+          float near = 1. - smoothstep(0.02, 0.08, fwidth(u));
+          c = base * (0.9 + 0.07 * vn(vec2(u, v) * 0.9 + seed) + near * 0.06 * (vn(vec2(u, v) * 14.) - 0.5));
+        }
         c *= 0.9 + 0.1 * smoothstep(0., 1.2, v);              // a little grime along the foot
+        c *= 0.86 + 0.14 * smoothstep(0., 0.35, min(u, W - u));  // the corners a shade darker
+        c *= 0.8 + 0.2 * smoothstep(0., 0.6, vTop - v);          // the shadow of the eaves along the top
         float plinth = 1. - smoothstep(0.45 - aa.y * Hs, 0.45, v);
         bool roomForDoor = front > 0.5 && si == 0. && bi == floor(fh(vec3(seed, 7., 1.)) * n);
         // a window in this bay and storey? Fewer on the sides than on the front, few on barns and churches
@@ -1605,6 +1614,13 @@ if (real && real.osm.buildings.length) {
           float bars = shopHere ? 0. : max(rect(b, vec2((wl.x + wh.x) / 2. - 0.012, wl.y), vec2((wl.x + wh.x) / 2. + 0.012, wh.y), aa), rect(b, vec2(wl.x, mix(wl.y, wh.y, 0.62) - 0.012), vec2(wh.x, mix(wl.y, wh.y, 0.62) + 0.012), aa));
           if (lit) { glass = shopHere ? vec3(1., 0.86, 0.62) : vec3(1., 0.72, 0.4) * (0.7 + 0.3 * fh(vec3(seed, bi, si + 9.))); facGlow = glass * gl * (1. - bars) * (shopHere ? 1.6 : 1.1) * smoothstep(0.2, 0.6, uWinLit); }
           c = mix(c, frame, fr); c = mix(c, mix(glass, frame, bars), gl);
+          // depth: the reveal throws a shadow across the top and one side of the glass, a sill below, a rain streak under it
+          float rv = rect(b, wl, vec2(wh.x, wh.y), aa) * (1. - rect(b, wl + vec2(0.04, 0.), wh - vec2(0., 0.06), aa));
+          c *= 1. - 0.45 * rv * (1. - bars);
+          if (style != 2.) {
+            c = mix(c, vec3(0.8, 0.79, 0.76), rect(b, vec2(wl.x - 0.05, wl.y - 0.06), vec2(wh.x + 0.05, wl.y - 0.025), aa));
+            c *= 1. - 0.08 * rect(b, vec2(wl.x, wl.y - 0.35), vec2(wh.x, wl.y - 0.06), aa) * smoothstep(wl.y - 0.35, wl.y - 0.06, b.y);
+          }
         }
         if (shopHere) {                                        // the shop sign over the window
           vec3 sign = vec3(fh(vec3(seed, 1., 2.)), fh(vec3(seed, 2., 3.)), fh(vec3(seed, 3., 4.))) * 0.55 + 0.15;
@@ -1647,9 +1663,15 @@ if (real && real.osm.buildings.length) {
     return true;
   };
   const close = [], far = [];
-  if (SHOW_TOWN) for (const b of B) {
+  if (SHOW_TOWN) for (let b of B) {
     const [x, z, w, d, ang] = b, c = Math.cos(ang), sn = Math.sin(ang);
-    if (!clearOfRoads(x, z, w, d, c, sn)) continue;
+    if (!clearOfRoads(x, z, w, d, c, sn)) {
+      // the map's outline is drawn as its bounding box, which for an L-shaped church or farm reaches further than the
+      // building: try it smaller before leaving it out (that once lost Weissach's church)
+      const f = [0.85, 0.7, 0.55].find(k => clearOfRoads(x, z, w * k, d * k, c, sn));
+      if (!f) continue;
+      const o = b; b = b.slice(); b[2] = w * f; b[3] = d * f; b.o = o;
+    }
     (farFromRoad(x, z) ? far : close).push(b);
   }
   // How town-like the ground round each house is: many houses close by, or a town or city on the map nearby,
@@ -1672,7 +1694,7 @@ if (real && real.osm.buildings.length) {
     }
   }
   const pick = a => a[Math.floor(rnd() * a.length)];
-  const PLASTER = ['#f6f2ea', '#f3ead6', '#f1e2bc', '#ecd3bd', '#e3e3dc', '#efe0c4', '#f4f4f0', '#e6d9bd'];
+  const PLASTER = ['#e9e4da', '#e6dcc6', '#e4d3ae', '#dfc6ae', '#d6d6cf', '#e2d2b6', '#e8e7e2', '#d9cbaf', '#d4c3a3', '#cfd3cc'];
   const PLASTER_TOWN = ['#f2e6cf', '#ecd29c', '#e3bba2', '#d6dde3', '#e6c3bb', '#d9d6c6', '#f4efe6', '#e8d8a8', '#cfd9c8'];
   const BRICK = ['#ffffff', '#f3ddcf', '#e9d2a6', '#d7c7c0'];
   const SHED = ['#d8d4cc', '#bfc4c6', '#c9b49a', '#9f8a70', '#d3cbbb'];
@@ -1730,7 +1752,7 @@ if (real && real.osm.buildings.length) {
         if (roof) add(pitched, x, hi + h, z, w + 0.8, Math.min(3.4, d * 0.34), d + 0.8, slate); else add(flat, x, hi + h, z, w + 0.3, 0.3, d + 0.3, slate);
         continue;
       }
-      const u = urban.get(b) || 0, small = w * d < 30 && h < 4, tagged = h !== 6.5 && kind !== 3;
+      const u = urban.get(b.o || b) || 0, small = w * d < 30 && h < 4, tagged = h !== 6.5 && kind !== 3;
       if (kind === 0 && !small && rnd() < smooth(0.3, 0.85, u) * 0.9) kind = 1;     // in town, most houses are town houses
       if (kind === 0 && small) kind = 2;                                                // garages and garden sheds
       const [front, toRoad] = facing(x, z, c, sn);
@@ -1752,7 +1774,8 @@ if (real && real.osm.buildings.length) {
         const town = u > 0.4;
         let floors = tagged ? Math.max(1, Math.round((h - 0.5) / 3)) : town ? 3 + Math.min(2, Math.floor(rnd() * (1.5 + u * 2))) : 2 + (rnd() < 0.4 ? 1 : 0);
         storey = 3; h = tagged ? h : floors * storey + 0.3; storey = (h - 0.3) / floors;
-        if (rnd() < 0.25 * u + 0.05) { style = 1; colour = pick(BRICK); } else colour = pick(PLASTER_TOWN);
+        if (h <= 13 && rnd() < 0.45 * oldCore(x, z)) { style = 2; colour = pick(['#ffffff', '#f6efe2', '#f2e7d0']); }       // the old town houses round the church: half-timbered
+        else if (rnd() < 0.25 * u + 0.05) { style = 1; colour = pick(BRICK); } else colour = pick(PLASTER_TOWN);
         roofCol = rnd() < 0.7 ? pick(DARK) : pick(TILE); pitch = 0.9 + rnd() * 0.3;
         shop = town && toRoad < 45 && rnd() < 0.7 ? 1 : 0;
         shut = rnd() < 0.1 ? 1 + Math.floor(rnd() * 4) : 0;
