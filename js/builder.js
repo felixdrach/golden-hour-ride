@@ -160,7 +160,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 10;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs
+export const MAP_VERSION = 11;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -269,7 +269,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let ways = [], els = [], mapOk = false;
   {
     const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box});way["highway"~"^(footway|path)$"]["bicycle"~"^(designated|yes)$"](${box}););out tags geom;`;
-    const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["power"~"^(line|minor_line)$"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
+    const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["power"~"^(line|minor_line)$"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way|crossing)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
     // both at once; the quick build waits 25 s at most, and the survey build in the background fetches them again
     // A long route covers a big square, far too much for one request to the public map servers (they give up on it).
     // So the map is asked for in 2 km areas along the route, a few at a time, and put together.
@@ -546,6 +546,11 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const t = e.tags || {};
     if (e.type === 'node') {
       if (t.place && t.name) { const [x, z] = local(e.lat, e.lon); if (inside(x, z)) towns.push([+x.toFixed(0), +z.toFixed(0), t.name, t.place]); }   // towns and villages, for the map
+      if (t.highway === 'crossing') {              // pedestrian crossings on our road: zebra (6), at lights (7); unmarked ones leave no trace
+        const [x, z] = local(e.lat, e.lon), zebra = t.crossing === 'zebra' || t.crossing_ref === 'zebra' || t['crossing:markings'] === 'zebra' || t.crossing === 'marked' && t['crossing:markings'] !== 'dashes';
+        const lights = t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes';
+        if (inside(x, z, 20) && roadDist(x, z) < 3 && (zebra || lights)) signs.push([+x.toFixed(1), +z.toFixed(1), zebra ? 6 : 7]);
+      }
       if (t.highway === 'traffic_signals' || t.highway === 'stop' || t.highway === 'give_way') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 3) signs.push([+x.toFixed(1), +z.toFixed(1), t.highway === 'traffic_signals' ? 1 : t.highway === 'stop' ? 2 : 3]); }
       if (t.traffic_sign && /city_limit|DE:310/.test(t.traffic_sign)) { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 12) signs.push([+x.toFixed(1), +z.toFixed(1), 4, t.name || t['city_limit:name'] || '']); }
       if (t.highway === 'street_lamp') { const [x, z] = local(e.lat, e.lon), d = roadDist(x, z); if (inside(x, z, 20) && d > 2.4 && d < 16) lamps.push([+x.toFixed(1), +z.toFixed(1)]); }

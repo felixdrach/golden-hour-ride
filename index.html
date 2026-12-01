@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 34 · 01.12. 22:29';
+  const BUILD = 'build 35 · 01.12. 23:06';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -520,16 +520,17 @@ tGeo.setIndex(new THREE.BufferAttribute(tIdx, 1));
 tGeo.computeVertexNormals();
 {
   const nrm = tGeo.attributes.normal.array, col = new THREE.Color();
-  const LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
+  const LU_SOIL = new THREE.Color(1.1, 0.8, 0.55), LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
   const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
     // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
     const rk = real ? 0 : smooth(0.86, 0.66, ny), sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
     col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
+    { const m = fbm(x / 90 + 21, z / 90 + 4, 3); col.multiplyScalar(0.86 + m * 0.3); }      // lusher and thinner patches of grass
     if (real && real.lu && !XMAS) {                          // what the map says grows here
       const u = real.landuse(x, z), v = fbm(x / 140 + 7, z / 140, 2);
-      if (u === 2) col.lerp(v > 0.5 ? LU_CROP : LU_STUBBLE, 0.55);                // fields: green crop or pale stubble, parcel by parcel
+      if (u === 2) { if (v < 0.42) col.lerp(LU_SOIL, 0.75); else col.lerp(v > 0.56 ? LU_CROP : LU_STUBBLE, 0.55); }   // fields: bare earth, green crop or pale stubble, parcel by parcel
       else if (u === 3) col.lerp(LU_MEADOW, 0.35);
       else if (u === 4) col.lerp(LU_MEADOW, 0.2);
       else if (u === 5) col.lerp(LU_VINE, 0.45);
@@ -544,6 +545,7 @@ tGeo.computeVertexNormals();
   tGeo.setAttribute('aMix', new THREE.BufferAttribute(tMix, 2));
   // Relief that reads from far away: gullies darker, crests lighter, and ridges casting long shadows across distant slopes.
   const shade = new Float32Array(TW * TW);
+  let HMAX = -1e9; for (let k = 0; k < H.length; k++) if (H[k] > HMAX) HMAX = H[k];
   for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
     const k = iz * TW + ix, x = tPos[k * 3], h = H[k], z = tPos[k * 3 + 2];
     const around = H[iz * TW + Math.max(ix - 1, 0)] + H[iz * TW + Math.min(ix + 1, TG)] + H[Math.max(iz - 1, 0) * TW + ix] + H[Math.min(iz + 1, TG) * TW + ix];
@@ -552,6 +554,7 @@ tGeo.computeVertexNormals();
     let lit = 1, far = smooth(450, 650, Math.hypot(x, z));
     if (real) { const nr = nearRoad(x, z); far = smooth(120, 220, nr ? nr.d : 999); }       // on a real course the road goes everywhere: bake wherever the live shadows can't reach
     if (far > 0) for (let t = 20; t < 1400; t += 22) {            // walk toward the sun; does a ridge get in the way?
+      if (h + 3 + sunDir.y * t > HMAX) break;                     // the ray is above the highest ground: nothing further can block it
       const px = x + sunDir.x * t, pz = z + sunDir.z * t;
       if (Math.abs(px) > TS / 2 || Math.abs(pz) > TS / 2) break;
       lit = Math.min(lit, (h + 3 + sunDir.y * t - meshH(px, pz)) / t * 10);
@@ -636,8 +639,8 @@ function asphaltTex(paint = true) {
     g.fillStyle = 'rgba(18,18,20,0.13)'; g.fillRect(rnd() * (W - w), rnd() * (Hh - h), w, h);
   }
   g.lineCap = 'round';
-  for (let i = 0; i < 14; i++) {                       // cracks
-    let x = rnd() * W, y = rnd() * Hh, a = rnd() * 6.28;
+  for (let i = 0; i < 9; i++) {                        // cracks, only along a third of the texture: older stretches between newer ones
+    let x = rnd() * W, y = rnd() * Hh * 0.35, a = rnd() * 6.28;
     g.strokeStyle = 'rgba(10,10,12,0.75)'; g.lineWidth = 1 + rnd() * 2; g.beginPath(); g.moveTo(x, y);
     for (let k = 0, n = 20 + rnd() * 50; k < n; k++) { a += (rnd() - 0.5) * 1.1; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
     g.stroke();
@@ -756,6 +759,7 @@ for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
+let PAVE = null;                 // the pavement's materials, also used where it turns into a side road
 // pavements where OpenStreetMap maps them: a granite kerb, a paved strip 1.6 m wide, then the verge falls away
 {
   // paving: small concrete setts in rows (20 x 10 cm), each a slightly different shade, a row of cobbles along the kerb
@@ -767,6 +771,7 @@ for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [
   for (let y = 0; y < 512; y += 16) { const l = 120 + rnd() * 30 | 0; pg2.fillStyle = `rgb(${l},${l - 3},${l - 8})`; pg2.fillRect(1, y + 1, 22, 14); }   // the gutter row
   const pt = new THREE.CanvasTexture(pc); pt.wrapS = pt.wrapT = THREE.RepeatWrapping; pt.colorSpace = THREE.SRGBColorSpace; pt.anisotropy = 8;
   const kerbMat = new THREE.MeshStandardMaterial({ color: 0x8a8882, roughness: 0.9 }), paveMat = new THREE.MeshStandardMaterial({ map: pt, color: 0xd8d4cc, roughness: 0.95 });
+  PAVE = { kerbMat, paveMat };
   for (const outer of [0, 1]) {
     const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
     if (!any) continue;
@@ -848,7 +853,25 @@ if (bridgeRuns.length) {
   st0.bridges = bridgeRuns.map(r => Math.round(r.length * LEN / N));
 }
 
+/* ---------- paint at junctions and crossings: stop lines, zebras, the give-way line across side roads ---------- */
+const paint = [];               // quads: centre x, y, z, along-direction x, z, length along, width across
+const paintQuad = (x, y, z, ux, uz, len, wid) => paint.push([x, y, z, ux, uz, len, wid]);
+if (real) for (const [x, z, kind] of real.signs || []) {
+  if (![1, 2, 6, 7].includes(kind)) continue;
+  const r = nearRoad(x, z); if (!r || onBridge[r.i]) continue;
+  const k = r.i, hw = halfW(k), t = T[k], tl = Math.hypot(t.x, t.z) || 1, ux = t.x / tl, uz = t.z / tl;
+  const at = (along, lat) => [P[k].x + ux * along + R[k].x * lat, P[k].y + t.y / tl * along + 0.02, P[k].z + uz * along + R[k].z * lat];
+  if (kind === 1 || kind === 2) {             // a solid stop line across the rider's half, 3 m before the light or the sign
+    const [cx, cy, cz] = at(-3, hw / 2); paintQuad(cx, cy, cz, ux, uz, kind === 2 ? 0.5 : 0.3, hw);
+  } else if (kind === 6) {                     // zebra: bars 0.5 m wide with 0.5 m between, across the whole road, 4 m long
+    for (let lat = -hw + 0.5; lat < hw - 0.3; lat += 1) { const [cx, cy, cz] = at(0, lat + 0.25); paintQuad(cx, cy, cz, ux, uz, 4, 0.5); }
+  } else {                                     // a crossing at lights: two dashed lines 4 m apart
+    for (const along of [-2, 2]) for (let lat = -hw + 0.3; lat < hw; lat += 0.5) { const [cx, cy, cz] = at(along, lat + 0.125); paintQuad(cx, cy, cz, ux, uz, 0.12, 0.25); }
+  }
+}
+
 /* ---------- side roads: the first stretch of each road that meets the route ---------- */
+const cornerWalks = [];
 if (SIDE.length) {
   const gravelMap = imgTex(imgGravel, true);
   const bufs = [[], []].map(() => ({ pos: [], uv: [], idx: [] })), bank = { pos: [], uv: [], idx: [] };   // bank: the earth under a way that rides above the ground
@@ -861,6 +884,23 @@ if (SIDE.length) {
       let ex = f0[0], ez = f0[2], d0 = nearRoad(ex, ez)?.d ?? 0;
       for (let k = 0; k < 24; k++) { const nr = nearRoad(ex + tx * 0.5, ez + tz * 0.5); if (!nr || nr.d >= d0 || d0 < 0.3) break; ex += tx * 0.5; ez += tz * 0.5; d0 = nr.d; }
       if (Math.hypot(ex - f0[0], ez - f0[2]) > 0.4) f = [ex, f0[1], ez, ...f0];
+    }
+    // where it meets a road with painted lines, a give-way line across it (broken, as German junctions have it), and
+    // where the route has a pavement on that side, the kerb and pavement turn the corner into the side road
+    if (f.length >= 9) {
+      let m = 1; while (m < f.length / 3 - 1) { const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || nr.d > halfW(nr.i) + 0.6) break; m++; }
+      const nr0 = nearRoad(f[m * 3], f[m * 3 + 2]);
+      if (nr0 && !onBridge[nr0.i]) {
+        let tx = f[m * 3 + 3] - f[m * 3], tz = f[m * 3 + 5] - f[m * 3 + 2]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+        const mt = meta(nr0.i), x0 = f[m * 3], z0 = f[m * 3 + 2], y0 = f[m * 3 + 1] + 0.12;
+        if (!kind && !(mt & 1) && w <= 6.5) for (let lat = -w / 2 + 0.25; lat < w / 2 - 0.2; lat += 0.75) paintQuad(x0 + tz * lat, y0 - 0.08, z0 - tx * lat, tx, tz, 0.5, 0.5);
+        const side = nr0.side > 0 ? 4 : 2;
+        if (mt & side) {
+          const pts = [];
+          for (let q = m; q < f.length / 3 && pts.length < 6; q++) pts.push([f[q * 3], f[q * 3 + 1], f[q * 3 + 2]]);
+          if (pts.length >= 2) cornerWalks.push([w, pts]);
+        }
+      }
     }
     const b = bufs[kind], n = f.length / 3, base = b.pos.length / 3;
     let run = 0;
@@ -904,6 +944,39 @@ if (SIDE.length) {
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: gravelMap, color: 0x8a7a60, roughness: 1, side: THREE.DoubleSide })); m.receiveShadow = true; scene.add(m);
   }
   st0.side = SIDE.length; st0.sideBufs = bufs;
+}
+
+// the paint, and the pavements turning the corner into side roads (1.6 m of paving behind a kerb on each side)
+if (paint.length) {
+  const pos = [], idx = [];
+  for (const [x, y, z, ux, uz, len, wid] of paint) {
+    const b = pos.length / 3, ax = ux * len / 2, az = uz * len / 2, cx = -uz * wid / 2, cz = ux * wid / 2;
+    pos.push(x - ax - cx, y, z - az - cz, x + ax - cx, y, z + az - cz, x + ax + cx, y, z + az + cz, x - ax + cx, y, z - az + cz);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  m.receiveShadow = true; scene.add(m);
+}
+if (cornerWalks.length && PAVE) {
+  const pv = { pos: [], uv: [], idx: [] }, kb = { pos: [], uv: [], idx: [] };
+  const ribbon = (buf, pts, a, b, ya, yb) => {           // a strip from a to b metres right of the side road's line
+    const base = buf.pos.length / 3; let run = 0;
+    pts.forEach(([x, y, z], i) => {
+      const j0 = Math.max(0, i - 1), j1 = Math.min(pts.length - 1, i + 1); let tx = pts[j1][0] - pts[j0][0], tz = pts[j1][2] - pts[j0][2]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      if (i) run += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][2]);
+      buf.pos.push(x - tz * a, y + ya, z + tx * a, x - tz * b, y + yb, z + tx * b); buf.uv.push(0, run / 5, 1, run / 5);
+      if (i) { const p0 = base + 2 * i - 2; buf.idx.push(p0, p0 + 1, p0 + 2, p0 + 1, p0 + 3, p0 + 2); }
+    });
+  };
+  for (const [w, pts] of cornerWalks) for (const sd of [1, -1]) {
+    const e = w / 2;
+    ribbon(kb, pts, sd * e, sd * e, 0, 0.12); ribbon(kb, pts, sd * e, sd * (e + 0.3), 0.12, 0.12); ribbon(pv, pts, sd * (e + 0.3), sd * (e + 1.9), 0.12, 0.12);
+  }
+  for (const [buf, mat] of [[pv, PAVE.paveMat], [kb, PAVE.kerbMat]]) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2)); g.setIndex(buf.idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat.clone()); m.material.side = THREE.DoubleSide; m.receiveShadow = true; scene.add(m);
+  }
 }
 
 /* ---------- grass along the verge (chunks, only the near ones are drawn) ---------- */
@@ -1286,13 +1359,31 @@ if (XMAS) {
     // orchards (Streuobstwiesen) and scrub as the map draws them: fruit trees in loose rows about 10 m apart, low bushes
     if (real.lu) {
       let n = 0;
-      for (let z = -TS * 0.39; z < TS * 0.39 && n < 16000; z += 10) for (let x = -TS * 0.39; x < TS * 0.39 && n < 16000; x += 10) {
+      for (const pass of [0, 1]) for (let z = -TS * 0.39; z < TS * 0.39 && n < 60000; z += 10) for (let x = -TS * 0.39; x < TS * 0.39 && n < 60000; x += 10) {   // first what lies by the road, then the rest
         const u = real.landuse(x, z); if (u !== 4 && u !== 7) continue;
         const jx = x + (rnd() - 0.5) * 4, jz = z + (rnd() - 0.5) * 4, nr = nearRoad(jx, jz);
+        const close = nr && nr.d < 60;
+        if (pass === 0 ? !close : close) continue;
         if ((nr && nr.d < 8) || built.has(cellKey(jx, jz))) continue;
         const sd = nearSide(jx, jz); if (sd && sd.d < 3) continue;
         if (u === 4) { if (rnd() < 0.15) continue; spots.push([jx, meshH(jx, jz), jz, 0.55]); n++; }
-        else for (let k = 0; k < 2; k++) { const bx = jx + (rnd() - 0.5) * 8, bz = jz + (rnd() - 0.5) * 8; spots.push([bx, meshH(bx, bz), bz, 0.32]); n++; }
+        else {                       // scrub is a thicket: near the road a bush every 3 to 4 m, now and then a young tree above it
+          const dense = close ? 5 : 1;
+          for (let k = 0; k < dense; k++) { const bx = jx + (rnd() - 0.5) * 10, bz = jz + (rnd() - 0.5) * 10; spots.push([bx, meshH(bx, bz), bz, rnd() < 0.2 ? 0.7 + rnd() * 0.35 : 0.38 + rnd() * 0.3]); n++; }
+        }
+      }
+    }
+    // right beside the road, finer than the 10 m grid above: thickets on the banks (a narrow strip of scrub is common there)
+    // and trees in the gardens and parks along the street, now and then, never on a house or a path
+    {
+      let g = 0;
+      for (let i = 0; i < N && g < 30000; i += 3) for (const sd of [-1, 1]) for (let off = 6; off < 45; off += 3) {
+        const x = P[i].x + R[i].x * sd * off + (rnd() - 0.5) * 2.5, z = P[i].z + R[i].z * sd * off + (rnd() - 0.5) * 2.5, u = real.landuse(x, z);
+        if (u !== 7 && u !== 6) continue;
+        const nr = nearRoad(x, z); if (!nr || nr.d < 5.5 || built.has(cellKey(x, z))) continue;
+        const sdr = nearSide(x, z); if (sdr && sdr.d < 3) continue;
+        if (u === 7) { if (rnd() < 0.55) { spots.push([x, meshH(x, z), z, rnd() < 0.25 ? 0.7 + rnd() * 0.4 : 0.4 + rnd() * 0.3]); g++; } }
+        else if (rnd() < 0.035) { spots.push([x, meshH(x, z), z, 0.55 + rnd() * 0.45]); g++; }
       }
     }
     // streams and rivers: the water, and the alders, willows and bushes along their banks (a stream through the fields
@@ -1340,13 +1431,17 @@ if (XMAS) {
   // bushes and young trees grows along its edge, as it does at most German forest edges
   if (real) {
     let extra = 0;
-    for (let n = 0; n < 160000 && extra < 22000; n++) {
-      const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, off = 11 + rnd() * rnd() * 420, x = P[i].x + R[i].x * sd * off + (rnd() - 0.5) * 20, z = P[i].z + R[i].z * sd * off + (rnd() - 0.5) * 20;
+    // the woods by the road as a closed stand: a tree about every 7 m out to 130 m (that is what you see of a wood), thinner
+    // further out; and the fringe of bushes where a wood meets open land
+    const cand = [];
+    for (let i = 0; i < N; i += 5) for (const sd of [-1, 1]) for (let off = 11; off < 420; off += off < 130 ? 7 : 16) cand.push([i, sd, off]);
+    for (let c = 0; c < cand.length && extra < 50000; c++) {
+      const [i, sd, off0] = cand[c], off = off0 + (rnd() - 0.5) * 5, x = P[i].x + R[i].x * sd * off + (rnd() - 0.5) * 7, z = P[i].z + R[i].z * sd * off + (rnd() - 0.5) * 7;
       const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
       const sdr = nearSide(x, z); if (sdr && sdr.d < 4) continue;
       if (built.has(cellKey(x, z))) continue;
       if (real.wood(x, z)) { spots.push([x, meshH(x, z), z]); extra++; continue; }
-      if (off < 250 && rnd() < 0.7 && [[6, 0], [-6, 0], [0, 6], [0, -6]].some(([a, b]) => real.wood(x + a, z + b))) { spots.push([x, meshH(x, z), z, rnd() < 0.6 ? 0.35 + rnd() * 0.15 : 0.6 + rnd() * 0.3]); extra++; }
+      if (off < 250 && [[6, 0], [-6, 0], [0, 6], [0, -6]].some(([a, b]) => real.wood(x + a, z + b))) for (let b = 0; b < 2; b++) { const bx = x + (rnd() - 0.5) * 6, bz = z + (rnd() - 0.5) * 6; spots.push([bx, meshH(bx, bz), bz, rnd() < 0.6 ? 0.38 + rnd() * 0.2 : 0.6 + rnd() * 0.3]); extra++; }
     }
   }
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
@@ -1581,7 +1676,7 @@ if (real && real.osm.buildings.length) {
   const PLASTER_TOWN = ['#f2e6cf', '#ecd29c', '#e3bba2', '#d6dde3', '#e6c3bb', '#d9d6c6', '#f4efe6', '#e8d8a8', '#cfd9c8'];
   const BRICK = ['#ffffff', '#f3ddcf', '#e9d2a6', '#d7c7c0'];
   const SHED = ['#d8d4cc', '#bfc4c6', '#c9b49a', '#9f8a70', '#d3cbbb'];
-  const TILE = ['#9a3b2a', '#a5502f', '#8a3324', '#6b3a2a', '#b05c3a'], DARK = ['#3a3c40', '#46484c', '#2f3135', '#55504c'];
+  const TILE = ['#8e4a36', '#9b5a43', '#7c4434', '#6b3f31', '#a3624a', '#86503f'], DARK = ['#3a3c40', '#46484c', '#2f3135', '#55504c'];
   const CHIMNEY = ['#7a3b2c', '#6a3326', '#4a4644', '#8a8580'];
   const gable = new THREE.BufferGeometry();        // a gable roof: two slopes up to a ridge along the house's length
   gable.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -1727,9 +1822,18 @@ if (real && real.osm.buildings.length) {
     }
   }
   // delineator posts out of town on marked roads, every 50 m on both sides, as German country roads have them
+  const postSeen = new Map();
   if (real.rmeta) for (let i = 0; i < N; i += 33) {
     const m = meta(i); if (m & 9 || onBridge[i]) continue;
-    for (const sd of [-1, 1]) { if (mouth[i * 2 + (sd > 0 ? 1 : 0)]) continue; const o = sd * (halfW(i) + 0.75); cellOf(P[i].x, P[i].z).posts.push([P[i].x + R[i].x * o, P[i].z + R[i].z * o, i, sd]); }
+    for (const sd of [-1, 1]) {
+      if (mouth[i * 2 + (sd > 0 ? 1 : 0)]) continue;
+      const o = sd * (halfW(i) + 0.75), x = P[i].x + R[i].x * o, z = P[i].z + R[i].z * o, gx = Math.floor(x / 20), gz = Math.floor(z / 20);
+      let dup = false;                                     // the way back along the same road would put a second post beside it
+      for (let a = -1; a <= 1 && !dup; a++) for (let b = -1; b <= 1 && !dup; b++) for (const [px, pz] of postSeen.get((gx + a) + ',' + (gz + b)) || []) if (Math.hypot(px - x, pz - z) < 25 && Math.abs((px - x) * R[i].x + (pz - z) * R[i].z) < 3) { dup = true; break; }     // on the same side of the road
+      if (dup) continue;
+      (postSeen.get(gx + ',' + gz) || postSeen.set(gx + ',' + gz, []).get(gx + ',' + gz)).push([x, z]);
+      cellOf(P[i].x, P[i].z).posts.push([x, z, i, sd]);
+    }
   }
 
   // the materials are shared by all squares
@@ -1753,12 +1857,17 @@ if (real && real.osm.buildings.length) {
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6 }), bulbGeo = new THREE.SphereGeometry(0.1, 8, 6);
   const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.5 });
   const postGeo = new THREE.BoxGeometry(0.12, 1.0, 0.1), postWhite = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.6 });
-  const townGeo = new THREE.PlaneGeometry(1.6, 0.9), discGeo = new THREE.CircleGeometry(0.42, 28);
+  const townGeo = new THREE.PlaneGeometry(1.6, 0.9), discGeo = new THREE.CircleGeometry(0.42, 28), townGeo2 = new THREE.PlaneGeometry(0.75, 0.75);
   const signMats = new Map();
   const signMat = (kind, text) => {                    // the sign's face, drawn once per text
     const key = kind + ':' + text; if (signMats.has(key)) return signMats.get(key);
     const [cv, cg] = canvas2d(256, kind === 4 ? 144 : 256);
-    if (kind === 4) {
+    if (kind === 6) {                                    // Zeichen 350: a white triangle with a walker on a zebra, on blue
+      cg.fillStyle = '#1a5fb4'; cg.fillRect(0, 0, 256, 256); cg.strokeStyle = '#fff'; cg.lineWidth = 10; cg.strokeRect(10, 10, 236, 236);
+      cg.fillStyle = '#fff'; cg.beginPath(); cg.moveTo(128, 34); cg.lineTo(226, 214); cg.lineTo(30, 214); cg.closePath(); cg.fill();
+      cg.fillStyle = '#111'; for (let i = 0; i < 4; i++) cg.fillRect(70 + i * 32, 176, 18, 26);
+      cg.beginPath(); cg.arc(128, 96, 12, 0, 6.3); cg.fill(); cg.fillRect(120, 108, 16, 40); cg.fillRect(108, 146, 12, 26); cg.fillRect(136, 146, 12, 26);
+    } else if (kind === 4) {
       cg.fillStyle = '#f2c500'; cg.fillRect(0, 0, 256, 144); cg.strokeStyle = '#111'; cg.lineWidth = 8; cg.strokeRect(10, 10, 236, 124);
       cg.fillStyle = '#111'; let fs = 60; cg.font = `bold ${fs}px Arial, sans-serif`;
       while (cg.measureText(text).width > 220 && fs > 18) { fs -= 4; cg.font = `bold ${fs}px Arial, sans-serif`; }
@@ -1797,6 +1906,16 @@ if (real && real.osm.buildings.length) {
     const ns = c.signs.length, stops = im(octGeo, stopMat, ns), yields = im(triGeo, yieldMat, ns), housings = im(box, housingMat, ns), bulbs = im(bulbGeo, bulbMat, ns * 3);
     for (const [x, z, kind, text, at] of c.signs) {
       const r = at !== undefined ? { i: at } : nearRoad(x, z); if (!r) continue;
+      if (kind === 7) continue;                                       // a crossing at lights: its paint is on the road, its lights are mapped apart
+      if (kind === 6) {                                               // a zebra: the blue crossing sign on each side, facing the traffic
+        for (const sd of [1, -1]) {
+          const k = r.i, o = sd * (halfW(k) + (meta(k) & (sd > 0 ? 4 : 2) ? 2.6 : 0.9)), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = meshH(ex, ez);
+          const a = Math.atan2(-T[k].x * sd, -T[k].z * sd);
+          put(poles, ex, y + 1.3, ez, 0, 0.08, 2.6, 0.08);
+          const pl = new THREE.Mesh(townGeo2, signMat(6, '')); pl.position.set(ex - T[k].x * 0.08 * sd, y + 2.3, ez - T[k].z * 0.08 * sd); pl.rotation.y = a; g.add(pl);
+        }
+        continue;
+      }
       const k = r.i, o = halfW(k) + (meta(k) & 4 ? 2.6 : 0.9), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = meshH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z), fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
       put(poles, ex, y + 1.3, ez, 0, 0.08, 2.6, 0.08);
       if (kind === 1) {
@@ -2073,8 +2192,8 @@ const snowMesh = (() => {
 const hz = [hazeCol.r, hazeCol.g, hazeCol.b], grey = (r, g, b) => [r * hazeLum, g * hazeLum, b * hazeLum];
 const warmLit = grey(2.6, 1.75, 1.05), warmDark = grey(0.42, 0.45, 0.58);
 const WEATHER = {
-  day:      { sun: 6.5, sunCol: [1, 0.97, 0.9], hemi: 3.6, fog: 0.00026, fogCol: grey(0.5, 0.6, 0.76), dome: 1, domeH: grey(0.24, 0.36, 0.64), domeZ: grey(0.08, 0.17, 0.5), envH: grey(0.62, 0.64, 0.68), envZ: grey(0.5, 0.55, 0.64),
-              cloud: 0.7, cLit: grey(1.25, 1.25, 1.28), cDark: grey(0.72, 0.76, 0.86), mote: 0, rays: 0.3, rain: 0, rough: 1, tint: 1.12, ground: 1.08, paint: 0, expo: 0.42 },
+  day:      { sun: 8.5, sunCol: [1, 0.97, 0.9], hemi: 3.0, fog: 0.00026, fogCol: grey(0.5, 0.6, 0.76), dome: 1, domeH: grey(0.2, 0.32, 0.62), domeZ: grey(0.05, 0.12, 0.46), envH: grey(0.62, 0.64, 0.68), envZ: grey(0.5, 0.55, 0.64),
+              cloud: 0.85, cLit: grey(1.5, 1.5, 1.52), cDark: grey(0.68, 0.72, 0.82), mote: 0, rays: 0.3, rain: 0, rough: 1, tint: 1.12, ground: 1.08, paint: 0, expo: 0.42 },
   golden:   { sun: 10,  sunCol: [1, 0.69, 0.44], hemi: 2.7, fog: 0.0007, fogCol: hz, dome: 0, domeH: hz, domeZ: hz,
               cloud: 1, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1, rain: 0, rough: 1, tint: 1, ground: 1, paint: 0, expo: 0.37 },
   overcast: { sun: 1.5, sunCol: [1, 1, 1], hemi: 7, fog: 0.0008, fogCol: grey(0.8, 0.83, 0.88), dome: 1, domeH: grey(0.8, 0.83, 0.88), domeZ: grey(0.5, 0.53, 0.6),
@@ -2124,12 +2243,12 @@ function stepWeather(dt) {
   scene.fog.density = wx.fog; scene.fog.color.fromArray(wx.fogCol);
   const u = dome.material.uniforms; u.uA.value = wx.dome; u.uH.value.fromArray(wx.domeH); u.uZ.value.fromArray(wx.domeZ); u.uPaint.value = wx.paint;
   dome.position.copy(camera.position);
-  uCloud.value = wx.cloud; uMote.value = wx.mote; uLid.value = wx.dome; uSunAmt.value = Math.min(1, wx.sun / 10); uWinLit.value = wx.lit;
+  uCloud.value = wx.cloud; uMote.value = wx.mote; uLid.value = wxName === 'day' ? 0 : wx.dome;      // under a clear day's sky the clouds reach down to the hills uSunAmt.value = Math.min(1, wx.sun / 10); uWinLit.value = wx.lit;
   uCloudLit.value.fromArray(wx.cLit); uCloudDark.value.fromArray(wx.cDark); uCloudHaze.value.fromArray(wx.fogCol);
   terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
-  road.material.roughness = wx.rough; road.material.color.setScalar(wx.tint * 1.3);     // wet tarmac: darker and glossier
+  road.material.roughness = wx.rough; road.material.color.setRGB(wx.tint * 1.34, wx.tint * 1.28, wx.tint * 1.15);     // the local chippings: a little yellow-brown     // wet tarmac: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 // the weathers on offer: snow only at Christmas, the starry night only in the lab
@@ -2293,7 +2412,7 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
-window.ride = st; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene;
+window.ride = st; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
