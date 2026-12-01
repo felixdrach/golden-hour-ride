@@ -274,7 +274,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 25 · 01.12. 18:44';
+  const BUILD = 'build 26 · 01.12. 19:01';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -2452,7 +2452,7 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || (mapOnly && Date.now
     chip.textContent = what + ' could not start (' + (why || 'worker error, see the console') + ') – tried again next ride';
     failed();
   };
-  w.postMessage({ id: COURSE });
+  w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
 }
 
 function tick() {

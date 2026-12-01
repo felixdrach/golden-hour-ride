@@ -162,7 +162,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 8;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -206,17 +206,19 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const size = Math.ceil((Math.max(maxE - minE, maxN - minN) + 2 * MARGIN) / 200) * 200, cells = size / CELL, HALF = size / 2;
   const cE = Math.round((minE + maxE) / 2 / CELL) * CELL, cN = Math.round((minN + maxN) / 2 / CELL) * CELL;
   if (size > 16000) throw new Error('that route spreads over more than 14 km: try a smaller loop');
-  const want = new Set();
+  // what is loaded first: the places nearest the rider, ahead of him before behind him (behind counts 2.5 times as far)
+  const score = k => { const d = k * STEP - focus; return d >= 0 ? d : -d * 2.5; };
+  const want = new Map();
   for (let k = 0; k < line.length; k += 10) {
     const [E, N] = line[k];
     for (let i = Math.floor((E - CORRIDOR) / 1000); i <= Math.floor((E + CORRIDOR) / 1000); i++)
       for (let j = Math.floor((N - CORRIDOR) / 1000); j <= Math.floor((N + CORRIDOR) / 1000); j++) {
         const dx = Math.max(i * 1000 - E, 0, E - (i + 1) * 1000), dy = Math.max(j * 1000 - N, 0, N - (j + 1) * 1000);
-        if (Math.hypot(dx, dy) < CORRIDOR) want.add(i + '_' + j);
+        if (Math.hypot(dx, dy) < CORRIDOR) { const key = i + '_' + j, sc = score(k); if (!(want.get(key) <= sc)) want.set(key, sc); }
       }
   }
   let terrain = new Terrain();
-  const credits = new Set(), keys = [...want];
+  const credits = new Set(), keys = [...want.entries()].sort((a, c) => a[1] - c[1]).map(e => e[0]);
   // every survey square of this route is already saved in the browser: no need for the quick stage, the full build takes no longer
   if (quick && keys.length && (await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).catch(() => null)))).every(Boolean)) {
     quick = false; quality = 'survey'; log('The survey heights for this route are already saved: building at full quality.');
@@ -257,17 +259,17 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     // So the map is asked for in 2 km areas along the route, a few at a time, and put together.
     let partial = false;
     const areas = R => {
-      const seen = new Set(), out = [];
+      const best = new Map();                                            // 2 km square -> how soon the rider gets there
       for (let k = 0; k < line.length; k += 20) {
-        const [E, N] = line[k];
+        const [E, N] = line[k], sc = score(k);
         for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
-          for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) if (!seen.has(a + '_' + b)) {
-            seen.add(a + '_' + b);
-            const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
-            out.push([Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(','));
-          }
+          for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
       }
-      return out;
+      return [...best.entries()].sort((p, q) => p[1] - q[1]).map(([key]) => {
+        const [a, b] = key.split('_').map(Number);
+        const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
+        return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
+      });
     };
     const chunked = async (boxes, mk, what) => {
       const got = new Map(); let next = 0, done = 0, failed = 0;

@@ -5,14 +5,14 @@ import { getCourse } from './store.js';
 import { utmToLl } from './geo.js';
 
 onmessage = async e => {
-  const { id } = e.data;
+  const { id, focus = 0 } = e.data;
   try {
     const rec = await getCourse(id);
     if (!rec || ((rec.info.quality || 'survey') === 'survey' && rec.osm?.buildings?.length && (rec.info.mapVersion || 1) >= MAP_VERSION)) return postMessage({ done: true, already: true });
     // the routed line it was built on (stored since map version 3); older routes are routed again, and only if the
     // routing server is down rebuilt along a curve smoothed through the stored road (every 15 m)
     const c = rec.course, fallback = c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback },
+    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback, focus },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });
   } catch (err) { postMessage({ error: err.message }); }
