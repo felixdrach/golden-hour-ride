@@ -54,6 +54,8 @@ export async function togglePlanner({ current }) {
     <div class="muted" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
   const $ = id => panel.querySelector('#' + id);
   $('pl-close').onclick = () => togglePlanner({});
+  const esc = e => { if (e.key === 'Escape') { removeEventListener('keydown', esc); if (panel) togglePlanner({}); } };
+  addEventListener('keydown', esc);                                     // Esc closes it too
   $('pl-loop').checked = last.loop;
   const places = $('pl-places');
   const addPlace = (v = '') => {

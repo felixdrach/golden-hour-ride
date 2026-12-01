@@ -113,6 +113,7 @@
   <input id="pwr" type="range" min="0" max="600" step="5" value="220" aria-label="Power in watts">
   <span id="keys">↑ ↓ keys</span>
   <button id="skip" title="Jump 250 m up the road (→ key; ← goes back)">Skip 250 m ›</button>
+  <button id="restart" title="Back to the start of the route (you can also click anywhere on the height profile in the map)">Restart</button>
   <button id="sound" title="Sound mixer: wind and tyres, rain, traffic and radio">Sound</button>
   <button id="voice" title="Say: rain, mist, overcast, sunny, skip, back, hide or show. For a smart trainer: easier or gear down, harder or gear up, flat, full">Voice: off</button>
   <select id="course" title="Choose a course: the invented valley or a real road built from survey data" aria-label="Course"></select>
@@ -2227,10 +2228,12 @@ const frameHooks = [];
   }
 }
 
+$('restart').addEventListener('click', () => { st.s = 0; });
+
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
   const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
-    ['Trainer', ['bt', 'wt', 'hills']], ['Ride', ['skip', 'logbtn', 'clean']]];
+    ['Trainer', ['bt', 'wt', 'hills']], ['Ride', ['skip', 'restart', 'logbtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
     const items = ids.map($).filter(Boolean); if (!items.length) continue;

@@ -55,9 +55,11 @@ const MAPS = {
 };
 
 const CSS = `
-  #minimap-map, #minimap-zoom, #minimap-up { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
+  #minimap-map, #minimap-zoom, #minimap-up, #minimap-size { position: absolute; right: 6px; top: 6px; z-index: 1; font: 600 10px -apple-system, Helvetica, Arial, sans-serif; letter-spacing: .04em; color: #fff;
     background: rgba(20,16,12,.65); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 8px; cursor: pointer; }
   #minimap-zoom { left: 6px; right: auto; }
+  #minimap-size { padding: 2px 7px; font-size: 13px; line-height: 1.1; }
+  #minimap-map { top: 30px; }
   #minimap-up { left: 6px; right: auto; top: 28px; }
   #minimap { position: fixed; left: 18px; top: 18px; border-radius: 14px; overflow: hidden; cursor: pointer; z-index: 2;
     background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); }
@@ -214,7 +216,14 @@ export function init(ctx) {
     const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; headA = heading(i); phi = -Math.PI / 2 - headA; ulabel(); layout(); draw();
   });
   ulabel(); box.append(ub);
-  box.addEventListener('click', () => { big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); layout(); draw(); });
+  const sz = document.createElement('button'); sz.id = 'minimap-size'; sz.title = 'Make the map bigger or smaller';
+  const szlabel = () => { sz.textContent = big ? '⤡' : '⤢'; };
+  sz.addEventListener('click', e => { e.stopPropagation(); big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); szlabel(); layout(); draw(); });
+  szlabel(); box.append(sz);
+  // a click on the height profile jumps to that place on the course
+  const jump = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (y > MH) { st.s = Math.max(0, Math.min(0.9999, x / r.width)) * LEN; draw(); } };
+  cv.style.cursor = 'default'; box.style.cursor = 'default'; box.addEventListener('click', jump);
+  cv.addEventListener('mousemove', e => { const r = cv.getBoundingClientRect(); cv.style.cursor = e.clientY - r.top > MH ? 'pointer' : 'default'; });
 
   function draw() {
     g.clearRect(0, 0, W, MH + PH);
