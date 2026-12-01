@@ -39,6 +39,7 @@
   #hval { min-width: 74px; text-align: center; }
   #log { position: fixed; top: 64px; right: 18px; width: 270px; max-height: 70vh; overflow: auto; padding: 14px 16px; border-radius: 14px;
     background: rgba(20,16,12,.72); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(8px); font-size: 13px; color: #fff; }
+  #log #logx { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; padding: 0; border-radius: 50%; font-size: 14px; line-height: 1; }
   #log h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
   #log .tot { display: flex; gap: 18px; margin-bottom: 12px; }
   #log .tot b { display: block; font-size: 22px; font-weight: 300; font-variant-numeric: tabular-nums; }
@@ -2095,14 +2096,18 @@ if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rej
     const all = load().filter(r => r.t !== ride.t); if (st.dist >= MIN) all.push({ ...ride, m: Math.round(st.dist) });
     const today = new Date().toDateString(), sum = f => all.filter(f).reduce((a, r) => a + r.m, 0);
     const rows = all.slice(-10).reverse().map(r => `<tr><td>${day(r.t)}</td><td class="muted">${(COURSES.find(c => c.id === r.c) || COURSES[0]).short}</td><td class="muted">${mins(r.s)}</td><td>${km(r.m)} km</td></tr>`).join('');
-    box.innerHTML = `<h3>Ride log</h3><div class="tot"><div><b>${km(sum(r => new Date(r.t).toDateString() === today))}</b><span>km today</span></div>` +
+    box.innerHTML = `<button id="logx" aria-label="Close the log">✕</button><h3>Ride log</h3><div class="tot"><div><b>${km(sum(r => new Date(r.t).toDateString() === today))}</b><span>km today</span></div>` +
       `<div><b>${km(sum(() => true))}</b><span>km in total</span></div><div><b>${all.length}</b><span>rides</span></div></div>` +
       (rows ? `<table>${rows}</table>` : `<div class="muted">Rides appear here after the first 100 m.</div>`) +
       (ok ? '' : `<div class="muted" style="margin-top:8px">This browser is not letting the page save, so the log will not be kept.</div>`) +
       (all.length ? `<button id="logclear">Clear log</button>` : '');
+    $('logx').onclick = close;
     const c = $('logclear'); if (c) c.onclick = () => { if (confirm('Delete the whole ride log from this browser?')) { try { localStorage.removeItem(KEY); } catch {} st.dist = 0; ride.s = 0; draw(); } };
   };
-  btn.onclick = () => { box.hidden = !box.hidden; btn.classList.toggle('on', !box.hidden); if (!box.hidden) draw(); };
+  const close = () => { box.hidden = true; btn.classList.remove('on'); };
+  btn.onclick = e => { e.stopPropagation(); box.hidden = !box.hidden; btn.classList.toggle('on', !box.hidden); if (!box.hidden) draw(); };
+  document.addEventListener('click', e => { if (!box.hidden && !e.target.closest('#log, #logbtn')) close(); });      // a click anywhere else closes it
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   setInterval(() => { save(); if (!box.hidden) draw(); }, 5000);
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', save);
@@ -2300,8 +2305,8 @@ function tick() {
   // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
-  // Descents count half, and above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
-  const v = st.v, slope = pose.t.y > 0 ? pose.t.y : pose.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
+  // Full gravity both ways; above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
+  const v = st.v, slope = pose.t.y, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
   const force = st.power * 0.975 / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
   if (SCENERY !== null) {
