@@ -274,7 +274,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 26 · 01.12. 19:01';
+  const BUILD = 'build 27 · 01.12. 19:02';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -2319,7 +2319,14 @@ function startAudio() {
     src.connect(f).connect(g).connect(ac.destination); src.start();
     return { f, g };
   };
-  audio = { ac, wind: mk('bandpass', 500, 0.5), tyre: mk('lowpass', 240, 0.8), rain: mk('highpass', 2600, 0.5) };
+  // a bicycle tyre on asphalt is a soft, light hiss (a car's is a low rumble); the freewheel buzzes when you stop pedalling:
+  // a train of tiny clicks that runs faster the faster the wheel turns
+  const cb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), cd = cb.getChannelData(0), per = Math.round(ac.sampleRate / 40);
+  for (let i = 0; i < cd.length; i++) { const k = i % per; cd[i] = k < 90 ? (Math.random() * 2 - 1) * Math.exp(-k / 18) : 0; }
+  const click = ac.createBufferSource(); click.buffer = cb; click.loop = true;
+  const cf = ac.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 3800; cf.Q.value = 1.2;
+  const cg = ac.createGain(); cg.gain.value = 0; click.connect(cf).connect(cg).connect(ac.destination); click.start();
+  audio = { ac, wind: mk('bandpass', 500, 0.5), tyre: mk('bandpass', 1900, 0.6), hum: mk('lowpass', 150, 0.7), rain: mk('highpass', 2600, 0.5), free: { src: click, g: cg } };
 }
 const { level: soundLevel } = await import('./js/sound.js');     // the mixer: each kind of sound has its own level
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
@@ -2512,9 +2519,14 @@ function tick() {
   if (audio) {
     const t = audio.ac.currentTime;
     const rideL = soundLevel('ride');
-    audio.wind.g.gain.setTargetAtTime(Math.min(0.5, st.v * st.v / 400 * 0.35) * rideL, t, 0.2);
+    const wv = Math.max(0, st.v - 3);                                   // below about 10 km/h there is hardly any wind to hear
+    audio.wind.g.gain.setTargetAtTime(Math.min(0.5, wv * wv / 320 * 0.35) * rideL, t, 0.3);
     audio.wind.f.frequency.setTargetAtTime(300 + st.v * 40, t, 0.2);
-    audio.tyre.g.gain.setTargetAtTime(Math.min(0.35, st.v / 15 * 0.25) * rideL, t, 0.2);
+    audio.tyre.g.gain.setTargetAtTime(Math.min(0.1, st.v / 10 * 0.06) * rideL, t, 0.2);
+    audio.hum.g.gain.setTargetAtTime(Math.min(0.03, st.v / 15 * 0.02) * rideL, t, 0.3);
+    const coast = st.power < 15 && st.v > 1.2 ? 1 : 0;                  // not pedalling: the freewheel buzzes
+    audio.free.src.playbackRate.setTargetAtTime(Math.min(2.5, st.v / 7), t, 0.1);
+    audio.free.g.gain.setTargetAtTime(coast * Math.min(0.5, 0.2 + st.v / 30) * rideL, t, 0.15);
     audio.rain.g.gain.setTargetAtTime(wx.rain * 0.1 * soundLevel('weather'), t, 0.4);
   }
 
