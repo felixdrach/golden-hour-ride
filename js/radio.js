@@ -15,6 +15,7 @@ const STATIONS = [
 ].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true, sensitivity: 'base' }));
 const KEY = 'golden-hour-ride-radio';
 import { sound, set, level, onChange } from './sound.js';
+import { placePop } from './hovermenu.js';
 
 export function init(ctx) {
   const uk = ctx.COURSE_INFO.drive === 'left';
@@ -82,7 +83,7 @@ export function init(ctx) {
     clearTimeout(hideT); mark();
     const r = btn.getBoundingClientRect();
     pop.hidden = false;
-    pop.style.top = (r.bottom + 6) + 'px'; pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px';
+    placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(hideT); hideT = setTimeout(() => { if (!pop.matches(':hover') && !btn.matches(':hover')) pop.hidden = true; else hideSoon(400); }, ms); };
   btn.addEventListener('mouseenter', show);

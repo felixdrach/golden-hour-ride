@@ -25,6 +25,13 @@
     border-radius: 999px; padding: 6px 12px; cursor: pointer; backdrop-filter: blur(6px); max-width: 230px; }
   #ctl select option { color: #000; }
   #ctl button.on { background: rgba(255,255,255,.3); border-color: #fff; }
+  .grp { position: relative; }
+  .gpanel { position: absolute; top: calc(100% + 8px); right: 0; display: none; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; min-width: 200px;
+    background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.25); border-radius: 14px; backdrop-filter: blur(10px); z-index: 7; }
+  .grp.open > .gpanel { display: flex; }
+  .grp.open > .gb { background: rgba(255,255,255,.3); border-color: #fff; }
+  .gpanel > button, .gpanel > select { text-align: left; }
+  .gpanel > input { width: auto; }
   #hills { display: flex; gap: 4px; align-items: center; }
   #hills button { min-width: 30px; padding-left: 0; padding-right: 0; }
   #hval { min-width: 74px; text-align: center; }
@@ -75,6 +82,9 @@
     #hud b { font-size: 24px; } #hud div { min-width: 52px; } #hud span { font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
     #refine { left: 14px; bottom: 78px; }
     body.menuopen #refine { display: none; }
+    body.menuopen #ctl > .grp { flex: 1 1 45%; } .gb { width: 100%; }
+    body.menuopen #ctl > .grp.open { flex: 1 1 100%; }
+    .gpanel { position: static; margin-top: 6px; min-width: 0; }
     #log { right: 10px; left: 10px; width: auto; top: 62px; }
   }
 </style>
@@ -2194,6 +2204,22 @@ const frameHooks = [];
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
+}
+
+/* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
+{
+  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
+    ['Trainer', ['bt', 'hills']], ['Ride', ['skip', 'logbtn', 'clean']]];
+  const all = [];
+  for (const [name, ids] of GROUPS) {
+    const items = ids.map($).filter(Boolean); if (!items.length) continue;
+    const g = document.createElement('div'); g.className = 'grp';
+    const b = document.createElement('button'); b.className = 'gb'; b.textContent = name + ' ▾';
+    const p = document.createElement('div'); p.className = 'gpanel'; p.append(...items);
+    g.append(b, p); ctl.append(g); all.push(g);
+    b.addEventListener('click', e => { e.stopPropagation(); const was = g.classList.contains('open'); all.forEach(x => x.classList.remove('open')); g.classList.toggle('open', !was); });
+  }
+  addEventListener('click', e => { if (!e.target.closest('.grp, .hpop, #radiopop, #trafficpop')) all.forEach(x => x.classList.remove('open')); });
 }
 
 /* ---------- a route planned in a hurry: its survey heights are built while you ride ---------- */

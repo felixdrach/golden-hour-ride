@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { level } from './sound.js';
+import { placePop } from './hovermenu.js';
 
 // Real car models, if there are any: listed in assets/cars/cars.json as
 //   { "cars": [ { "file": "milano/scene.gltf", "title": "Milano '95", "author": "…", "license": "CC BY 4.0", "url": "…",
@@ -251,7 +252,7 @@ export function init(ctx) {
     clearTimeout(hideT);
     const r = btn.getBoundingClientRect();
     pop.hidden = false; range.value = step; say();
-    pop.style.top = (r.bottom + 6) + 'px'; pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px';
+    placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(hideT); hideT = setTimeout(() => { if (!pop.matches(':hover') && !btn.matches(':hover')) pop.hidden = true; else hideSoon(400); }, ms); };
   btn.addEventListener('mouseenter', show);

@@ -17,6 +17,19 @@ function style() {
   document.head.append(css);
 }
 
+// Where a pop-up goes: under its button, or beside the drop-down panel when the button is in one.
+export function placePop(btn, pop) {
+  const r = btn.getBoundingClientRect(), host = btn.closest('.gpanel');
+  if (host && innerWidth > 640) {
+    const pr = host.getBoundingClientRect();
+    pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, r.top)) + 'px';
+    pop.style.left = (pr.left - pop.offsetWidth - 6 >= 8 ? pr.left - pop.offsetWidth - 6 : pr.right + 6) + 'px';
+    return;
+  }
+  pop.style.top = (r.bottom + 6) + 'px';
+  pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px';
+}
+
 // fill(pop) puts the content in, each time the menu opens. Returns { pop, hide }.
 export function hoverMenu(btn, fill, { cls = '' } = {}) {
   style();
@@ -28,9 +41,7 @@ export function hoverMenu(btn, fill, { cls = '' } = {}) {
     clearTimeout(t);
     if (pop.hidden) { pop.replaceChildren(); fill(pop); }
     pop.hidden = false;
-    const r = btn.getBoundingClientRect();
-    pop.style.top = (r.bottom + 6) + 'px';
-    pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px';
+    placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(t); t = setTimeout(() => { if (pop.matches(':hover') || btn.matches(':hover') || pop.contains(document.activeElement)) hideSoon(400); else pop.hidden = true; }, ms); };
   btn.addEventListener('mouseenter', show);
