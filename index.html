@@ -99,7 +99,7 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script src="assets/courses.js?v=1"></script>
+<script src="assets/courses.js?v=31"></script>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -133,7 +133,19 @@
 <div id="log" hidden></div>
 <div id="ver" title="Build of this page and the map data of this course"></div>
 <details id="creditbox"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details>
-<div id="loading">Building the valley…</div>
+<div id="loading">Starting…</div>
+<script>
+// if the ride never gets going, say why on the loading screen instead of waiting for ever
+(() => {
+  const say = m => { const el = document.getElementById('loading'); if (el && !window.__rideUp) { el.style.cssText += ';white-space:pre-wrap;text-transform:none;letter-spacing:0;font-size:14px;max-width:80vw;margin:auto'; el.textContent = m; } };
+  let last = '';
+  addEventListener('error', e => {
+    if (!e.message) { if (e.target && e.target.tagName === 'SCRIPT') last = 'could not load ' + e.target.src; return; }   // a missing file: only told if nothing starts
+    last = e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''); say('Could not start: ' + last + '\n\nReload with Ctrl+Shift+R. If it stays, send this text.'); }, true);
+  addEventListener('unhandledrejection', e => { last = String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 400); say('Could not start: ' + last + '\n\nReload with Ctrl+Shift+R. If it stays, send this text.'); });
+  setTimeout(() => { if (!window.__rideUp) say((document.getElementById('loading') || {}).textContent + '\n\nThis is taking long' + (last ? ': ' + last : '') + '.\nReload with Ctrl+Shift+R; close other tabs with the ride; if it stays, send this text.'); }, 45000);
+})();
+</script>
 
 <script type="module">
 import * as THREE from 'three';
@@ -265,7 +277,7 @@ scene.add(hemi);
 // the real courses are listed in assets/courses.js (tools/build_course_de.py adds German ones to it)
 // and routes planned in this browser with the route planner (js/planner.js) are kept in IndexedDB (js/store.js)
 let SAVED = [];
-try { SAVED = (await (await import('./js/store.js')).listCourses()).map(c => ({ ...c, mine: true })); } catch (err) { console.warn('saved routes:', err); }
+try { SAVED = (await Promise.race([(await import('./js/store.js')).listCourses(), new Promise((_, no) => setTimeout(() => no(new Error('the browser database did not answer (another tab with the ride open?)')), 6000))])).map(c => ({ ...c, mine: true })); } catch (err) { console.warn('saved routes:', err); }
 const BUNDLED = window.RIDE_COURSE_LIST || [{ id: 'leckhampton', name: 'Leckhampton Hill loop', short: 'Leckhampton', start: 850, vintage: true }];
 // the start course is the bundled one marked "default" (Weissach - Prevorst), then the favourites; the invented valley is just one more choice
 const COURSES = [...BUNDLED.filter(c => c.default), ...SAVED.filter(c => c.fav), { id: 'valley', name: 'Valley (invented)', short: 'Alps' },
@@ -277,10 +289,10 @@ const COURSE = COURSE_INFO.id;
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
 const SCENERY = new URLSearchParams(location.search).get('scenery');
 let real = null;
+$('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
-  $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 31 · 01.12. 22:10';
+  const BUILD = 'build 32 · 01.12. 22:20';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -2765,7 +2777,7 @@ function tick() {
   }
 
   composer.render();
-  if (first) { first = false; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
+  if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }
 tick();
