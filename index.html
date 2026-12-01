@@ -274,7 +274,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 27 · 01.12. 19:02';
+  const BUILD = 'build 28 · 01.12. 19:12';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -542,7 +542,8 @@ function speckleTex(size, base, spread, count) {
 }
 /* ---------- seasons: spring, summer, autumn, winter (see setSeason below); these are shared by the materials ---------- */
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
-const seasonal = {};              // the meshes and materials a season changes, filled in as they are built
+const seasonal = {};
+const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
 terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the steeps, snow up high; a second, larger sample hides the tiling
@@ -884,7 +885,7 @@ const chunks = [];
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
     }
-    mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh);
+    mesh.computeBoundingSphere(); mesh.receiveShadow = true; scene.add(mesh);     // drawn only when in view
     return mesh;
   };
   if (!XMAS) for (let c0 = 0; c0 + PER <= N; c0 += PER) chunks.push({ c: P[c0 + PER / 2], mesh: null, build: () => build(c0) });
@@ -1224,10 +1225,14 @@ if (XMAS) {
     if (!real && y > 240) continue;
     spots.push([x, y, z]);
   }
-  const fol = new THREE.InstancedMesh(folGeo, folMat, spots.length);
-  const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 }), spots.length);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
-  spots.forEach(([x, y, z], i) => {
+  const TB = 600, groups = new Map(), fols = [];
+  for (const sp of spots) { const k = Math.floor(sp[0] / TB) + ',' + Math.floor(sp[2] / TB); (groups.get(k) || groups.set(k, []).get(k)).push(sp); }
+  let off = 0;
+  for (const [key, list] of groups) {
+  const fol = new THREE.InstancedMesh(folGeo, folMat, list.length), trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
+  list.forEach(([x, y, z], i) => {
     const s = 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
     m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
@@ -1244,8 +1249,13 @@ if (XMAS) {
     }
     fol.setColorAt(i, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
   });
-  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
-  if (fol.instanceColor) Object.assign(seasonal, { fol, folMat, folBase: fol.instanceColor.array.slice(), pines: !real });   // (a course may have no trees at all)
+  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }     // drawn only when in view
+  const [a, b] = key.split(',').map(Number);
+  treeCells.push({ cx: (a + 0.5) * TB, cz: (b + 0.5) * TB, meshes: [fol, trunk] });
+  if (fol.instanceColor) fols.push({ fol, base: fol.instanceColor.array.slice(), off });
+  off += list.length;
+  }
+  if (fols.length) Object.assign(seasonal, { fols, folMat, pines: !real });   // (a course may have no trees at all)
 }
 
 if (xl.p.length) {         // every Christmas light is one glowing point; bright enough to bloom
@@ -1269,6 +1279,7 @@ if (xl.p.length) {         // every Christmas light is one glowing point; bright
 }
 
 /* ---------- buildings, hedges and walls (real courses) ---------- */
+let houseStream = null;           // builds the squares of land the rider can see (set below for real courses)
 if (real && real.osm.buildings.length) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
@@ -1558,116 +1569,125 @@ if (real && real.osm.buildings.length) {
     for (const m of meshes) if (m.count) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; g.add(m); } else m.dispose();
     scene.add(g); return g;
   };
-  const distant = town(far), byRoad = close.length ? town(close) : null;
+  // ---------- what is built where: the land is cut into 600 m squares, and only the squares the rider can see are built.
+  // Ahead of him (a half circle, 2 km out) the houses; within about 1 km the hedges, walls, rails, fences, lamps and signs
+  // too. Behind him only a little, with less detail; squares that fall well behind are taken down again.
+  const BOX = 600, cells = new Map(), L = real.osm.lines;
+  const cellOf = (x, z) => {
+    const a = Math.floor(x / BOX), b = Math.floor(z / BOX), k = a + ',' + b;
+    let c = cells.get(k);
+    if (!c) cells.set(k, c = { cx: (a + 0.5) * BOX, cz: (b + 0.5) * BOX, far: [], close: [], L: [], lamps: [], signs: [], far3: null, close3: null, lines3: null });
+    return c;
+  };
+  for (const b of far) cellOf(b[0], b[1]).far.push(b);
+  for (const b of close) cellOf(b[0], b[1]).close.push(b);
+  for (const l of L) cellOf((l[0] + l[2]) / 2, (l[1] + l[3]) / 2).L.push(l);
+  for (const p of real.lamps || []) cellOf(p[0], p[1]).lamps.push(p);
+  for (const p of real.signs || []) cellOf(p[0], p[1]).signs.push(p);
+
+  // the materials are shared by all squares
+  const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 500; i++) { const l = 30 + rnd() * 50 | 0; hg.fillStyle = `rgb(${l * 0.7 | 0},${l + 20},${l * 0.4 | 0})`; hg.fillRect(rnd() * 64, rnd() * 64, 2 + rnd() * 3, 2 + rnd() * 3); }
+  const [sc2, sg] = canvas2d(64, 64); sg.fillStyle = '#9c927c'; sg.fillRect(0, 0, 64, 64); speck(sg, 64, 64, 150, 90, 500);
+  const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const hedgeMat = new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), stoneWallMat = new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 });
+  seasonal.hedge = { material: hedgeMat };
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 }), postMat = new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.5 });
+  const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
+  fg.fillRect(0, 0, 4, 32); fg.fillRect(30, 4, 4, 28); fg.fillRect(60, 0, 4, 32); fg.fillRect(0, 7, 64, 3); fg.fillRect(0, 17, 64, 3);
+  const ft = new THREE.CanvasTexture(fc); ft.colorSpace = THREE.SRGBColorSpace;
+  const fenceGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), fenceMat = new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x6d7174, metalness: 0.5, roughness: 0.6 });
+  const octGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.05, 8).rotateX(Math.PI / 2).rotateZ(Math.PI / 8), triGeo = new THREE.CylinderGeometry(0.6, 0.6, 0.05, 3).rotateX(Math.PI / 2);
+  const stopMat = new THREE.MeshStandardMaterial({ color: 0xb8241c, roughness: 0.5 }), yieldMat = new THREE.MeshStandardMaterial({ color: 0xc4301f, roughness: 0.5 });
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6 }), bulbGeo = new THREE.SphereGeometry(0.1, 8, 6);
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.5 });
+
+  // hedges, walls, guard rails, fences, street lamps, traffic lights and signs of one square
+  const lineLayer = c => {
+    const g = new THREE.Group(), meshes = [];
+    const im = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, n)); m.count = 0; meshes.push(m); return m; };
+    const put = (m, x, y, z, a, sx, sy, sz, colour) => { q.setFromAxisAngle(up, a); m.setMatrixAt(m.count, m4.compose(ps.set(x, y, z), q, sc.set(sx, sy, sz))); if (colour !== undefined) m.setColorAt(m.count, col.set(colour)); m.count++; };
+    const n = c.L.length, hedges = im(box, hedgeMat, n), walls = im(box, stoneWallMat, n), rails = im(box, steel, n), posts = im(box, postMat, n), fences = im(fenceGeo, fenceMat, n);
+    for (const [x1, z1, x2, z2, kind] of c.L) {
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), y = meshH(mx, mz);
+      if (kind === 0) put(hedges, mx, y - 0.5, mz, a, len + 0.5, 2.1 + rnd() * 0.3, 1.3 + rnd() * 0.3);
+      else if (kind === 1) put(walls, mx, y - 0.5, mz, a, len + 0.3, 1.6, 0.55);
+      else if (kind === 2) { put(rails, mx, y + 0.5, mz, a, len + 0.05, 0.3, 0.07); put(posts, x1, meshH(x1, z1) - 0.05, z1, a, 0.1, 0.85, 0.1); }   // only what OpenStreetMap maps
+      else if (kind === 4) put(fences, mx, y, mz, a, len, 1.2, 1);
+    }
+    // street lamps: a grey pole with an arm and a lamp head reaching over the road
+    const poles = im(box, poleMat, c.lamps.length * 2 + c.signs.length * 2);
+    for (const [x, z] of c.lamps) {
+      const y = meshH(x, z), r = nearRoad(x, z), a = r ? Math.atan2(P[r.i].z - z, P[r.i].x - x) : 0;
+      put(poles, x, y + 2.9, z, 0, 0.14, 5.8, 0.14);
+      put(poles, x + Math.cos(a) * 0.6, y + 5.75, z + Math.sin(a) * 0.6, -a, 1.5, 0.12, 0.25);
+    }
+    // traffic lights, stop and give-way signs on this road: at its right-hand edge, facing the rider
+    const ns = c.signs.length, stops = im(octGeo, stopMat, ns), yields = im(triGeo, yieldMat, ns), housings = im(box, housingMat, ns), bulbs = im(bulbGeo, bulbMat, ns * 3);
+    for (const [x, z, kind] of c.signs) {
+      const r = nearRoad(x, z); if (!r) continue;
+      const k = r.i, ex = P[k].x + R[k].x * 4.3, ez = P[k].z + R[k].z * 4.3, y = meshH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z), fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
+      put(poles, ex, y + 1.3, ez, 0, 0.08, 2.6, 0.08);
+      if (kind === 1) {
+        put(housings, ex, y + 3.0, ez, a, 0.3, 1.0, 0.25);
+        for (let b = 0; b < 3; b++) put(bulbs, fx - T[k].x * 0.06, y + 3.3 - b * 0.3, fz - T[k].z * 0.06, a, 1, 1, 0.4, b === 0 ? 0x661111 : b === 1 ? 0x554400 : 0x22dd55);
+      } else put(kind === 2 ? stops : yields, fx, y + 2.4, fz, a, 1, 1, 1);
+    }
+    for (const m of meshes) if (m.count) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); g.add(m); } else m.dispose();
+    return g;
+  };
+
+  // houses: all, distant only, or none (the Houses button); the German courses go through towns: all by default
+  const btn = $('houses'), MODES = [['all', 'All'], ['distant', 'Distant only'], ['off', 'Off']];
+  let mode = localStorage.getItem(HOUSES_KEY) || (COURSE_INFO.drive !== 'left' ? 'all' : 'distant');
+  const showMode = () => { for (const c of cells.values()) { if (c.far3) c.far3.visible = mode !== 'off'; if (c.close3) c.close3.visible = mode === 'all'; } };
+  const apply = m => {
+    mode = MODES.some(([k]) => k === m) ? m : 'all'; showMode();
+    btn.textContent = 'Houses: ' + MODES.find(([k]) => k === mode)[1].toLowerCase();
+    try { localStorage.setItem(HOUSES_KEY, mode); } catch {}
+  };
   if (far.length || close.length) {
-    // all, distant only, or none; the German courses go through towns: all by default
-    const btn = $('houses'), MODES = [['all', 'All'], ['distant', 'Distant only'], ['off', 'Off']];
-    let mode = localStorage.getItem(HOUSES_KEY) || (COURSE_INFO.drive !== 'left' ? 'all' : 'distant');
-    const apply = m => {
-      mode = MODES.some(([k]) => k === m) ? m : 'all';
-      distant.visible = mode !== 'off'; if (byRoad) byRoad.visible = mode === 'all';
-      btn.textContent = 'Houses: ' + MODES.find(([k]) => k === mode)[1].toLowerCase();
-      try { localStorage.setItem(HOUSES_KEY, mode); } catch {}
-    };
     btn.hidden = false; apply(mode);
     choiceMenu(btn, () => MODES.map(([id, label]) => ({ id, label, on: id === mode })), apply);
     btn.onclick = () => apply(MODES[(MODES.findIndex(([k]) => k === mode) + 1) % MODES.length][0]);
   }
 
-  // hedges and dry-stone walls, laid in short pieces that follow the ground
-  const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 500; i++) { const l = 30 + rnd() * 50 | 0; hg.fillStyle = `rgb(${l * 0.7 | 0},${l + 20},${l * 0.4 | 0})`; hg.fillRect(rnd() * 64, rnd() * 64, 2 + rnd() * 3, 2 + rnd() * 3); }
-  const [sc2, sg] = canvas2d(64, 64); sg.fillStyle = '#9c927c'; sg.fillRect(0, 0, 64, 64); speck(sg, 64, 64, 150, 90, 500);
-  const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
-  const L = real.osm.lines, kinds = [
-    seasonal.hedge = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), L.length),
-    new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 }), L.length)], n = [0, 0];
-  for (const [x1, z1, x2, z2, kind] of L) {
-    if (kind > 1) continue;        // guard rails are built below
-    const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1);
-    q.setFromAxisAngle(up, -Math.atan2(z2 - z1, x2 - x1));
-    kinds[kind].setMatrixAt(n[kind]++, m4.compose(ps.set(mx, meshH(mx, mz) - 0.5, mz), q, kind ? sc.set(len + 0.3, 1.6, 0.55) : sc.set(len + 0.5, 2.1 + rnd() * 0.3, 1.3 + rnd() * 0.3)));
-  }
-  kinds.forEach((m, k) => { m.count = n[k]; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); });
-
-  // guard rails: only what OpenStreetMap maps (kind 2). A galvanised W-beam on a post every piece, on the ground it stands on.
-  const GR = L.filter(l => l[4] === 2);
-  if (GR.length) {
-    const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 });
-    const rails = new THREE.InstancedMesh(box, steel, GR.length), posts = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.55 }), GR.length);
-    GR.forEach(([x1, z1, x2, z2], i) => {
-      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), g = meshH(mx, mz);
-      q.setFromAxisAngle(up, a);
-      rails.setMatrixAt(i, m4.compose(ps.set(mx, g + 0.5, mz), q, sc.set(len + 0.05, 0.3, 0.07)));
-      posts.setMatrixAt(i, m4.compose(ps.set(x1, meshH(x1, z1) - 0.05, z1), q, sc.set(0.1, 0.85, 0.1)));
-    });
-    for (const m of [rails, posts]) { m.count = GR.length; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
-  }
-
-  // fences: only those OpenStreetMap maps (kind 4), two rails between posts
-  const F = L.filter(l => l[4] === 4);
-  if (F.length) {
-    const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
-    fg.fillRect(0, 0, 4, 32); fg.fillRect(30, 4, 4, 28); fg.fillRect(60, 0, 4, 32); fg.fillRect(0, 7, 64, 3); fg.fillRect(0, 17, 64, 3);
-    const ft = new THREE.CanvasTexture(fc); ft.colorSpace = THREE.SRGBColorSpace;
-    const fences = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1 }), F.length);
-    F.forEach(([x1, z1, x2, z2], i) => {
-      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1);
-      q.setFromAxisAngle(up, -Math.atan2(z2 - z1, x2 - x1));
-      fences.setMatrixAt(i, m4.compose(ps.set(mx, meshH(mx, mz), mz), q, sc.set(len, 1.2, 1)));
-    });
-    fences.count = F.length; fences.castShadow = true; fences.frustumCulled = false; scene.add(fences);
-  }
-
-  // street lamps: only the ones OpenStreetMap maps. A grey pole with an arm and a lamp head reaching over the road.
-  const LP = real.lamps || [];
-  if (LP.length) {
-    const pole = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x6d7174, metalness: 0.5, roughness: 0.6 }), LP.length * 2);
-    let n = 0;
-    for (const [x, z] of LP) {
-      const g = meshH(x, z), r = nearRoad(x, z), a = r ? Math.atan2(P[r.i].z - z, P[r.i].x - x) : 0;
-      q.setFromAxisAngle(up, 0); pole.setMatrixAt(n++, m4.compose(ps.set(x, g + 2.9, z), q, sc.set(0.14, 5.8, 0.14)));
-      q.setFromAxisAngle(up, -a); pole.setMatrixAt(n++, m4.compose(ps.set(x + Math.cos(a) * 0.6, g + 5.75, z + Math.sin(a) * 0.6), q, sc.set(1.5, 0.12, 0.25)));
+  const take = grp => { if (!grp) return null; scene.remove(grp); grp.traverse(o => { if (o.isInstancedMesh) { o.dispose(); if (o.geometry.attributes.aFac) o.geometry.dispose(); } }); return null; };
+  const cull = grp => { grp.traverse(o => { if (o.isInstancedMesh) { o.frustumCulled = true; o.computeBoundingSphere(); } }); return grp; };
+  const FULL = 1000, FAR = 2100, HALF = BOX * 0.71;
+  // how much of a square is wanted, seen from where the rider is and where he looks: 2 everything, 1 the houses, 0 nothing
+  const want = (c, px, pz, tx, tz) => {
+    const dx = c.cx - px, dz = c.cz - pz, d = Math.hypot(dx, dz) - HALF, ahead = dx * tx + dz * tz + HALF;
+    if (ahead > 0 && d < FULL) return 2;
+    if (ahead > 0 && d < FAR) return 1;
+    if (d < 350) return 1;                         // behind him, close by: the houses only
+    return 0;
+  };
+  const tmp = mkPose();
+  houseStream = (s, all) => {
+    at(s, tmp);
+    const px = tmp.p.x, pz = tmp.p.z, tl = Math.hypot(tmp.t.x, tmp.t.z) || 1, tx = tmp.t.x / tl, tz = tmp.t.z / tl;
+    const todo = [];
+    for (const c of cells.values()) {
+      const w = want(c, px, pz, tx, tz), dd = Math.hypot(c.cx - px, c.cz - pz);
+      if (w >= 1 && !c.far3 && (c.far.length || c.close.length)) todo.push([dd, c, 1]);
+      if (w >= 2 && !c.lines3 && (c.L.length || c.lamps.length || c.signs.length)) todo.push([dd + 300, c, 2]);
+      // taken down only well outside what is wanted, so nothing flickers at the edges
+      if (w === 0 && dd > 700 && (c.far3 || c.close3) && (dd > FAR + 800 || (c.cx - px) * tx + (c.cz - pz) * tz < -900)) { c.far3 = take(c.far3); c.close3 = take(c.close3); }
+      if (w < 2 && c.lines3 && dd > FULL + 600) c.lines3 = take(c.lines3);
     }
-    pole.count = n; pole.castShadow = true; pole.frustumCulled = false; scene.add(pole);
-  }
-
-  // traffic lights, stop and give-way signs: only the ones OpenStreetMap maps on this road, at its right-hand edge, facing the rider
-  const SG = real.signs || [];
-  if (SG.length) {
-    const post = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x74787b, metalness: 0.5, roughness: 0.6 }), SG.length * 2);
-    const plate = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.05, 8).rotateX(Math.PI / 2).rotateZ(Math.PI / 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0x330000 }), SG.length);
-    const tri = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.6, 0.6, 0.05, 3).rotateX(Math.PI / 2).rotateZ(-Math.PI / 6 * 1 + Math.PI / 3 * 0), new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.5 }), SG.length);
-    const box3 = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6 }), SG.length), lamp3 = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.5 }), SG.length * 3);
-    let np = 0, ns = 0, nt = 0, nb = 0, nl = 0;
-    for (const [x, z, kind] of SG) {
-      const r = nearRoad(x, z); if (!r) continue;
-      const k = r.i, ex = P[k].x + R[k].x * 4.3, ez = P[k].z + R[k].z * 4.3, g = meshH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z);      // facing back along the road
-      q.setFromAxisAngle(up, 0); post.setMatrixAt(np++, m4.compose(ps.set(ex, g + 1.3, ez), q, sc.set(0.08, 2.6, 0.08)));
-      q.setFromAxisAngle(up, a);
-      const fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
-      if (kind === 1) {
-        box3.setMatrixAt(nb++, m4.compose(ps.set(ex, g + 3.0, ez), q, sc.set(0.3, 1.0, 0.25)));
-        for (let c = 0; c < 3; c++) { lamp3.setMatrixAt(nl, m4.compose(ps.set(fx - T[k].x * 0.06, g + 3.3 - c * 0.3, fz - T[k].z * 0.06), q, sc.set(1, 1, 0.4))); lamp3.setColorAt(nl++, col.set(c === 0 ? 0x661111 : c === 1 ? 0x554400 : 0x22dd55)); }
-      } else if (kind === 2) plate.setMatrixAt(ns++, m4.compose(ps.set(fx, g + 2.4, fz), q, sc.set(1, 1, 1)));
-      else tri.setMatrixAt(nt++, m4.compose(ps.set(fx, g + 2.4, fz), q, sc.set(1, 1, 1)));
+    todo.sort((a, b) => a[0] - b[0]);
+    for (const [, c, part] of all ? todo : todo.slice(0, 1)) {     // one square a frame while riding, so the ride never stutters
+      const keep = seed; seed = (Math.imul(Math.round(c.cx), 73856093) ^ Math.imul(Math.round(c.cz), 19349663) ^ part) >>> 0;   // a square looks the same however often it is built
+      if (part === 1) {
+        if (c.far.length) { c.far3 = cull(town(c.far)); c.far3.visible = mode !== 'off'; }
+        else c.far3 = new THREE.Group();
+        if (c.close.length) { c.close3 = cull(town(c.close)); c.close3.visible = mode === 'all'; }
+      } else { c.lines3 = lineLayer(c); scene.add(c.lines3); }
+      seed = keep;
     }
-    plate.material.color.set(0xb8241c); tri.material.color.set(0xc4301f);
-    for (const [m, c] of [[post, np], [plate, ns], [tri, nt], [box3, nb], [lamp3, nl]]) { m.count = c; m.castShadow = true; m.frustumCulled = false; scene.add(m); }
-  }
-
-  // kerbs: only what OpenStreetMap maps (kind 3). A low concrete edge, sunk a little into the ground.
-  const K = L.filter(l => l[4] === 3);
-  if (K.length) {
-    const kerb = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0xa8a69f, roughness: 0.9 }), K.length);
-    K.forEach(([x1, z1, x2, z2], i) => {
-      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1);
-      q.setFromAxisAngle(up, -Math.atan2(z2 - z1, x2 - x1));
-      const nr = nearRoad(mx, mz), gy = Math.max(meshH(mx, mz), nr ? nr.y : -1e9);       // stand on the road's own level where the road is raised
-      kerb.setMatrixAt(i, m4.compose(ps.set(mx, gy - 0.04, mz), q, sc.set(len + 0.04, 0.16, 0.18)));
-    });
-    kerb.count = K.length; kerb.castShadow = true; kerb.receiveShadow = true; kerb.frustumCulled = false; scene.add(kerb);
-  }
+  };
 }
 
 /* ---------- clouds and dust motes ---------- */
@@ -2355,17 +2375,17 @@ function setSeason(name) {
   uGrassTint.value.setRGB(...S.grass); uSnowCover.value = S.snow; uLeafGrey.value = pines ? 0 : S.grey;     // the valley's pines keep their needles
   shoulderMat.color.setRGB(...S.verge);
   if (seasonal.hedge) seasonal.hedge.material.color.setRGB(...S.hedge);
-  if (seasonal.fol) {
-    const a = seasonal.fol.instanceColor.array, base = seasonal.folBase;
-    uThin.value = pines ? 0 : S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
+  if (seasonal.fols) uThin.value = pines ? 0 : S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
+  for (const { fol, base, off } of seasonal.fols || []) {
+    const a = fol.instanceColor.array;
     for (let i = 0; i < a.length / 3; i++) {
-      const h = ((i * 2654435761) >>> 0) / 4294967296, v = 0.85 + ((i * 40503) % 97) / 97 * 0.3;   // fixed per tree
+      const gi = i + off, h = ((gi * 2654435761) >>> 0) / 4294967296, v = 0.85 + ((gi * 40503) % 97) / 97 * 0.3;   // fixed per tree
       if (pines) { const w = S.snow ? [0.85, 0.9, 0.97] : [1, 1, 1]; a.set([base[i * 3] * w[0], base[i * 3 + 1] * w[1], base[i * 3 + 2] * w[2]], i * 3); }
       else if (S.palette) a.set(S.palette[Math.floor(h * S.palette.length)].map(c => c * v), i * 3);
       else if (S.blossom && h < S.blossom) a.set(h < S.blossom / 2 ? [1.6, 1.25, 1.35] : [1.6, 1.55, 1.5], i * 3);   // pink and white blossom
       else a.set([base[i * 3], base[i * 3 + 1] * (S.blossom ? 1.05 : 1), base[i * 3 + 2]], i * 3);
     }
-    seasonal.fol.instanceColor.needsUpdate = true;
+    fol.instanceColor.needsUpdate = true;
   }
   season = name in SEASONS ? name : 'summer';
   $('season').textContent = 'Season: ' + SEASONS[season].label;
@@ -2469,6 +2489,11 @@ function tick() {
 
   // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
+  if (houseStream) houseStream(st.s, first);
+  if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
+    at(st.s, pose);
+    for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < 2900; for (const m of c.meshes) m.visible = v; }
+  }
   at(st.s, pose);
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
   const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
