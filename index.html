@@ -260,8 +260,10 @@ scene.add(hemi);
 // and routes planned in this browser with the route planner (js/planner.js) are kept in IndexedDB (js/store.js)
 let SAVED = [];
 try { SAVED = (await (await import('./js/store.js')).listCourses()).map(c => ({ ...c, mine: true })); } catch (err) { console.warn('saved routes:', err); }
-const COURSES = [...SAVED.filter(c => c.fav), { id: 'valley', name: 'Valley (invented)', short: 'Alps' },
-  ...(window.RIDE_COURSE_LIST || [{ id: 'leckhampton', name: 'Leckhampton Hill loop', short: 'Leckhampton', start: 850, vintage: true }]),
+const BUNDLED = window.RIDE_COURSE_LIST || [{ id: 'leckhampton', name: 'Leckhampton Hill loop', short: 'Leckhampton', start: 850, vintage: true }];
+// the start course is the bundled one marked "default" (Weissach - Prevorst), then the favourites; the invented valley is just one more choice
+const COURSES = [...BUNDLED.filter(c => c.default), ...SAVED.filter(c => c.fav), { id: 'valley', name: 'Valley (invented)', short: 'Alps' },
+  ...BUNDLED.filter(c => !c.default),
   ...SAVED.filter(c => !c.fav)];
 const COURSE_INFO = COURSES.find(c => c.id === new URLSearchParams(location.search).get('course')) || COURSES[0];
 const COURSE = COURSE_INFO.id;
@@ -272,7 +274,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 24 · 01.12. 17:33';
+  const BUILD = 'build 25 · 01.12. 18:44';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
