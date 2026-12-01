@@ -32,6 +32,8 @@
   .grp.open > .gb { background: rgba(255,255,255,.3); border-color: #fff; }
   .gpanel > button, .gpanel > select { text-align: left; }
   .gpanel > input { width: auto; }
+  #wt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff; }
+  #wt input { width: 64px; }
   #hills { display: flex; gap: 4px; align-items: center; }
   #hills button { min-width: 30px; padding-left: 0; padding-right: 0; }
   #hval { min-width: 74px; text-align: center; }
@@ -118,6 +120,7 @@
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
   <button id="bt">Connect trainer</button>
+  <label id="wt" title="Your weight with the bike and kit: it decides how hard the climbs are and how fast you roll">Weight <input id="wval" type="number" min="40" max="200" step="1" inputmode="numeric"> kg</label>
   <span id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></span>
   <button id="clean" title="Hide everything on screen (H key, or say “hide”). Press H, click, or say “show” to bring it back">Hide info</button>
   <button id="logbtn" title="Distance you have ridden, kept in this browser">Log</button>
@@ -1918,6 +1921,17 @@ const bike = { dev: null, known: null, point: null, busy: false, sent: 0, at: 0,
 // How much of the road's gradient the trainer is asked to feel. The full gradient by default (50 would be like most indoor games,
 // a 10 % climb pedalling like 5 %); descents count half again. ?hills=50 gives half, ?hills=0 none.
 const HILLS_KEY = 'golden-hour-ride-hills2';         // kept in this browser; ?hills= sets it for one visit
+let MASS = (() => {                      // rider, bike and kit in kg
+  const q = +new URLSearchParams(location.search).get('mass'); let n = 80;
+  try { const k = localStorage.getItem('golden-hour-ride-mass'); if (k !== null && isFinite(+k)) n = +k; } catch {}
+  return Math.max(40, Math.min(200, q || n));
+})();
+$('wval').value = MASS;
+$('wval').addEventListener('keydown', e => e.stopPropagation());
+$('wval').addEventListener('change', () => {
+  const v = Math.round(+$('wval').value); MASS = isFinite(v) && v >= 40 ? Math.min(200, v) : MASS; $('wval').value = MASS;
+  try { localStorage.setItem('golden-hour-ride-mass', String(MASS)); } catch {}
+});
 let HILLS = (() => {
   const q = new URLSearchParams(location.search).get('hills');
   let n = 100; try { const k = localStorage.getItem(HILLS_KEY); if (k !== null && isFinite(+k)) n = +k; } catch {}
@@ -2150,7 +2164,7 @@ const { level: soundLevel } = await import('./js/sound.js');     // the mixer: e
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
 
 /* ---------- ride ---------- */
-const MASS = +new URLSearchParams(location.search).get('mass') || 80, LANE = (COURSE_INFO.drive === 'right' ? 1 : -1) * 1.75, clock = new THREE.Clock();     // keep left in the UK, right in Germany
+const LANE = (COURSE_INFO.drive === 'right' ? 1 : -1) * 1.75, clock = new THREE.Clock();     // keep left in the UK, right in Germany
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
 let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
 // scenery mode's weather, in order, and how many seconds each one stays
@@ -2211,7 +2225,7 @@ const frameHooks = [];
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
   const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
-    ['Trainer', ['bt', 'hills']], ['Ride', ['skip', 'logbtn', 'clean']]];
+    ['Trainer', ['bt', 'wt', 'hills']], ['Ride', ['skip', 'logbtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
     const items = ids.map($).filter(Boolean); if (!items.length) continue;
