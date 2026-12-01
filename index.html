@@ -1903,12 +1903,12 @@ $('skip').addEventListener('click', () => skip(250));
 const FTMS = 0x1826, FTMS_POINT = 0x2AD9;          // service, and its Fitness Machine Control Point
 const OP_CONTROL = 0x00, OP_SIM = 0x11, OP_REPLY = 0x80, OP_OK = 0x01;
 const bike = { dev: null, known: null, point: null, busy: false, sent: 0, at: 0, fails: 0, timer: 0, tries: 0 };
-// How much of the road's gradient the trainer is asked to feel. Half by default, like most indoor games,
-// so a 10 % climb pedals like 5 %; descents count half again. ?hills=100 gives the full gradient, ?hills=0 none.
-const HILLS_KEY = 'golden-hour-ride-hills';         // kept in this browser; ?hills= sets it for one visit
+// How much of the road's gradient the trainer is asked to feel. The full gradient by default (50 would be like most indoor games,
+// a 10 % climb pedalling like 5 %); descents count half again. ?hills=50 gives half, ?hills=0 none.
+const HILLS_KEY = 'golden-hour-ride-hills2';         // kept in this browser; ?hills= sets it for one visit
 let HILLS = (() => {
   const q = new URLSearchParams(location.search).get('hills');
-  let n = 50; try { const k = localStorage.getItem(HILLS_KEY); if (k !== null && isFinite(+k)) n = +k; } catch {}
+  let n = 100; try { const k = localStorage.getItem(HILLS_KEY); if (k !== null && isFinite(+k)) n = +k; } catch {}
   if (q !== null && q !== '' && isFinite(+q)) n = +q;
   return Math.max(0, Math.min(100, n)) / 100;
 })();
