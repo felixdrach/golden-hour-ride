@@ -121,6 +121,7 @@
   <button id="season" title="Season: spring blossom, summer, autumn colours, or winter snow. Point at it to choose; a click goes to the next">Season: Summer</button>
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
+  <button id="wxlive" title="Use the real weather where this course lies (Open-Meteo): sun, cloud, mist, rain or snow. Checked every 15 minutes">Live weather: off</button>
   <button id="bt">Connect trainer</button>
   <label id="wt" title="Your weight with the bike and kit: it decides how hard the climbs are and how fast you roll">Weight <input id="wval" type="number" min="40" max="200" step="1" inputmode="numeric"> kg</label>
   <span id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></span>
@@ -286,6 +287,15 @@ if (COURSE !== 'valley') {
     const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
     if (ix < 0 || iz < 0 || ix > g || iz > g) return false;
     const i = iz * (g + 1) + ix; return ((wb[i >> 3] >> (i & 7)) & 1) === 1;
+  };
+  const dec = s => s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null;
+  real.rmeta = dec(real.osm.rmeta);                 // per 15 m of road: 1 no markings, 2 pavement left, 4 pavement right, 8 built up
+  real.lamps = real.osm.lamps || [];
+  { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
+  real.landuse = (x, z) => {                         // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
+    if (!real.lu) return 0;
+    const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
+    return ix < 0 || iz < 0 || ix > g || iz > g ? 0 : real.lu[iz * (g + 1) + ix];
   };
   const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
   real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
@@ -470,11 +480,22 @@ tGeo.setIndex(new THREE.BufferAttribute(tIdx, 1));
 tGeo.computeVertexNormals();
 {
   const nrm = tGeo.attributes.normal.array, col = new THREE.Color();
+  const LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
   const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
     const rk = smooth(0.86, 0.66, ny), sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
-    col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
+    col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
+    if (real && real.lu && !XMAS) {                          // what the map says grows here
+      const u = real.landuse(x, z), v = fbm(x / 140 + 7, z / 140, 2);
+      if (u === 2) col.lerp(v > 0.5 ? LU_CROP : LU_STUBBLE, 0.55);                // fields: green crop or pale stubble, parcel by parcel
+      else if (u === 3) col.lerp(LU_MEADOW, 0.35);
+      else if (u === 4) col.lerp(LU_MEADOW, 0.2);
+      else if (u === 5) col.lerp(LU_VINE, 0.45);
+      else if (u === 6) col.lerp(LU_LAWN, 0.4);
+      else if (u === 7) col.lerp(LU_SCRUB, 0.5);
+    }
+    col.lerp(white, rk);   // tint the grass, leave rock alone
     if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
     tCol.set([col.r, col.g, col.b], k * 3); tMix.set([rk, sn], k * 2);
   }
@@ -551,6 +572,8 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
   g.computeVertexNormals();
   return g;
 }
+const RM = (typeof real !== 'undefined' && real && real.rmeta) || null;
+const meta = i => RM ? RM[Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1))))] : 0;
 function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
@@ -624,18 +647,24 @@ for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
 }
 const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
 {
+  const np = new Float32Array((N + 1) * 2);          // 1 where the real road has no painted lines
+  for (let i = 0; i <= N; i++) { const v = meta(i % N) & 1; np[i * 2] = np[i * 2 + 1] = v; }
+  roadGeo.setAttribute('aPlain', new THREE.BufferAttribute(np, 1));
+}
+{
   const m = new Float32Array((N + 1) * 4);
   for (let i = 0; i <= N; i++) { const j = i % N; m.set([mouth[j * 2], mouth[j * 2 + 1], mouth[j * 2], mouth[j * 2 + 1]], i * 4); }
   roadGeo.setAttribute('aMouth', new THREE.BufferAttribute(m, 2));
 }
+const asphaltPlain = asphaltTex(false);
 const road = new THREE.Mesh(roadGeo,
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
 road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
-  s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain;
-  s.vertexShader = 'attribute vec2 aMouth; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth;');
-  s.fragmentShader = `uniform float uTime, uRain; varying vec3 vWp; varying vec2 vMouth;
+  s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uPlain = { value: asphaltPlain };
+  s.vertexShader = 'attribute vec2 aMouth; attribute float aPlain; varying float vPlain; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth;');
+  s.fragmentShader = `uniform float uTime, uRain; uniform sampler2D uPlain; varying float vPlain; varying vec3 vWp; varying vec2 vMouth;
     vec2 rip(vec2 p, float t){
       vec2 i = floor(p), f = fract(p) - 0.5;
       float h1 = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h1 * 57.31 + 0.37);
@@ -647,7 +676,7 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     vec2 mUv = vMapUv;                       // across a junction's mouth, take plain asphalt from beside the edge line instead
     if (vMouth.x > 0.5 && mUv.x < 0.075) mUv.x += 0.11;
     if (vMouth.y > 0.5 && mUv.x > 0.925) mUv.x -= 0.11;
-    diffuseColor *= texture2D(map, mUv);`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    diffuseColor *= mix(texture2D(map, mUv), texture2D(uPlain, mUv), vPlain);`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     if (uRain > 0.01) {
       vec2 rp = rip(vWp.xz * 3.2, uTime) + rip(vWp.xz * 2.1 + 13.7, uTime * 0.9 + 3.);
       normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
@@ -671,9 +700,26 @@ function shoulderTex() {
 const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
 for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [strip(3.5, 0.005, 6.8, -0.72, 0, 1, LEN / 5), 1]]) {
   const pos = g.attributes.position.array;
-  for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer]) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];   // fold the verge away over a bridge, and across a junction
+  for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || meta(i % N) & (outer ? 4 : 2)) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];   // fold the verge away over a bridge, and across a junction
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
+}
+
+// pavements where OpenStreetMap maps them: a granite kerb, a paved strip 1.6 m wide, then the verge falls away
+{
+  const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa9a7a0, roughness: 0.9 }), paveMat = new THREE.MeshStandardMaterial({ color: 0x9b9890, roughness: 0.95 });
+  for (const outer of [0, 1]) {
+    const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
+    if (!any) continue;
+    const mk = (a, ya, b, yb) => outer ? strip(s * a, ya, s * b, yb, 0, 1, LEN / 5) : strip(s * b, yb, s * a, ya, 0, 1, LEN / 5);
+    const parts = [[mk(3.5, 0, 3.5, 0.12), kerbMat], [mk(3.5, 0.12, 3.8, 0.12), kerbMat], [mk(3.8, 0.12, 5.4, 0.12), paveMat], [mk(5.4, 0.12, 6.8, -0.72), shoulderMat]];
+    for (const [g, m] of parts) {
+      const pos = g.attributes.position.array;
+      for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || !(meta(i % N) & (outer ? 4 : 2))) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];
+      g.computeVertexNormals();
+      const me = new THREE.Mesh(g, m); me.receiveShadow = true; scene.add(me);
+    }
+  }
 }
 
 /* ---------- bridges: a concrete deck with parapets and a steel rail, piers down to the valley floor ---------- */
@@ -821,8 +867,10 @@ const chunks = [];
       let y = meshH(x, z);
       if (d < 6.8) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - 3.5) / 3.3);
       const sd = nearSide(x, z);
-      if (onBridge[i] || (sd && sd.d < 0.6)) { mesh.setMatrixAt(k, m4.makeScale(0, 0, 0)); continue; }
-      const tall = 0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0);
+      const mt = meta(i), paved = mt & (side > 0 ? 4 : 2) && d < 5.6;
+      if (onBridge[i] || paved || (sd && sd.d < 0.6)) { mesh.setMatrixAt(k, m4.makeScale(0, 0, 0)); continue; }
+      const mown = d < (mt & 8 ? 9 : 5.6);                       // the verge is mown beside the road, longest out in the meadow
+      const tall = mown ? 0.1 + rnd() * 0.12 : 0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0);
       ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
@@ -1544,6 +1592,34 @@ if (real && real.osm.buildings.length) {
     for (const m of [rails, posts]) { m.count = R.length; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
+  // fences: only those OpenStreetMap maps (kind 4), two rails between posts
+  const F = L.filter(l => l[4] === 4);
+  if (F.length) {
+    const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
+    fg.fillRect(0, 0, 4, 32); fg.fillRect(30, 4, 4, 28); fg.fillRect(60, 0, 4, 32); fg.fillRect(0, 7, 64, 3); fg.fillRect(0, 17, 64, 3);
+    const ft = new THREE.CanvasTexture(fc); ft.colorSpace = THREE.SRGBColorSpace;
+    const fences = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1 }), F.length);
+    F.forEach(([x1, z1, x2, z2], i) => {
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1);
+      q.setFromAxisAngle(up, -Math.atan2(z2 - z1, x2 - x1));
+      fences.setMatrixAt(i, m4.compose(ps.set(mx, meshH(mx, mz), mz), q, sc.set(len, 1.2, 1)));
+    });
+    fences.count = F.length; fences.castShadow = true; fences.frustumCulled = false; scene.add(fences);
+  }
+
+  // street lamps: only the ones OpenStreetMap maps. A grey pole with an arm and a lamp head reaching over the road.
+  const LP = real.lamps || [];
+  if (LP.length) {
+    const pole = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x6d7174, metalness: 0.5, roughness: 0.6 }), LP.length * 2);
+    let n = 0;
+    for (const [x, z] of LP) {
+      const g = meshH(x, z), r = nearRoad(x, z), a = r ? Math.atan2(P[r.i].z - z, P[r.i].x - x) : 0;
+      q.setFromAxisAngle(up, 0); pole.setMatrixAt(n++, m4.compose(ps.set(x, g + 2.9, z), q, sc.set(0.14, 5.8, 0.14)));
+      q.setFromAxisAngle(up, -a); pole.setMatrixAt(n++, m4.compose(ps.set(x + Math.cos(a) * 0.6, g + 5.75, z + Math.sin(a) * 0.6), q, sc.set(1.5, 0.12, 0.25)));
+    }
+    pole.count = n; pole.castShadow = true; pole.frustumCulled = false; scene.add(pole);
+  }
+
   // kerbs: only what OpenStreetMap maps (kind 3). A low concrete edge, sunk a little into the ground.
   const K = L.filter(l => l[4] === 3);
   if (K.length) {
@@ -1778,11 +1854,32 @@ function stepWeather(dt) {
 // the weathers on offer: snow only at Christmas, the starry night only in the lab
 const WX_LABEL = { snow: 'Snow', golden: 'Golden', overcast: 'Overcast', rain: 'Rain', mist: 'Mist', starry: 'Starry' };
 const wxList = () => Object.keys(WX_LABEL).filter(k => WEATHER[k] && (k !== 'starry' || LAB) && (k !== 'snow' || XMAS));
-choiceMenu($('wx'), () => wxList().map(id => ({ id, label: WX_LABEL[id], on: id === wxName })), id => setWeather(id));
-$('wx').addEventListener('click', () => { const l = wxList(); setWeather(l[(l.indexOf(wxName) + 1) % l.length]); });
+choiceMenu($('wx'), () => wxList().map(id => ({ id, label: WX_LABEL[id], on: id === wxName })), id => { liveWx(false); setWeather(id); });
+$('wx').addEventListener('click', () => { liveWx(false); const l = wxList(); setWeather(l[(l.indexOf(wxName) + 1) % l.length]); });
+// live weather: what Open-Meteo reports for the place the course lies in, mapped onto the weathers we have
+const LIVE_KEY = 'golden-hour-ride-liveweather';
+let liveOn = false, liveTimer = 0;
+async function liveFetch() {
+  if (!liveOn || !real || !real.origin) return;
+  try {
+    const { utmToLl } = await import('./js/geo.js'), [lat, lon] = utmToLl(real.origin[0], real.origin[1], real.zone);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=weather_code,cloud_cover,is_day`);
+    const c = (await r.json()).current, wc = c.weather_code;
+    const name = wc >= 71 && wc <= 77 || wc === 85 || wc === 86 ? 'snow' : wc >= 51 && wc <= 67 || wc >= 80 && wc <= 82 || wc >= 95 ? 'rain' : wc === 45 || wc === 48 ? 'mist' : c.cloud_cover > 70 ? 'overcast' : 'golden';
+    if (liveOn) { setWeather(name); $('wxlive').textContent = 'Live weather: ' + (WX_LABEL[name] || name).toLowerCase(); }
+  } catch { if (liveOn) $('wxlive').textContent = 'Live weather: no data'; }
+}
+function liveWx(on) {
+  liveOn = on; clearInterval(liveTimer);
+  try { localStorage.setItem(LIVE_KEY, on ? '1' : '0'); } catch {}
+  $('wxlive').textContent = 'Live weather: ' + (on ? '…' : 'off');
+  if (on) { liveFetch(); liveTimer = setInterval(liveFetch, 15 * 60 * 1000); }
+}
+$('wxlive').addEventListener('click', () => liveWx(!liveOn));
 // Starry is still being worked on: it only appears on the local copy, not the hosted site.
 const LAB = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === 'file:';
 if (XMAS) setWeather('snow', true);
+else try { if (localStorage.getItem(LIVE_KEY) === '1' && real) liveWx(true); } catch {}
 addEventListener('keydown', e => { const n = ['golden', 'overcast', 'rain', 'mist', LAB && 'starry'][+e.key - 1]; if (n) setWeather(n); });
 
 /* ---------- cockpit ---------- */
@@ -2254,7 +2351,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
 
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
-  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
+  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
     ['Trainer', ['bt', 'wt', 'hills']], ['Ride', ['skip', 'restart', 'logbtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
