@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 37 · 02.12. 00:05';
+  const BUILD = 'build 38 · 02.12. 00:30';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -317,6 +317,7 @@ if (COURSE !== 'valley') {
   const dec = s => s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null;
   real.rmeta = dec(real.osm.rmeta);                 // per 15 m of road: 1 no markings, 2 pavement left, 4 pavement right, 8 built up
   real.lamps = real.osm.lamps || []; real.signs = real.osm.signs || [];
+  real.alpine = ['at', 'ch', 'li', 'it', 'fr', 'si'].includes(real.country);       // the Alps: chalets, conifers, rock and snow up high
   real.rwide = dec(real.osm.rwide); real.rspeed = dec(real.osm.rspeed); real.rpath = dec(real.osm.rpath);   // width in 10 cm, limit in 10 km/h, paths alongside in 25 cm
   { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
   real.landuse = (x, z) => {                         // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
@@ -525,7 +526,8 @@ tGeo.computeVertexNormals();
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
     // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
-    const rk = real ? 0 : smooth(0.86, 0.66, ny), sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
+    const AL = real && real.alpine, rk = AL ? Math.min(1, smooth(0.8, 0.6, ny) * smooth(1300, 1800, h) + smooth(2200, 2600, h) * 0.7) : real ? 0 : smooth(0.86, 0.66, ny),
+      sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : AL ? smooth(2500, 2900, h) * smooth(0.45, 0.7, ny) : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
     col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
     { const m = fbm(x / 90 + 21, z / 90 + 4, 3); col.multiplyScalar(0.86 + m * 0.3); }      // lusher and thinner patches of grass
     if (real && real.lu && !XMAS) {                          // what the map says grows here
@@ -1307,7 +1309,7 @@ if (XMAS) {
     }
   }
   let treeMap = boughMap;
-  if (real) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
+  if (real && !real.alpine) {      // broadleaf (German and English courses): a rounded crown made of leaf cards, in place of the pine boughs
     pos.length = uv.length = nrm.length = idx.length = 0;
     const [lc, lg] = canvas2d(256, 256);
     for (let i = 0; i < 760; i++) {
@@ -1477,7 +1479,7 @@ if (XMAS) {
   if (fol.instanceColor) fols.push({ fol, base: fol.instanceColor.array.slice(), off });
   off += list.length;
   }
-  if (fols.length) Object.assign(seasonal, { fols, folMat, pines: !real });   // (a course may have no trees at all)
+  if (fols.length) Object.assign(seasonal, { fols, folMat, pines: !real || real.alpine });   // (a course may have no trees at all)
 }
 
 if (xl.p.length) {         // every Christmas light is one glowing point; bright enough to bloom
@@ -1590,6 +1592,16 @@ if (real && real.osm.buildings.length) {
         if (shopHere) { wl = vec2(0.06, 0.08); wh = vec2(0.94, 0.78); win = !roomForDoor; }
         if (roomForDoor && doorK > 0.) win = false;
         bool lit = fh(vec3(seed, face * 5. + bi, si + 40.)) < uWinLit * (shopHere ? 1. : 0.65);
+        // chalet: rendered ground floor, timber above, a balcony with a wooden railing along each upper floor
+        if (style == 6. && si >= 1.) {
+          float bd = floor(u / 0.22); vec3 wood = vec3(0.46, 0.3, 0.17) * (0.82 + 0.3 * fh(vec3(bd, seed, 6.)));
+          wood *= 1. - 0.3 * (1. - smoothstep(0.0, 0.1, fract(u / 0.22))) * (1. - smoothstep(0.01, 0.05, fwidth(u)));
+          c = wood;
+          if (front > 0.5) {
+            float rail = rect(b, vec2(-0.1, 0.0), vec2(1.1, 0.2), aa), slats = step(0.5, fract(u / 0.12));
+            c = mix(c, vec3(0.3, 0.19, 0.1) * (0.8 + 0.3 * slats), rail);
+          }
+        }
         // half-timbering: posts at the bay ends, rails at each floor and sill, braces beside the windows
         if (style == 2. && v > 0.45) {
           float beam = 0.;
@@ -1774,7 +1786,8 @@ if (real && real.osm.buildings.length) {
         const town = u > 0.4;
         let floors = tagged ? Math.max(1, Math.round((h - 0.5) / 3)) : town ? 3 + Math.min(2, Math.floor(rnd() * (1.5 + u * 2))) : 2 + (rnd() < 0.4 ? 1 : 0);
         storey = 3; h = tagged ? h : floors * storey + 0.3; storey = (h - 0.3) / floors;
-        if (h <= 13 && rnd() < 0.45 * oldCore(x, z)) { style = 2; colour = pick(['#ffffff', '#f6efe2', '#f2e7d0']); }       // the old town houses round the church: half-timbered
+        if (real.alpine && h <= 13 && rnd() < 0.45) { style = 6; colour = pick(['#f4f1ea', '#efe8d8', '#e9e2d2']); }    // alpine village houses: chalets
+        else if (!real.alpine && h <= 13 && rnd() < 0.45 * oldCore(x, z)) { style = 2; colour = pick(['#ffffff', '#f6efe2', '#f2e7d0']); }       // the old town houses round the church: half-timbered
         else if (rnd() < 0.25 * u + 0.05) { style = 1; colour = pick(BRICK); } else colour = pick(PLASTER_TOWN);
         roofCol = rnd() < 0.7 ? pick(DARK) : pick(TILE); pitch = 0.9 + rnd() * 0.3;
         shop = town && toRoad < 45 && rnd() < 0.7 ? 1 : 0;
@@ -1783,12 +1796,16 @@ if (real && real.osm.buildings.length) {
       } else {
         const floors = tagged ? Math.max(1, Math.round((h - 0.5) / 2.8)) : rnd() < 0.72 ? 2 : 3;
         h = tagged ? h : floors * storey + 0.3; storey = (h - 0.3) / floors;
-        style = h <= 12 && rnd() < (kind === 4 ? 0.2 : 0.05) + 0.4 * oldCore(x, z) ? 2 : 0;     // common round the church, rare in the new streets
+        style = real.alpine ? (h <= 13 && rnd() < 0.6 ? 6 : 0) : h <= 12 && rnd() < (kind === 4 ? 0.2 : 0.05) + 0.4 * oldCore(x, z) ? 2 : 0;     // half-timbering: common round the church, rare in the new streets; in the Alps chalets with wooden upper floors
         colour = style === 2 ? pick(['#ffffff', '#f6efe2', '#f2e7d0']) : pick(PLASTER);
         roofCol = rnd() < 0.72 ? pick(TILE) : pick(DARK); pitch = 0.95 + rnd() * 0.35;          // steep, as the country builds them
         shut = style === 0 && rnd() < 0.45 ? 1 + Math.floor(rnd() * 4) : 0;
         if (kind === 4 && rnd() < 0.4) door = 2;                                               // a farmhouse with a gate into the yard
         if (roof === 0 && d <= 24) roof = 1;                                                   // a pitched roof, also on the parts of a bigger house
+      }
+      if (real.alpine && kind !== 3) {      // alpine roofs: shallow, wide, in dark shingle, slate or grey
+        pitch = 0.42 + rnd() * 0.18; roofCol = pick(['#4a3f38', '#3e3a37', '#5b4a3c', '#6a6966', '#55504c']);
+        if (style === 6) colour = pick(['#f4f1ea', '#efe8d8', '#e9e2d2']);
       }
       if (bcol && kind !== 2) colour = bcol;                  // colours and roof shape as the map gives them
       if (rcol) roofCol = rcol;
@@ -1891,8 +1908,9 @@ if (real && real.osm.buildings.length) {
       cg.fillStyle = '#111'; for (let i = 0; i < 4; i++) cg.fillRect(70 + i * 32, 176, 18, 26);
       cg.beginPath(); cg.arc(128, 96, 12, 0, 6.3); cg.fill(); cg.fillRect(120, 108, 16, 40); cg.fillRect(108, 146, 12, 26); cg.fillRect(136, 146, 12, 26);
     } else if (kind === 4) {
-      cg.fillStyle = '#f2c500'; cg.fillRect(0, 0, 256, 144); cg.strokeStyle = '#111'; cg.lineWidth = 8; cg.strokeRect(10, 10, 236, 124);
-      cg.fillStyle = '#111'; let fs = 60; cg.font = `bold ${fs}px Arial, sans-serif`;
+      const cc = real.country || 'de', look = { ch: ['#1a5fb4', '#fff', '#fff'], it: ['#fff', '#111', '#111'], fr: ['#fff', '#c8102e', '#111'], at: ['#fff', '#1a3d8f', '#111'], si: ['#fff', '#111', '#111'] }[cc] || ['#f2c500', '#111', '#111'];
+      cg.fillStyle = look[0]; cg.fillRect(0, 0, 256, 144); cg.strokeStyle = look[1]; cg.lineWidth = 8; cg.strokeRect(10, 10, 236, 124);
+      cg.fillStyle = look[2]; let fs = 60; cg.font = `bold ${fs}px Arial, sans-serif`;
       while (cg.measureText(text).width > 220 && fs > 18) { fs -= 4; cg.font = `bold ${fs}px Arial, sans-serif`; }
       cg.textAlign = 'center'; cg.textBaseline = 'middle'; cg.fillText(text, 128, 74);
     } else {

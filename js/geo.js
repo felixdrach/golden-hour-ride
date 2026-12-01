@@ -54,7 +54,35 @@ function lzw(src, size) {
   }
 }
 
-export function readGeoTiff(bytes) {
+// WGS84 -> Swiss LV95 (E, N), swisstopo's approximate formulas (good to about a metre)
+export function llToLv95(lat, lon) {
+  const p = (lat * 3600 - 169028.66) / 10000, l = (lon * 3600 - 26782.5) / 10000;
+  return [2600072.37 + 211455.93 * l - 10938.51 * l * p - 0.36 * l * p * p - 44.54 * l * l * l,
+          1200147.07 + 308807.95 * p + 3745.25 * l * l + 76.63 * p * p - 194.56 * l * l * p + 119.79 * p * p * p];
+}
+
+// Deflate-compressed GeoTIFFs (as swissALTI3D comes): each strip or tile inflated first, then read as uncompressed
+export async function readGeoTiffAny(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), le = bytes[0] === 0x49;
+  const u16 = o => dv.getUint16(o, le), u32 = o => dv.getUint32(o, le), ifd = u32(4), tags = {};
+  for (let i = 0, n = u16(ifd); i < n; i++) {
+    const o = ifd + 2 + i * 12, tag = u16(o), typ = u16(o + 2), count = u32(o + 4), size = { 3: 2, 4: 4, 16: 8 }[typ] || 1;
+    if (![259, 273, 279, 324, 325].includes(tag)) continue;
+    const at = count * size <= 4 ? o + 8 : u32(o + 8), v = [];
+    for (let k = 0; k < count; k++) v.push(typ === 3 ? u16(at + k * 2) : typ === 16 ? Number(dv.getBigUint64(at + k * 8, le)) : u32(at + k * 4));
+    tags[tag] = v;
+  }
+  const comp = (tags[259] || [1])[0];
+  if (comp !== 8 && comp !== 32946) return readGeoTiff(bytes);
+  const offs = tags[324] || tags[273], cnts = tags[325] || tags[279], parts = [];
+  for (let b = 0; b < offs.length; b++) {
+    const st = new Blob([bytes.subarray(offs[b], offs[b] + cnts[b])]).stream().pipeThrough(new DecompressionStream('deflate'));
+    parts.push(new Uint8Array(await new Response(st).arrayBuffer()));
+  }
+  return readGeoTiff(bytes, parts);
+}
+
+export function readGeoTiff(bytes, inflated = null) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), le = bytes[0] === 0x49;
   const u16 = o => dv.getUint16(o, le), u32 = o => dv.getUint32(o, le);
   const ifd = u32(4), tags = {};
@@ -65,14 +93,14 @@ export function readGeoTiff(bytes) {
     tags[tag] = v;
   }
   const w = tags[256][0], h = tags[257][0], comp = (tags[259] || [1])[0], pred = (tags[317] || [1])[0];
-  if ((tags[258] || [32])[0] !== 32 || (tags[339] || [3])[0] !== 3 || (comp !== 1 && comp !== 5)) throw new Error('unsupported GeoTIFF');
+  if ((tags[258] || [32])[0] !== 32 || (tags[339] || [3])[0] !== 3 || (comp !== 1 && comp !== 5 && !inflated)) throw new Error('unsupported GeoTIFF');
   const tiled = !!tags[322], bw = tiled ? tags[322][0] : w, bh = tiled ? tags[323][0] : (tags[278] || [h])[0];
   const offs = tiled ? tags[324] : tags[273], cnts = tiled ? tags[325] : tags[279], across = Math.ceil(w / bw);
   const out = new Float32Array(w * h);
   for (let b = 0; b < offs.length; b++) {
     const raw = bytes.subarray(offs[b], offs[b] + cnts[b]);
     const rows = Math.min(bh, tiled ? bh : h - b * bh), size = rows * bw * 4;
-    const blk = comp === 5 ? lzw(raw, size) : raw.slice(0, size);
+    const blk = inflated ? inflated[b].slice(0, size) : comp === 5 ? lzw(raw, size) : raw.slice(0, size);
     let vals;
     if (pred === 2) {                    // horizontal differencing on the 32-bit words
       const u = new Uint32Array(rows * bw);

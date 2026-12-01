@@ -45,7 +45,7 @@ export async function togglePlanner({ current }) {
     <div class="row"><button id="pl-add">+ Add a place</button><label style="margin-left:auto"><input type="checkbox" id="pl-loop"> back to the start</label></div>
     <div class="row"><input type="text" id="pl-name" placeholder="Name (optional)"></div>
     <div class="row"><label><input type="checkbox" id="pl-wait"> wait for the full detail before riding (a few minutes longer, with progress)</label></div>
-    <div class="row"><button class="go" id="pl-build">Build the course</button><span class="muted">Germany only · places or “lat, lon”</span></div>
+    <div class="row"><button class="go" id="pl-build">Build the course</button><span class="muted">Germany, Austria, Switzerland, Italy, France · places or “lat, lon”</span></div>
     <div class="muted" style="font-size:11px">For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px">Your routes</h3>

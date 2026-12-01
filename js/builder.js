@@ -1,7 +1,7 @@
 // Builds a ride course in the browser, from place names to a finished course, the same way
 // tools/build_course_de.py does it: OpenStreetMap routing, the German 1 m terrain survey (DGM1) from
 // hoehendaten.de, and buildings, woods, bridges and side roads from OpenStreetMap.
-import { llToUtm, utmToLl, haversine, readGeoTiff, halve, Terrain, b64ToBytes, bytesToB64 } from './geo.js';
+import { llToUtm, utmToLl, haversine, readGeoTiff, readGeoTiffAny, llToLv95, halve, Terrain, b64ToBytes, bytesToB64 } from './geo.js';
 import * as store from './store.js';
 import { get, getJSON, sleep } from './net.js';
 
@@ -16,9 +16,9 @@ const STEP = 5, CELL = 10, MARGIN = 900, CORRIDOR = 1100;
 export async function findPlace(q) {
   const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (m) return { lat: +m[1], lon: +m[2], label: `${(+m[1]).toFixed(5)}, ${(+m[2]).toFixed(5)}` };
-  const r = await getJSON(`${NOMINATIM}?format=jsonv2&limit=1&countrycodes=de&accept-language=de&q=${encodeURIComponent(q)}`);
-  if (!r.length) throw new Error(`“${q}” was not found (Germany only)`);
-  return { lat: +r[0].lat, lon: +r[0].lon, label: r[0].display_name.split(',').slice(0, 3).join(',') };
+  const r = await getJSON(`${NOMINATIM}?format=jsonv2&limit=1&addressdetails=1&countrycodes=de,at,ch,li,it,fr,si&accept-language=de&q=${encodeURIComponent(q)}`);
+  if (!r.length) throw new Error(`“${q}” was not found (Germany, Austria, Switzerland, Italy, France, Slovenia)`);
+  return { lat: +r[0].lat, lon: +r[0].lon, cc: (r[0].address && r[0].address.country_code) || '', label: r[0].display_name.split(',').slice(0, 3).join(',') };
 }
 
 /* ---------- route ---------- */
@@ -48,6 +48,50 @@ async function route(places, loop) {
 }
 
 /* ---------- terrain tiles ---------- */
+// Switzerland: swissALTI3D, 2 m, in 1 km squares of the Swiss grid (LV95). A UTM square is put together from the Swiss
+// squares it touches, point by point through the Swiss grid. Saved like the German ones; empty where there is no data.
+const SWISS_STAC = 'https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items';
+const swissCache = new Map();
+async function swissSquare(e, n, log) {          // one Swiss 1 km square, by its south-west corner in km
+  const key = e + '-' + n; if (swissCache.has(key)) return swissCache.get(key);
+  const job = (async () => {
+    const items = await getJSON(`${SWISS_STAC}?limit=10&bbox=${swissBbox(e, n)}`);
+    const want = (items.features || []).filter(f => f.id.endsWith(`_${e}-${n}`)).sort((a, b) => b.id.localeCompare(a.id))[0];
+    if (!want) return null;
+    const asset = Object.entries(want.assets || {}).find(([k]) => /_2_2056_5728\.tif$/.test(k));
+    if (!asset) return null;
+    const bytes = new Uint8Array(await (await get(asset[1].href)).arrayBuffer());
+    return readGeoTiffAny(bytes);
+  })().catch(err => { log(`  swissALTI3D ${key}: ${err.message}`); return null; });
+  swissCache.set(key, job); return job;
+}
+function lv95ToLl(E, N) {                       // the inverse, for the search box only (a little rough is fine)
+  const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+  const lon = (2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y * y * y) * 100 / 36;
+  const lat = (16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.014 * x * x * x) * 100 / 36;
+  return [lat, lon];
+}
+function swissBbox(e, n) { const a = lv95ToLl(e * 1000 + 200, n * 1000 + 200), b = lv95ToLl(e * 1000 + 800, n * 1000 + 800); return [a[1], a[0], b[1], b[0]].map(v => v.toFixed(5)).join(','); }
+async function fetchSwissTile(zone, i, j, log) {
+  const key = `${zone}_${i}_${j}`, have = await store.getTile(key).catch(() => null);
+  if (have) return have;
+  const W = 500, data = new Float32Array(W * W).fill(-9999), need = new Map();
+  const pt = (x, y) => { const E = i * 1000 + (x + 0.5) * 2, N = j * 1000 + 1000 - (y + 0.5) * 2; const [lat, lon] = utmToLl(E, N, zone); return llToLv95(lat, lon); };
+  for (const [x, y] of [[0, 0], [W - 1, 0], [0, W - 1], [W - 1, W - 1], [W >> 1, W >> 1]]) { const [e, n] = pt(x, y); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) need.set((Math.floor(e / 1000) + a) + '-' + (Math.floor(n / 1000) + b), [Math.floor(e / 1000) + a, Math.floor(n / 1000) + b]); }
+  const sq = new Map();
+  for (const [k, [e, n]] of need) sq.set(k, await swissSquare(e, n, log));
+  if (![...sq.values()].some(Boolean)) { const rec = { key, empty: true, credit: '' }; await store.putTile(rec).catch(() => {}); return rec; }
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const [e, n] = pt(x, y), t = sq.get(Math.floor(e / 1000) + '-' + Math.floor(n / 1000)); if (!t) continue;
+    const px = Math.floor((e - t.west) / t.res), py = Math.floor((t.north - n) / t.res);
+    if (px >= 0 && py >= 0 && px < t.w && py < t.h) { const v = t.data[py * t.w + px]; if (v > -500) data[y * W + x] = v; }
+  }
+  const rec = { key, empty: false, credit: 'swissALTI3D © swisstopo', w: W, h: W, data, west: i * 1000, north: j * 1000 + 1000, res: 2, fresh: true };
+  await store.putTile(rec).catch(() => {});
+  log(`  Swiss survey: square ${key}`, true);
+  return rec;
+}
+
 async function fetchTile(zone, i, j, log) {
   const key = `${zone}_${i}_${j}`, have = await store.getTile(key).catch(() => null);
   if (have) return have;
@@ -77,7 +121,12 @@ async function fetchTile(zone, i, j, log) {
   return rec;
 }
 
-async function zoneFor(lat, lon) {      // the survey offices use UTM zone 33 in Brandenburg, Berlin, Mecklenburg-Vorpommern and Sachsen
+// Which country a point lies in, roughly: Germany has the 1 m survey (hoehendaten.de), Switzerland its own 2 m one
+// (swissALTI3D); everywhere else the open terrain tiles (Austria 10 m, the rest about 30 m) are the best there is.
+const inCH = (lat, lon) => lat > 45.8 && lat < 47.82 && lon > 5.95 && lon < 10.5;     // Switzerland's box (squares it doesn't cover come back empty)
+export function countryOf(lat, lon, cc) { return cc || 'de'; }
+async function zoneFor(lat, lon, cc) {
+  if (cc && cc !== 'de') return Math.floor((lon + 180) / 6) + 1;      // outside Germany: the UTM zone the point lies in      // the survey offices use UTM zone 33 in Brandenburg, Berlin, Mecklenburg-Vorpommern and Sachsen
   if (lon < 11.2) return 32;
   for (const zone of [32, 33]) {
     const [E, N] = llToUtm(lat, lon, zone), t = await fetchTile(zone, Math.floor(E / 1000), Math.floor(N / 1000), () => {});
@@ -183,7 +232,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     try { ll = cutSpurs((await route(places, loop)).pts); }
     catch (err) { if (!fallback) throw err; log(`  routing failed (${err.message}), keeping the stored line`); ll = fallback; }
   }
-  const zone = await zoneFor(places[0].lat, places[0].lon);
+  const COUNTRY = countryOf(places[0].lat, places[0].lon, places[0].cc);
+  const zone = await zoneFor(places[0].lat, places[0].lon, COUNTRY);
   const utm = ll.map(p => llToUtm(p[0], p[1], zone));
   const line = [utm[0]]; let carry = 0;               // resample every 5 m
   for (let k = 1; k < utm.length; k++) {
@@ -226,7 +276,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   }
   // near: a first survey build of only what lies close ahead of the rider (the rest on the quick terrain), so the
   // ride gets the 1 m survey in a minute instead of after all of it; the whole route follows in a second build
-  let part = false;
+  let part = false, roughOnly = false;
   if (near && !quick) {
     const have = await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).then(Boolean, () => false)));
     const inWin = keys.filter((k, n) => have[n] || want.get(k) < near);
@@ -246,7 +296,9 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let fresh = 0;
   for (let n = 0; n < (quick ? 0 : keys.length); n++) {
     const [i, j] = keys[n].split('_').map(Number);
-    const t = await fetchTile(zone, i, j, log);
+    const [tla, tlo] = utmToLl(i * 1000 + 500, j * 1000 + 500, zone);
+    let t = inCH(tla, tlo) ? await fetchSwissTile(zone, i, j, log).catch(err => { log(`  swissALTI3D: ${err.message}`); return { empty: true }; }) : { empty: true };
+    if (t.empty && COUNTRY === 'de') t = await fetchTile(zone, i, j, log);
     if (t.fresh) {
       fresh++;
       log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)${keys.length - n > 1 ? ` (about ${Math.ceil((keys.length - n - 1) * 3.4 / 60)} min left)` : ''}`, true);
@@ -256,8 +308,16 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     progress(n + 1, keys.length);
   }
   if (!quick) log(`  ${keys.length - fresh} tiles were already saved, ${fresh} downloaded`);
-  if (!terrain.tiles.size) throw new Error('no terrain data for this route: is it in Germany?');
-  if (part) { const sv = terrain; terrain = { tiles: sv.tiles, at: (E, N) => { const h = sv.at(E, N); return h !== null ? h : rough.at(E, N); } }; }
+  // squares without a survey (abroad): the open terrain tiles fill them
+  let filled = false;
+  if (!quick && !part && terrain.tiles.size < keys.length) {
+    const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
+    rough = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);
+    credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
+    filled = true;
+  }
+  if (!terrain.tiles.size && !rough) throw new Error('no terrain data for this route');
+  if (part || filled) { const sv = terrain; terrain = { tiles: sv.tiles, at: (E, N) => { const h = sv.at(E, N); return h !== null ? h : rough.at(E, N); } }; }
 
   // OpenStreetMap: buildings, woods, trees, hedges; and the roads, for bridges and junctions
   const [sLat, wLon] = utmToLl(cE - HALF, cN - HALF, zone), [nLat, eLon] = utmToLl(cE + HALF, cN + HALF, zone);
@@ -711,7 +771,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const title = name || (names.length > 1 ? `${names[0]} – ${names.slice(1, loop ? undefined : -1).join(' – ')}${loop ? ' loop' : ` – ${names[names.length - 1]}`}` : names[0]);
   const course = {
-    name: title, loop, size, cells, origin: [cE, cN], zone, demMin: lo, demMax: hi, road, bridges,
+    name: title, loop, size, cells, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
     dem: bytesToB64(new Uint8Array(q.buffer)),
   };
