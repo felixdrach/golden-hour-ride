@@ -58,6 +58,8 @@
   #refine.quiet button.go { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.4); }
   body.clean { cursor: none; }
   /* sources and licences: a small note in the corner that opens on a click */
+  #ver { position: fixed; right: 14px; bottom: 26px; font-size: 10px; letter-spacing: .04em; opacity: .5; z-index: 5; text-shadow: 0 1px 6px rgba(0,0,0,.7); pointer-events: none; }
+  body.clean #ver { display: none; }
   #creditbox { position: fixed; right: 14px; bottom: 10px; font-size: 10px; letter-spacing: .04em; text-align: right; z-index: 5; }
   #creditbox:has(#credit:empty) { display: none; }
   #creditbox summary { list-style: none; cursor: pointer; opacity: .6; text-shadow: 0 1px 6px rgba(0,0,0,.7); user-select: none; }
@@ -129,6 +131,7 @@
   <button id="logbtn" title="Distance you have ridden, kept in this browser">Log</button>
 </div>
 <div id="log" hidden></div>
+<div id="ver" title="Build of this page and the map data of this course"></div>
 <details id="creditbox"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details>
 <div id="loading">Building the valley…</div>
 
@@ -269,13 +272,16 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = `Building ${COURSE_INFO.name}…`;
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
+  const BUILD = 'build 24 · 01.12. 17:33';
+  let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
     const rec = await (await import('./js/store.js')).getCourse(COURSE);
     window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm; if (rec.loop === false) rec.course.loop = false;
     { const S = await import('./js/store.js'); S.touchCourse(COURSE); S.keepStorage(); }
+    MAPV = rec.info.mapVersion || 1;
     // no buildings at all (the map server failed quietly), or laid out by an older builder: fetch the map again
-    if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < 4)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
+    if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < (await import('./js/builder.js')).MAP_VERSION)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
   } else {
     await addScript(`assets/${COURSE}.js?v=${DATA}`);
     await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
@@ -290,7 +296,7 @@ if (COURSE !== 'valley') {
   };
   const dec = s => s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null;
   real.rmeta = dec(real.osm.rmeta);                 // per 15 m of road: 1 no markings, 2 pavement left, 4 pavement right, 8 built up
-  real.lamps = real.osm.lamps || [];
+  real.lamps = real.osm.lamps || []; real.signs = real.osm.signs || [];
   { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
   real.landuse = (x, z) => {                         // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
     if (!real.lu) return 0;
@@ -300,6 +306,7 @@ if (COURSE !== 'valley') {
   const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
   real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
   $('credit').textContent = real.credit + ' ' + real.osm.credit;
+  $('ver').textContent = BUILD + (MAPV ? ` · map data ${MAPV}` + (MAPV < (await import('./js/builder.js')).MAP_VERSION ? ' (old)' : '') : '');
 }
 for (const c of COURSES) {
   const o = document.createElement('option'); o.value = c.id;
@@ -578,7 +585,7 @@ function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
   for (let x = 0; x < W; x += 439) for (let y = 0; y < Hh; y += 512) g.drawImage(imgAsphalt, x, y, 439, 512);   // 3 m scan tiles
-  g.fillStyle = 'rgba(8,8,12,0.22)'; g.fillRect(0, 0, W, Hh);                                                     // damp
+  g.fillStyle = 'rgba(8,8,12,0.06)'; g.fillRect(0, 0, W, Hh);                                                     // damp
   for (const x of [0.2, 0.36, 0.64, 0.8]) {            // darker wheel tracks
     const gr = g.createLinearGradient((x - 0.06) * W, 0, (x + 0.06) * W, 0);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.17)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1582,17 +1589,17 @@ if (real && real.osm.buildings.length) {
   kinds.forEach((m, k) => { m.count = n[k]; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); });
 
   // guard rails: only what OpenStreetMap maps (kind 2). A galvanised W-beam on a post every piece, on the ground it stands on.
-  const R = L.filter(l => l[4] === 2);
-  if (R.length) {
+  const GR = L.filter(l => l[4] === 2);
+  if (GR.length) {
     const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 });
-    const rails = new THREE.InstancedMesh(box, steel, R.length), posts = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.55 }), R.length);
-    R.forEach(([x1, z1, x2, z2], i) => {
+    const rails = new THREE.InstancedMesh(box, steel, GR.length), posts = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.55 }), GR.length);
+    GR.forEach(([x1, z1, x2, z2], i) => {
       const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), g = meshH(mx, mz);
       q.setFromAxisAngle(up, a);
       rails.setMatrixAt(i, m4.compose(ps.set(mx, g + 0.5, mz), q, sc.set(len + 0.05, 0.3, 0.07)));
       posts.setMatrixAt(i, m4.compose(ps.set(x1, meshH(x1, z1) - 0.05, z1), q, sc.set(0.1, 0.85, 0.1)));
     });
-    for (const m of [rails, posts]) { m.count = R.length; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+    for (const m of [rails, posts]) { m.count = GR.length; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
   // fences: only those OpenStreetMap maps (kind 4), two rails between posts
@@ -1621,6 +1628,30 @@ if (real && real.osm.buildings.length) {
       q.setFromAxisAngle(up, -a); pole.setMatrixAt(n++, m4.compose(ps.set(x + Math.cos(a) * 0.6, g + 5.75, z + Math.sin(a) * 0.6), q, sc.set(1.5, 0.12, 0.25)));
     }
     pole.count = n; pole.castShadow = true; pole.frustumCulled = false; scene.add(pole);
+  }
+
+  // traffic lights, stop and give-way signs: only the ones OpenStreetMap maps on this road, at its right-hand edge, facing the rider
+  const SG = real.signs || [];
+  if (SG.length) {
+    const post = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x74787b, metalness: 0.5, roughness: 0.6 }), SG.length * 2);
+    const plate = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.05, 8).rotateX(Math.PI / 2).rotateZ(Math.PI / 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0x330000 }), SG.length);
+    const tri = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.6, 0.6, 0.05, 3).rotateX(Math.PI / 2).rotateZ(-Math.PI / 6 * 1 + Math.PI / 3 * 0), new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.5 }), SG.length);
+    const box3 = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6 }), SG.length), lamp3 = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.5 }), SG.length * 3);
+    let np = 0, ns = 0, nt = 0, nb = 0, nl = 0;
+    for (const [x, z, kind] of SG) {
+      const r = nearRoad(x, z); if (!r) continue;
+      const k = r.i, ex = P[k].x + R[k].x * 4.3, ez = P[k].z + R[k].z * 4.3, g = meshH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z);      // facing back along the road
+      q.setFromAxisAngle(up, 0); post.setMatrixAt(np++, m4.compose(ps.set(ex, g + 1.3, ez), q, sc.set(0.08, 2.6, 0.08)));
+      q.setFromAxisAngle(up, a);
+      const fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
+      if (kind === 1) {
+        box3.setMatrixAt(nb++, m4.compose(ps.set(ex, g + 3.0, ez), q, sc.set(0.3, 1.0, 0.25)));
+        for (let c = 0; c < 3; c++) { lamp3.setMatrixAt(nl, m4.compose(ps.set(fx - T[k].x * 0.06, g + 3.3 - c * 0.3, fz - T[k].z * 0.06), q, sc.set(1, 1, 0.4))); lamp3.setColorAt(nl++, col.set(c === 0 ? 0x661111 : c === 1 ? 0x554400 : 0x22dd55)); }
+      } else if (kind === 2) plate.setMatrixAt(ns++, m4.compose(ps.set(fx, g + 2.4, fz), q, sc.set(1, 1, 1)));
+      else tri.setMatrixAt(nt++, m4.compose(ps.set(fx, g + 2.4, fz), q, sc.set(1, 1, 1)));
+    }
+    plate.material.color.set(0xb8241c); tri.material.color.set(0xc4301f);
+    for (const [m, c] of [[post, np], [plate, ns], [tri, nt], [box3, nb], [lamp3, nl]]) { m.count = c; m.castShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
   // kerbs: only what OpenStreetMap maps (kind 3). A low concrete edge, sunk a little into the ground.
@@ -1799,8 +1830,8 @@ const snowMesh = (() => {
 const hz = [hazeCol.r, hazeCol.g, hazeCol.b], grey = (r, g, b) => [r * hazeLum, g * hazeLum, b * hazeLum];
 const warmLit = grey(2.6, 1.75, 1.05), warmDark = grey(0.42, 0.45, 0.58);
 const WEATHER = {
-  golden:   { sun: 10,  sunCol: [1, 0.69, 0.44], hemi: 2.2, fog: 0.0007, fogCol: hz, dome: 0, domeH: hz, domeZ: hz,
-              cloud: 1, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1, rain: 0, rough: 1, tint: 1, ground: 1, paint: 0, expo: 0.33 },
+  golden:   { sun: 10,  sunCol: [1, 0.69, 0.44], hemi: 2.7, fog: 0.0007, fogCol: hz, dome: 0, domeH: hz, domeZ: hz,
+              cloud: 1, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1, rain: 0, rough: 1, tint: 1, ground: 1, paint: 0, expo: 0.37 },
   overcast: { sun: 1.5, sunCol: [1, 1, 1], hemi: 7, fog: 0.0008, fogCol: grey(0.8, 0.83, 0.88), dome: 1, domeH: grey(0.8, 0.83, 0.88), domeZ: grey(0.5, 0.53, 0.6),
               cloud: 1, cLit: grey(0.98, 1, 1.04), cDark: grey(0.5, 0.53, 0.6), mote: 0, rays: 0, rain: 0, rough: 0.9, tint: 0.9, ground: 0.95, paint: 0, expo: 0.5 },
   rain:     { sun: 0, sunCol: [1, 1, 1], hemi: 5.3, fog: 0.0016, fogCol: grey(0.5, 0.54, 0.6), dome: 1, domeH: grey(0.5, 0.54, 0.6), domeZ: grey(0.36, 0.39, 0.45),
@@ -1851,7 +1882,7 @@ function stepWeather(dt) {
   terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
-  road.material.roughness = wx.rough; road.material.color.setScalar(wx.tint);     // wet tarmac: darker and glossier
+  road.material.roughness = wx.rough; road.material.color.setScalar(wx.tint * 1.3);     // wet tarmac: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 // the weathers on offer: snow only at Christmas, the starry night only in the lab
