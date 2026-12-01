@@ -400,6 +400,8 @@ function terrainH(x, z) {
   }
   // and on a steep hillside the road runs in a cutting, its bank no steeper than one in four, for the same reason
   if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.25);
+  // and under a bridge the ground stays below the deck (about 1 m thick), however high the survey says it is: it may never come up through the asphalt
+  if (n && onBridge[n.i]) h = Math.min(h, n.y - 1.2 + Math.max(0, n.d - 4.7) * 0.5);
   return h;
 }
 const TS = real ? real.size : 3200, TG = real ? real.cells : 400, TC = TS / TG, TW = TG + 1;
