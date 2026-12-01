@@ -266,7 +266,7 @@ if (COURSE !== 'valley') {
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
     const rec = await (await import('./js/store.js')).getCourse(COURSE);
-    window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm;
+    window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm; if (rec.loop === false) rec.course.loop = false;
     { const S = await import('./js/store.js'); S.touchCourse(COURSE); S.keepStorage(); }
     // no buildings at all (the map server failed quietly), or laid out by an older builder: fetch the map again
     if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < 4)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
@@ -316,17 +316,19 @@ else for (let i = 0; i < 22; i++) {
   const r = 430 + 110 * Math.sin(a * 3 + 0.6) + 60 * Math.sin(a * 5 + 2.1);
   ctrl.push(new V3(Math.cos(a) * r, 40 + 16 * Math.sin(a * 2 + 1) + 4 * Math.sin(a * 5), Math.sin(a) * r));
 }
-const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
+const LOOPED = !real || real.loop !== false;      // a one-way route is open: no road from its end back to its start
+const curve = new THREE.CatmullRomCurve3(ctrl, LOOPED, 'centripetal');
 curve.arcLengthDivisions = Math.max(4000, ctrl.length * 12);
 const LEN = curve.getLength();
 const N = Math.floor(LEN / 1.5);
 const P = curve.getSpacedPoints(N).slice(0, N);
-const T = P.map((_, i) => new V3().subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]).normalize());
+const T = P.map((_, i) => LOOPED ? new V3().subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]).normalize()
+  : new V3().subVectors(P[Math.min(N - 1, i + 1)], P[Math.max(0, i - 1)]).normalize());
 const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
 
 function at(s, out) {
   const f = (((s % LEN) + LEN) % LEN) / LEN * N;
-  const i = Math.floor(f) % N, j = (i + 1) % N, k = f - Math.floor(f);
+  const i = Math.floor(f) % N, j = LOOPED || i < N - 1 ? (i + 1) % N : i, k = f - Math.floor(f);
   out.p.lerpVectors(P[i], P[j], k);
   out.t.lerpVectors(T[i], T[j], k).normalize();
   out.r.set(-out.t.z, 0, out.t.x).normalize();
@@ -514,7 +516,7 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
     const j = i % N, p = P[j], r = R[j];
     pos.set([p.x + r.x * offA, p.y + dyA, p.z + r.z * offA, p.x + r.x * offB, p.y + dyB, p.z + r.z * offB], i * 6);
     uv.set([uA, i / N * vTiles, uB, i / N * vTiles], i * 4);
-    if (i < N) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
+    if (i < N && (LOOPED || i < N - 1)) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));

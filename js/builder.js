@@ -584,7 +584,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const title = name || (names.length > 1 ? `${names[0]} – ${names.slice(1, loop ? undefined : -1).join(' – ')}${loop ? ' loop' : ` – ${names[names.length - 1]}`}` : names[0]);
   const course = {
-    name: title, size, cells, origin: [cE, cN], zone, demMin: lo, demMax: hi, road, bridges,
+    name: title, loop, size, cells, origin: [cE, cN], zone, demMin: lo, demMax: hi, road, bridges,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
     dem: bytesToB64(new Uint8Array(q.buffer)),
   };

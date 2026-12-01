@@ -132,7 +132,7 @@ export function init(ctx) {
     }
     for (const casing of mapOn() ? [true, false] : [false]) {
       b.strokeStyle = casing ? 'rgba(15,12,9,.85)' : mapOn() ? '#fff' : 'rgba(255,255,255,.7)'; b.lineWidth = (big ? 3.2 : 2.6) + (casing ? 2.6 : 0); b.beginPath();
-      for (let i = 0; i <= N; i += 2) b[i ? 'lineTo' : 'moveTo'](...toPx(P[i % N].x, P[i % N].z));
+      for (let i = 0; i <= N; i += 2) { const q = i >= N ? (real && real.loop === false ? N - 1 : 0) : i; b[i ? 'lineTo' : 'moveTo'](...toPx(P[q].x, P[q].z)); }
       b.stroke();
     }
     // towns and villages: a dot and the name, the bigger places first; a name that would overlap another is left out
