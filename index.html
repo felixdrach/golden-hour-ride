@@ -331,6 +331,23 @@ const T = P.map((_, i) => LOOPED ? new V3().subVectors(P[(i + 1) % N], P[(i - 1 
   : new V3().subVectors(P[Math.min(N - 1, i + 1)], P[Math.max(0, i - 1)]).normalize());
 const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
 
+// How fast each point of the road can be taken: the tyres can hold v² / r = μ·g (dry tarmac, μ about 0.7), and you take a bend at 90 % of
+// that. Before a slow bend the limit counts back from it at a braking rate of 4 m/s², so you slow down in good time.
+const VLIM = (() => {
+  const ds = LEN / N, k = Math.max(2, Math.round(8 / ds)), MU = 0.7, G = 9.81, A = 4, VTOP = 28;
+  const at_ = i => LOOPED ? ((i % N) + N) % N : Math.max(0, Math.min(N - 1, i));
+  const hdg = (a, b) => Math.atan2(P[at_(b)].z - P[at_(a)].z, P[at_(b)].x - P[at_(a)].x);
+  const v = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    let d = hdg(i, i + k) - hdg(i - k, i); d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+    const kappa = Math.max(d / (k * ds), 1e-4);
+    v[i] = Math.max(3, Math.min(VTOP, 0.9 * Math.sqrt(MU * G / kappa)));
+  }
+  for (let pass = 0; pass < (LOOPED ? 2 : 1); pass++)
+    for (let i = N - 1; i >= 0; i--) { if (!LOOPED && i === N - 1) continue; const j = (i + 1) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * A * ds)); }
+  return v;
+})();
+
 function at(s, out) {
   const f = (((s % LEN) + LEN) % LEN) / LEN * N;
   const i = Math.floor(f) % N, j = LOOPED || i < N - 1 ? (i + 1) % N : i, k = f - Math.floor(f);
@@ -1891,7 +1908,7 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
-window.ride = st; st.haze = hazeCol; st.built = st0;
+window.ride = st; st.vlim = VLIM; st.haze = hazeCol; st.built = st0;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
@@ -2308,8 +2325,8 @@ function tick() {
   // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
-  // Full gravity both ways; above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
-  const v = st.v, slope = pose.t.y, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
+  // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
+  const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(4, over * 2.5) : 0;
   const force = st.power * 0.975 / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
   if (SCENERY !== null) {
