@@ -21,10 +21,21 @@ async function tx(store, mode, fn) { const d = await db(); return req(fn(d.trans
 export const getCourse = id => tx('courses', 'readonly', s => s.get(id));
 export const putCourse = rec => tx('courses', 'readwrite', s => s.put(rec));
 export const deleteCourse = id => tx('courses', 'readwrite', s => s.delete(id));
-export async function listCourses() {        // the menu entries only, favourites first, then newest
-  const all = await tx('courses', 'readonly', s => s.getAll());
-  return all.map(r => ({ ...r.info, fav: !!r.fav, places: r.places, created: r.created }))
-    .sort((a, b) => (b.fav - a.fav) || (b.created - a.created));
+const LAST = 'golden-hour-ride-lastride';
+const lastRides = () => { try { return JSON.parse(localStorage.getItem(LAST) || '{}'); } catch { return {}; } };
+export const touchCourse = id => { try { const m = lastRides(); m[id] = Date.now(); localStorage.setItem(LAST, JSON.stringify(m)); } catch {} };
+export const keepStorage = () => { try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {} };   // asks the browser not to clear routes when space runs short
+export async function listCourses() {        // the menu entries only, favourites first, then the one ridden last
+  const all = await tx('courses', 'readonly', s => s.getAll()), lr = lastRides();
+  return all.map(r => ({ ...r.info, fav: !!r.fav, places: r.places, created: r.created, last: lr[r.id] || 0 }))
+    .sort((a, b) => (b.fav - a.fav) || (Math.max(b.last, b.created) - Math.max(a.last, a.created)));
+}
+// a route as a file, and back: for another browser or device
+export async function exportCourse(id) { const r = await getCourse(id); return r ? JSON.stringify({ goldenHourRide: 1, record: r }) : null; }
+export async function importCourse(text) {
+  const o = JSON.parse(text), r = o && o.record;
+  if (!o || o.goldenHourRide !== 1 || !r || !r.id || !r.info || !r.course) throw new Error('that is not a saved route');
+  await putCourse(r); return r;
 }
 export async function setFavourite(id, fav) { const r = await getCourse(id); if (r) { r.fav = fav; await putCourse(r); } }
 export async function rename(id, name) { const r = await getCourse(id); if (r) { r.info.name = r.info.short = name; r.course.name = name; await putCourse(r); } }

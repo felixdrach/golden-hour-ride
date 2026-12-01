@@ -49,6 +49,7 @@ export async function togglePlanner({ current }) {
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px">Your routes</h3>
     <div id="pl-list"></div>
+    <div class="row" style="margin-top:8px"><button id="pl-import">Open a route file…</button><input type="file" id="pl-file" accept=".json,application/json" style="display:none"></div>
     <div class="muted" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
   const $ = id => panel.querySelector('#' + id);
   $('pl-close').onclick = () => togglePlanner({});
@@ -81,8 +82,8 @@ export async function togglePlanner({ current }) {
     $('pl-build').disabled = true; logBox.textContent = '';
     try {
       const { buildCourse } = await import('./builder.js');
-      const { id, warnings } = await buildCourse({ names, loop: $('pl-loop').checked, name: $('pl-name').value.trim(), quality: 'quick' }, log);
-      log('The 1 m survey heights load in the background while you ride.');
+      const { id, warnings, quality: built } = await buildCourse({ names, loop: $('pl-loop').checked, name: $('pl-name').value.trim(), quality: 'quick' }, log);
+      log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
       for (const w of warnings) { const s = document.createElement('div'); s.className = 'warn'; s.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(s); }
       await drawList();
       const go = document.createElement('button'); go.className = 'go'; go.textContent = 'Ride it now'; go.style.marginTop = '8px';
@@ -100,16 +101,28 @@ export async function togglePlanner({ current }) {
     for (const c of list) {
       const tr = document.createElement('tr');
       tr.innerHTML = `<td><button class="star" title="Favourite: listed first in the course menu">${c.fav ? '★' : '☆'}</button></td>
-        <td class="n"></td><td><button>${c.id === current ? 'Riding' : 'Ride'}</button></td><td><button class="x" title="Delete">🗑</button></td>`;
+        <td class="n"></td><td><button>${c.id === current ? 'Riding' : 'Ride'}</button></td><td><button class="x" title="Save this route as a file">⬇</button></td><td><button class="x" title="Delete">🗑</button></td>`;
       const n = tr.querySelector('.n'); n.textContent = c.name;
-      const sm = document.createElement('small'); sm.textContent = `${c.km} km · ${c.climb} m up` + (c.places ? ' · ' + c.places.join(' → ') : ''); n.append(sm);
+      const sm = document.createElement('small'); sm.textContent = `${c.km} km · ${c.climb} m up` + (c.places ? ' · ' + c.places.join(' → ') : '') + (c.last ? ' · ridden ' + new Date(c.last).toLocaleDateString() : ''); n.append(sm);
       n.title = 'Double-click to rename'; n.ondblclick = async () => { const v = prompt('Name for this route', c.name); if (v && v.trim()) { await store.rename(c.id, v.trim()); drawList(); } };
-      const [star, rideBtn, del] = tr.querySelectorAll('button');
+      const [star, rideBtn, save, del] = tr.querySelectorAll('button');
+      save.onclick = async () => {
+        const text = await store.exportCourse(c.id); if (!text) return;
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = c.name.replace(/[^\w\-äöüÄÖÜß ]+/g, '').trim().replace(/ +/g, '-') + '.ghr.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      };
       star.onclick = async () => { await store.setFavourite(c.id, !c.fav); drawList(); };
       rideBtn.onclick = () => ride(c.id); rideBtn.disabled = c.id === current;
       del.onclick = async () => { if (confirm(`Delete “${c.name}” from this browser?`)) { await store.deleteCourse(c.id); drawList(); } };
       tb.append(tr);
     }
   };
+  $('pl-import').onclick = () => $('pl-file').click();
+  $('pl-file').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const r = await store.importCourse(await f.text()); await drawList(); log('Opened: ' + r.info.name); }
+    catch (err) { log('Could not open that file: ' + err.message); }
+  };
+  store.keepStorage();
   drawList();
 }

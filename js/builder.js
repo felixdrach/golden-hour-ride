@@ -163,7 +163,8 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 export const MAP_VERSION = 6;   // 5: guard rails, 6: kerbs
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback }, log = () => {}, progress = () => {}) {
-  const t0 = performance.now(), quick = quality === 'quick';
+  let quick = quality === 'quick';
+  const t0 = performance.now();
   let places = given;
   if (!places) {
     log('Finding the places…');
@@ -216,6 +217,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   }
   let terrain = new Terrain();
   const credits = new Set(), keys = [...want];
+  // every survey square of this route is already saved in the browser: no need for the quick stage, the full build takes no longer
+  if (quick && keys.length && (await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).catch(() => null)))).every(Boolean)) {
+    quick = false; quality = 'survey'; log('The survey heights for this route are already saved: building at full quality.');
+  }
   if (quick) {
     const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
     terrain = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);

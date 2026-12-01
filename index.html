@@ -74,6 +74,7 @@
     #creditbox { bottom: 8px; right: 10px; }
     #hud b { font-size: 24px; } #hud div { min-width: 52px; } #hud span { font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
     #refine { left: 14px; bottom: 78px; }
+    body.menuopen #refine { display: none; }
     #log { right: 10px; left: 10px; width: auto; top: 62px; }
   }
 </style>
@@ -91,7 +92,7 @@
   <div><b id="h-pw">220</b><span>watts</span></div>
   <div><b id="h-sp">0.0</b><span>km/h</span></div>
   <div><b id="h-gr">0.0</b><span>gradient %</span></div>
-  <div><b id="h-di">0.00</b><span>km</span></div>
+  <div><b id="h-di">0.00</b><span>km ridden</span></div>
 </div>
 <div id="ctl">
   <button id="menu" aria-label="Menu">☰ Menu</button>
@@ -256,6 +257,7 @@ if (COURSE !== 'valley') {
   if (COURSE_INFO.mine) {                 // planned in this browser
     const rec = await (await import('./js/store.js')).getCourse(COURSE);
     window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm;
+    { const S = await import('./js/store.js'); S.touchCourse(COURSE); S.keepStorage(); }
     // no buildings at all (the map server failed quietly), or laid out by an older builder: fetch the map again
     if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < 4)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
   } else {
@@ -2219,13 +2221,20 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || (mapOnly && Date.now
       chip.innerHTML = mapOnly ? '<span>Map details saved: the next ride shows them</span><button class="go">Switch now</button><button>OK</button>'
         : `<span>${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready${m.quality === 'nomap' ? ' (map details next ride)' : ''}</span><button class="go">Switch now</button><button>Later</button>`;
       const [go, later] = chip.querySelectorAll('button');
-      later.onclick = () => chip.remove();     // the next ride uses them anyway
+      let timer = 0;
+      later.onclick = () => { clearInterval(timer); chip.remove(); };     // the next ride uses them anyway
       if (mapOnly) setTimeout(() => chip.remove(), 20000);
       go.onclick = () => {
         sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
           logT: st.logRide.t, secs: st.logRide.s }));
         location.reload();
       };
+      // no trainer connected: switch by itself after a few seconds, you carry on where you are. With a trainer the page
+      // reload would drop its Bluetooth link, so there it waits for you.
+      if (!mapOnly && !bike.dev) {
+        let left = 8; const say = () => { chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: switching in ${left} s`; };
+        say(); timer = setInterval(() => { if (--left <= 0) { clearInterval(timer); go.onclick(); } else say(); }, 1000);
+      }
     }
   };
   w.onerror = async e => {
