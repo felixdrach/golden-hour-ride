@@ -160,7 +160,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 9;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows
+export const MAP_VERSION = 10;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -268,8 +268,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   log('Map: roads, bridges, buildings and woods from OpenStreetMap…');
   let ways = [], els = [], mapOk = false;
   {
-    const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box}););out tags geom;`;
-    const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});node["highway"~"^(traffic_signals|stop|give_way)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
+    const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box});way["highway"~"^(footway|path)$"]["bicycle"~"^(designated|yes)$"](${box}););out tags geom;`;
+    const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["power"~"^(line|minor_line)$"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
     // both at once; the quick build waits 25 s at most, and the survey build in the background fetches them again
     // A long route covers a big square, far too much for one request to the public map servers (they give up on it).
     // So the map is asked for in 2 km areas along the route, a few at a time, and put together.
@@ -517,12 +517,13 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     if (['garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse'].includes(t.building)) return 2.6;
     return 6.5;
   };
-  const buildings = [], woods = [], holes = [], trees = [], lines = [], towns = [], lamps = [], signs = [], landPolys = [], water = [];
+  const buildings = [], woods = [], holes = [], trees = [], lines = [], towns = [], lamps = [], signs = [], landPolys = [], water = [], power = [];
   const luClass = t => ({ farmland: 2, farmyard: 2, meadow: 3, grass: 3, orchard: 4, vineyard: 5, residential: 6, allotments: 6, cemetery: 6 })[t.landuse] || ({ scrub: 7, heath: 7, grassland: 3 })[t.natural] || ({ park: 6, garden: 6, pitch: 6 })[t.leisure] || 0;
   // what kind of building, for how it is drawn: 0 a house, 1 a town house (flats, shops, offices),
   // 2 a barn, shed, garage or works, 3 a church, 4 a farmhouse
   const kindOf = t => {
     const b = t.building;
+    if (['industrial', 'warehouse', 'manufacture', 'hangar', 'storage', 'factory'].includes(b) || t.industrial || t.landuse === 'industrial') return 5;
     if (b === 'church' || b === 'chapel' || b === 'cathedral' || t.amenity === 'place_of_worship') return 3;
     if (['apartments', 'commercial', 'retail', 'office', 'terrace', 'hotel', 'civic', 'public', 'school', 'townhall', 'government', 'university', 'hospital', 'dormitory', 'kindergarten'].includes(b)) return 1;
     if (['industrial', 'warehouse', 'barn', 'farm_auxiliary', 'garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse', 'stable', 'cowshed', 'agricultural', 'manufacture', 'service', 'storage_tank', 'hangar', 'sty', 'silo', 'transformer_tower'].includes(b)) return 2;
@@ -546,6 +547,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     if (e.type === 'node') {
       if (t.place && t.name) { const [x, z] = local(e.lat, e.lon); if (inside(x, z)) towns.push([+x.toFixed(0), +z.toFixed(0), t.name, t.place]); }   // towns and villages, for the map
       if (t.highway === 'traffic_signals' || t.highway === 'stop' || t.highway === 'give_way') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 3) signs.push([+x.toFixed(1), +z.toFixed(1), t.highway === 'traffic_signals' ? 1 : t.highway === 'stop' ? 2 : 3]); }
+      if (t.traffic_sign && /city_limit|DE:310/.test(t.traffic_sign)) { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 12) signs.push([+x.toFixed(1), +z.toFixed(1), 4, t.name || t['city_limit:name'] || '']); }
       if (t.highway === 'street_lamp') { const [x, z] = local(e.lat, e.lon), d = roadDist(x, z); if (inside(x, z, 20) && d > 2.4 && d < 16) lamps.push([+x.toFixed(1), +z.toFixed(1)]); }
       if (t.natural === 'tree') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) > 4.5 && stubGap(x, z) > 2) trees.push([+x.toFixed(1), +z.toFixed(1)]); }
       continue;
@@ -567,6 +569,11 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
           }
         }
         flush();
+      }
+      else if (t.power) {                          // power lines: the masts where the map has its nodes
+        const big = t.power === 'line', run = [];
+        for (const [x, z] of pts) if (inside(x, z, 20) && roadDist(x, z) < 1500) run.push(+x.toFixed(1), +z.toFixed(1)); else if (run.length) { if (run.length >= 4) power.push([big ? 1 : 0, ...run]); run.length = 0; }
+        if (run.length >= 4) power.push([big ? 1 : 0, ...run]);
       }
       else if (t.natural === 'tree_row') {         // rows of trees as mapped: one every 8 m
         for (let k = 1; k < pts.length; k++) {
@@ -629,40 +636,55 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   for (let i = 0; i < lu.length;) { const v = lu[i]; let n = 1; while (i + n < lu.length && lu[i + n] === v && n < 255) n++; rle.push(v, n); i += n; }
   // facts about the road we ride, one byte for every point of `road`: 1 no markings, 2 pavement on the left, 4 on the right, 8 built up
   const rmeta = new Uint8Array(road.length);
+  let rwide = null, rspeed = null, rpath = null;
   {
     const wsegs = [], fsegs = [];
     for (const e of ways) {
       const t = e.tags || {}; if (!e.geometry) continue;
-      const isRoad = DRIVE.has(t.highway), isWalk = t.highway === 'footway' && t.footway === 'sidewalk';
+      const isRoad = DRIVE.has(t.highway), isWalk = (t.highway === 'footway' && t.footway === 'sidewalk') || t.highway === 'cycleway' || (['footway', 'path'].includes(t.highway) && ['designated', 'yes'].includes(t.bicycle));
       if (!isRoad && !isWalk) continue;
       const u = e.geometry.map(p => llToUtm(p.lat, p.lon, zone));
       for (let k = 1; k < u.length; k++) (isRoad ? wsegs : fsegs).push([u[k - 1][0], u[k - 1][1], u[k][0], u[k][1], t]);
     }
     const proj = (E, N, s) => { const vx = s[2] - s[0], vy = s[3] - s[1], L2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((E - s[0]) * vx + (N - s[1]) * vy) / L2)); return [Math.hypot(E - s[0] - t * vx, N - s[1] - t * vy), vx / Math.sqrt(L2), vy / Math.sqrt(L2), s[0] + t * vx - E, s[1] + t * vy - N]; };
     const NOMARK = new Set(['residential', 'living_street', 'service', 'track', 'path', 'road']);
-    const raw = [];
+    const raw = [], rawW = [], rawL = [], rawR = [], rawV = [];
+    const CLASSW = { motorway: 7.5, trunk: 7.5, primary: 7, secondary: 6.5, tertiary: 6, unclassified: 5, residential: 5.5, road: 5.5, living_street: 4.5, service: 4.2, track: 4.2 };
     for (let r = 0; r < road.length; r++) {
       const k = Math.min(line.length - 2, r * 3), [E, N] = line[k], dE = line[k + 1][0] - E, dN = line[k + 1][1] - N, L = Math.hypot(dE, dN) || 1, ux = dE / L, uy = dN / L;
       let best = null;
       for (const s of wsegs) { const p = proj(E, N, s); if (p[0] < 6 && Math.abs(p[1] * ux + p[2] * uy) > 0.8 && (!best || p[0] < best[0])) best = [p[0], s, p[1] * ux + p[2] * uy]; }
       let f = 0;
       const wk = { l: 0, r: 0 };
+      if (!best) { rawW.push(6); rawV.push(0); }
       if (best) {
         const t = best[1][4], fwd = best[2] > 0;
-        if (t.lane_markings === 'no' || NOMARK.has(t.highway)) f |= 1;
+        if (t.lane_markings === 'no' || NOMARK.has(t.highway) || t.lanes === '1') f |= 1;
+        // how wide the road is: as mapped, else from its lanes, else what roads of its class usually are
+        let w = parseFloat(t.width) || (parseInt(t.lanes) ? parseInt(t.lanes) * 3.1 + 0.4 : CLASSW[t.highway.replace(/_link$/, '')] || 6);
+        if (w < 5 && !(f & 1)) f |= 1;                // too narrow for lines
+        rawW.push(Math.max(4.2, Math.min(7.5, w)));
+        const ms = parseInt(t.maxspeed); rawV.push(ms > 0 ? Math.min(25, Math.round(ms / 10)) : 0);
         const tag = (k2) => t[k2] && !['no', 'none', 'separate'].includes(t[k2]);
         const both = tag('sidewalk') && ['both', 'yes'].includes(t.sidewalk), lt = tag('sidewalk') && t.sidewalk === 'left', rt = tag('sidewalk') && t.sidewalk === 'right';
         if (both || tag('sidewalk:both') || lt && fwd || rt && !fwd || tag('sidewalk:left') && fwd || tag('sidewalk:right') && !fwd) wk.l = 1;
         if (both || tag('sidewalk:both') || rt && fwd || lt && !fwd || tag('sidewalk:right') && fwd || tag('sidewalk:left') && !fwd) wk.r = 1;
       }
-      for (const s of fsegs) {                          // pavements mapped as their own ways, 2 to 9 m from the road and alongside it
-        const p = proj(E, N, s); if (p[0] < 2 || p[0] > 9 || Math.abs(p[1] * ux + p[2] * uy) < 0.8) continue;
-        if (ux * p[4] - uy * p[3] > 0) wk.l = 1; else wk.r = 1;
+      // pavements, cycle and foot paths mapped as their own ways alongside: right at the kerb (under 4.8 m from the
+      // middle) they are a pavement; further out a path of their own with grass between, kept with its distance
+      let pl = 0, pr = 0;
+      for (const s of fsegs) {
+        const p = proj(E, N, s); if (p[0] < 2 || p[0] > 14 || Math.abs(p[1] * ux + p[2] * uy) < 0.8) continue;
+        const left = ux * p[4] - uy * p[3] > 0;
+        if (p[0] < 4.8) { if (left) wk.l = 1; else wk.r = 1; }
+        else if (left) pl = pl ? Math.min(pl, p[0]) : p[0]; else pr = pr ? Math.min(pr, p[0]) : p[0];
       }
+      rawL.push(pl); rawR.push(pr);
       if (wk.l) f |= 2; if (wk.r) f |= 4;
       const [x, z] = [E - cE, -(N - cN)]; let nb = 0;
       for (const bd of buildings) { if (Math.abs(bd[0] - x) < 40 && Math.abs(bd[1] - z) < 40 && Math.hypot(bd[0] - x, bd[1] - z) < 35 && ++nb >= 2) break; }
-      if (nb >= 2 || (f & 6) || (best && best[1][4].lit === 'yes')) f |= 8;
+      const vmax = rawV[rawV.length - 1];
+      if (vmax >= 7) f &= ~8; else if (nb >= 2 || (f & 6) || (best && best[1][4].lit === 'yes') || (vmax && vmax <= 5)) f |= 8;     // a limit of 70 or more: out of town
       raw.push(f);
     }
     for (let r = 0; r < raw.length; r++) {                // no flicker: the majority of five neighbours, bit by bit
@@ -670,6 +692,14 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       for (const bit of [1, 2, 4, 8]) { let c = 0, n = 0; for (let q = Math.max(0, r - 2); q <= Math.min(raw.length - 1, r + 2); q++) { n++; if (raw[q] & bit) c++; } if (c * 2 > n) f |= bit; }
       rmeta[r] = f;
     }
+    // width (in 10 cm), speed limit (in 10 km/h) and the distance of a separate path left and right (in 25 cm), smoothed
+    const smooth = (a, R2) => a.map((_, r) => { const w = a.slice(Math.max(0, r - R2), r + R2 + 1); return w.reduce((x, y) => x + y, 0) / w.length; });
+    const mode = (a, r) => { const c = {}; for (let q = Math.max(0, r - 2); q <= Math.min(a.length - 1, r + 2); q++) c[a[q]] = (c[a[q]] || 0) + 1; return +Object.entries(c).sort((x, y) => y[1] - x[1])[0][0]; };
+    const paths = a => a.map((v, r) => { const w = a.slice(Math.max(0, r - 2), r + 3).filter(Boolean); return w.length >= 3 ? w.reduce((x, y) => x + y, 0) / w.length : 0; });
+    rwide = Uint8Array.from(smooth(rawW, 3), v => Math.round(v * 10));
+    rspeed = Uint8Array.from(rawV, (_, r) => mode(rawV, r));
+    rpath = new Uint8Array(road.length * 2);
+    paths(rawL).forEach((v, r) => rpath[r * 2] = Math.round(v * 4)); paths(rawR).forEach((v, r) => rpath[r * 2 + 1] = Math.round(v * 4));
   }
   const bits = new Uint8Array((mask.length + 7) >> 3);
   mask.forEach((v, i) => { if (v) bits[i >> 3] |= 1 << (i & 7); });
@@ -680,7 +710,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
     dem: bytesToB64(new Uint8Array(q.buffer)),
   };
-  const osm = { buildings, trees, lines, side, lamps, signs, water, landuse: bytesToB64(Uint8Array.from(rle)), rmeta: bytesToB64(rmeta), places: towns, woods: bytesToB64(bits), credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
+  const osm = { buildings, trees, lines, side, lamps, signs, water, power, landuse: bytesToB64(Uint8Array.from(rle)), rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rpath: bytesToB64(rpath), places: towns, woods: bytesToB64(bits), credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
   const id = keepId || 'my-' + Date.now().toString(36), old = keepId ? await store.getCourse(keepId).catch(() => null) : null;
   const km = +(line.length * STEP / 1000).toFixed(1);
   if (old) course.name = old.info.name;
