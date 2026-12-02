@@ -209,7 +209,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 17;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m
+export const MAP_VERSION = 18;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -857,6 +857,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         const cls = t.highway.replace(/_link$/, ''), big = cls === 'primary' || cls === 'trunk' || cls === 'motorway';
         let w = parseFloat(t.width) || (parseInt(t.lanes) ? parseInt(t.lanes) * (big ? 3.5 : 3.1) + (big ? 1 : 0.4) : CLASSW[cls] || 6);   // a Bundesstraße: 3.5 m lanes and a strip beyond the edge lines
         if (w < 5 && !(f & 1)) f |= 1;                // too narrow for lines
+        // a country road (Kreisstraße, small road) mapped with neither lanes nor width is mostly 5.5 to 6 m without a centre line
+        if ((cls === 'tertiary' || cls === 'unclassified') && !t.lanes && !t.width && t.lane_markings !== 'yes') f |= 1;
         rawW.push(Math.max(4.2, Math.min(11, w)));
         const ms = parseInt(t.maxspeed); rawV.push(ms > 0 ? Math.min(25, Math.round(ms / 10)) : 0);
         // the arrows painted in the rider's lane: the right-hand lane of turn:lanes in his direction
@@ -871,18 +873,23 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       // pavements, cycle and foot paths mapped as their own ways alongside: right at the kerb (under 4.8 m from the
       // middle) they are a pavement; further out a path of their own with grass between, kept with its distance
       let pl = 0, pr = 0;
+      const [x0, z0] = [E - cE, -(N - cN)]; let nb0 = 0;
+      for (const bd of buildings) { if (Math.abs(bd[0] - x0) < 40 && Math.abs(bd[1] - z0) < 40 && Math.hypot(bd[0] - x0, bd[1] - z0) < 35 && ++nb0 >= 2) break; }
       for (const s of fsegs) {
         const p = proj(E, N, s); if (p[0] < 2 || p[0] > 14 || Math.abs(p[1] * ux + p[2] * uy) < 0.8) continue;
         const left = ux * p[4] - uy * p[3] > 0;
-        if (p[0] < 4.8) { if (left) wk.l = 1; else wk.r = 1; }
-        else if (left) pl = pl ? Math.min(pl, p[0]) : p[0]; else pr = pr ? Math.min(pr, p[0]) : p[0];
+        // at the kerb it is a pavement, but out of town only if mapped as one: a cycle or foot path out there has a
+        // strip of grass between it and the road
+        const kerb = p[0] < 4.8 && (s[4].footway === 'sidewalk' || nb0 >= 2);
+        if (kerb) { if (left) wk.l = 1; else wk.r = 1; }
+        else { const dd = Math.max(p[0], 6); if (left) pl = pl ? Math.min(pl, dd) : dd; else pr = pr ? Math.min(pr, dd) : dd; }
       }
       rawL.push(pl); rawR.push(pr);
       if (wk.l) f |= 2; if (wk.r) f |= 4;
       const [x, z] = [E - cE, -(N - cN)]; let nb = 0;
       for (const bd of buildings) { if (Math.abs(bd[0] - x) < 40 && Math.abs(bd[1] - z) < 40 && Math.hypot(bd[0] - x, bd[1] - z) < 35 && ++nb >= 2) break; }
       const vmax = rawV[rawV.length - 1];
-      if (vmax >= 7) f &= ~8; else if (nb >= 2 || (f & 6) || (best && best[1][4].lit === 'yes') || (vmax && vmax <= 5)) f |= 8;     // a limit of 70 or more: out of town
+      if (vmax >= 7) f &= ~8; else if (nb >= 2 || ((f & 6) && nb >= 1) || (best && best[1][4].lit === 'yes') || (vmax && vmax <= 5)) f |= 8;     // a limit of 70 or more: out of town
       raw.push(f);
     }
     for (let r = 0; r < raw.length; r++) {                // no flicker: the majority of five neighbours, bit by bit

@@ -4,7 +4,7 @@ import json, os, sys
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 tag = sys.argv[1] if len(sys.argv) > 1 else 'now'
-pts = json.load(open(os.path.join(HERE, 'checkpoints.json')))['points']
+pts = json.load(open(os.environ.get('CP_FILE', os.path.join(HERE, 'checkpoints.json'))))['points']
 NM = os.environ.get('THREE_DIR', '/home/claude/shot/node_modules/three/')
 def three(r):
     f = NM + r.request.url.split('three@0.160.0/')[1]
