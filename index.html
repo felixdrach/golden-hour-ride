@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 60 · 02.12. 20:20';
+  const BUILD = 'build 61 · 02.12. 20:23';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3761,9 +3761,9 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality 
           logT: st.logRide.t, secs: st.logRide.s }));
         location.reload();
       };
-      // no trainer connected: switch by itself after a few seconds, you carry on where you are. With a trainer the page
-      // reload would drop its Bluetooth link, so there it waits for you.
-      if (!mapOnly && !bike.dev) {
+      // switch by itself after a few seconds, you carry on where you are. With a trainer only where the browser can join it
+      // again by itself after the reload (it remembers trainers it was allowed to use); otherwise it waits for you.
+      if (!mapOnly && (!bike.dev || (navigator.bluetooth && navigator.bluetooth.getDevices))) {
         let left = 8; const say = () => { chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: switching in ${left} s`; };
         say(); timer = setInterval(() => { if (--left <= 0) { clearInterval(timer); go.onclick(); } else say(); }, 1000);
       }

@@ -344,6 +344,10 @@ export async function init(ctx) {
     draw();
   }, 500);
   ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
+  // a page reload in the middle (the map or the survey heights switched in) carries on with the same workout, same step
+  const WO_KEY = 'golden-hour-ride-workout-now';
+  addEventListener('pagehide', () => { try { sessionStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, at: Date.now() } : null)); } catch {} });
+  try { const w0 = JSON.parse(sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && Date.now() - w0.at < 120000) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; draw(); } } } catch {}
 
   /* ----- ghost: your best earlier ride on this course, from the same start ----- */
   let ghost = null;
