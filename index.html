@@ -337,7 +337,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 47 · 02.12. 15:09';
+  const BUILD = 'build 48 · 02.12. 16:12';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3116,14 +3116,15 @@ if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rej
   const draw = () => {
     const all = load().filter(r => r.t !== ride.t); if (st.dist >= MIN) all.push({ ...ride, m: Math.round(st.dist) });
     const today = new Date().toDateString(), sum = f => all.filter(f).reduce((a, r) => a + r.m, 0);
-    const rows = all.slice(-10).reverse().map(r => `<tr><td>${day(r.t)}</td><td class="muted">${(COURSES.find(c => c.id === r.c) || COURSES[0]).short}</td><td class="muted">${mins(r.s)}</td><td>${km(r.m)} km</td><td>${st.hasTrack && st.hasTrack(r.t) ? `<button class="fit" data-t="${r.t}" title="Download this ride as a .fit file for Strava or Garmin Connect">FIT</button>` : ''}</td></tr>`).join('');
+    const rows = all.slice(-10).reverse().map(r => `<tr><td>${day(r.t)}</td><td class="muted">${(COURSES.find(c => c.id === r.c) || COURSES[0]).short}</td><td class="muted">${mins(r.s)}</td><td>${km(r.m)} km</td><td>${st.hasTrack && st.hasTrack(r.t) ? `<button class="fit" data-t="${r.t}" title="Download this ride as a .fit file for Strava or Garmin Connect">FIT</button>` : ''}${st.stravaState && st.hasTrack && st.hasTrack(r.t) && st.stravaState(r.t) ? (st.stravaState(r.t) === 'done' ? ' <span class="muted" title="On Strava">✓ Strava</span>' : ` <button class="fit sv" data-t="${r.t}" title="Upload this ride to Strava">Strava</button>`) : ''}</td></tr>`).join('');
     box.innerHTML = `<button id="logx" aria-label="Close the log">✕</button><h3>Ride log</h3><div class="tot"><div><b>${km(sum(r => new Date(r.t).toDateString() === today))}</b><span>km today</span></div>` +
       `<div><b>${km(sum(() => true))}</b><span>km in total</span></div><div><b>${all.length}</b><span>rides</span></div></div>` +
       (rows ? `<table>${rows}</table>` : `<div class="muted">Rides appear here after the first 100 m.</div>`) +
       (ok ? '' : `<div class="muted" style="margin-top:8px">This browser is not letting the page save, so the log will not be kept.</div>`) +
       (all.length ? `<button id="logclear">Clear log</button>` : '');
     $('logx').onclick = close;
-    for (const b of box.querySelectorAll('button.fit')) b.onclick = e => { e.stopPropagation(); st.exportFit(b.dataset.t); };
+    for (const b of box.querySelectorAll('button.fit:not(.sv)')) b.onclick = e => { e.stopPropagation(); st.exportFit(b.dataset.t); };
+    for (const b of box.querySelectorAll('button.sv')) b.onclick = async e => { e.stopPropagation(); b.textContent = '…'; b.disabled = true; await st.stravaUpload(b.dataset.t); draw(); };
     const c = $('logclear'); if (c) c.onclick = () => { if (confirm('Delete the whole ride log from this browser?')) { try { localStorage.removeItem(KEY); } catch {} st.dist = 0; ride.s = 0; draw(); } };
   };
   const close = () => { box.hidden = true; btn.classList.remove('on'); };
@@ -3287,7 +3288,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
   const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive', 'sunclock', 'detail']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
-    ['Trainer', ['bt', 'hrbtn', 'wt', 'hills', 'wobtn', 'ftp']], ['Ride', ['skip', 'restart', 'ghostbtn', 'logbtn', 'clean']]];
+    ['Trainer', ['bt', 'hrbtn', 'wt', 'hills', 'wobtn', 'ftp']], ['Ride', ['skip', 'restart', 'ghostbtn', 'logbtn', 'stravabtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
     const items = ids.map($).filter(Boolean); if (!items.length) continue;

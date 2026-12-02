@@ -221,6 +221,84 @@ export async function init(ctx) {
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
 
+  /* ----- Strava: connect once, then each ride goes up by itself when it is over (10 minutes without riding, or the
+     next time the page is opened). The tokens stay in this browser; the page's own server swaps them with Strava. ----- */
+  const SK = 'golden-hour-ride-strava', AUTO_KEY = 'golden-hour-ride-strava-auto';
+  const sv = { on: false, tok: null, busy: false, done: new Map(), fails: new Map() };          // done: ride id -> activity id (or 0 while it goes up)
+  try { sv.tok = JSON.parse(localStorage.getItem(SK) || 'null'); } catch {}
+  for (const r of await allRides().catch(() => [])) if (r.strava) sv.done.set(r.id, r.strava.activity || 0);
+  if (ride.strava) sv.done.set(ride.id, ride.strava.activity || 0);
+  const svBtn = button('stravabtn', 'Connect Strava', 'Connect your Strava account: each ride is uploaded there when it is over');
+  svBtn.hidden = true;
+  let auto = localStorage.getItem(AUTO_KEY) !== '0';
+  const svLabel = (msg) => { svBtn.textContent = msg || (sv.tok ? `Strava: ${sv.tok.name || 'connected'}${auto ? '' : ' (manual)'}` : 'Connect Strava'); };
+  const token = async () => {
+    if (!sv.tok) return null;
+    if (sv.tok.expires * 1000 > Date.now() + 120000) return sv.tok.access;
+    const r = await fetch('/strava/refresh', { method: 'POST', body: JSON.stringify({ refresh: sv.tok.refresh }) }).catch(() => null);
+    if (!r || !r.ok) { if (r && r.status === 401) { sv.tok = null; localStorage.removeItem(SK); svLabel(); } return null; }
+    const t = await r.json(); sv.tok = { ...t, name: t.name || sv.tok.name }; localStorage.setItem(SK, JSON.stringify(sv.tok)); return sv.tok.access;
+  };
+  const upload = async rec => {
+    const tk = await token(); if (!tk) return false;
+    const day = new Date(rec.samples.t[0]), hour = day.getHours();
+    const when = hour < 11 ? 'Morning' : hour < 14 ? 'Lunch' : hour < 18 ? 'Afternoon' : 'Evening';
+    const q = new URLSearchParams({ name: `${when} ride: ${rec.name || rec.course} (Golden Hour Ride)`, external_id: 'ghr-' + rec.id.replace(/[^\dT]/g, '') });
+    const r = await fetch('/strava/upload?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/octet-stream' }, body: buildFit(rec) }).catch(() => null);
+    if (!r) return false;
+    let j = {}; try { j = await r.json(); } catch {}
+    const finish = async act => { rec.strava = { activity: act, at: Date.now() }; sv.done.set(rec.id, act); if (rec !== ride) await putRide(rec).catch(() => {}); else dirty = true; return true; };
+    const dup = e => e && /duplicate/i.test(e) ? +((e.match(/activity[^\d]*(\d+)/i) || [])[1] || 0) : null;
+    if (!r.ok && !j.id) { const d = dup(j.error || JSON.stringify(j.errors || '')); return d !== null ? finish(d) : false; }
+    for (let k = 0; k < 12; k++) {                         // Strava works on the file for a few seconds
+      if (j.activity_id) return finish(j.activity_id);
+      const d = dup(j.error); if (d !== null) return finish(d);
+      if (j.error) return false;
+      await new Promise(ok => setTimeout(ok, 3000));
+      const p = await fetch('/strava/upload/' + j.id, { headers: { Authorization: 'Bearer ' + tk } }).catch(() => null);
+      if (p && p.ok) j = await p.json();
+    }
+    return false;
+  };
+  const over = rec => rec.samples.t.length >= 300 && Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3 && Date.now() - rec.samples.t[0] < 14 * 864e5;
+  const sweep = async () => {                              // any finished ride not up yet goes up
+    if (!sv.tok || !auto || sv.busy) return;
+    sv.busy = true;
+    try {
+      const list = (await allRides().catch(() => [])).filter(r => r.id !== ride.id && !sv.done.has(r.id) && (sv.fails.get(r.id) || 0) < 3 && over(r));
+      if (!sv.done.has(ride.id) && (sv.fails.get(ride.id) || 0) < 3 && over(ride)) list.push(ride);
+      for (const rec of list) {
+        svLabel('Strava: uploading…');
+        const okk = await upload(rec);
+        if (!okk) sv.fails.set(rec.id, (sv.fails.get(rec.id) || 0) + 1);      // tried again next minute, three times at most
+        svLabel(okk ? 'Strava: ride uploaded ✓' : 'Strava: upload failed');
+        setTimeout(() => svLabel(), 6000);
+      }
+    } finally { sv.busy = false; }
+  };
+  st.stravaState = t => !sv.tok ? null : sv.done.has(t) ? 'done' : 'ready';
+  st.stravaUpload = async t => {
+    const rec = t === ride.id ? ride : await getRide(t); if (!rec) return false;
+    svLabel('Strava: uploading…'); const okk = await upload(rec); svLabel(okk ? 'Strava: ride uploaded ✓' : 'Strava: upload failed'); setTimeout(() => svLabel(), 6000);
+    return okk;
+  };
+  fetch('/strava/status').then(r => r.ok ? r.json() : {}).then(j => {
+    sv.on = !!j.configured; svBtn.hidden = !sv.on;
+    if (!sv.on) return;
+    if (sessionStorage.getItem('golden-hour-ride-strava-failed')) { sessionStorage.removeItem('golden-hour-ride-strava-failed'); svLabel('Strava: not connected (allow uploads)'); setTimeout(() => svLabel(), 8000); }
+    else svLabel();
+    setTimeout(sweep, 5000); setInterval(sweep, 60000);
+  }).catch(() => {});
+  const connect = () => { location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
+  choiceMenu(svBtn, () => sv.tok ? [{ id: 'auto', label: 'Upload each ride by itself', on: auto }, { id: 'now', label: 'Upload this ride now' }, { sep: true }, { id: 'off', label: 'Disconnect Strava' }]
+    : [{ id: 'connect', label: 'Connect with Strava' }], k => {
+    if (k === 'connect') connect();
+    if (k === 'auto') { auto = !auto; localStorage.setItem(AUTO_KEY, auto ? '1' : '0'); svLabel(); }
+    if (k === 'now') { if (ride.samples.t.length >= 30) st.stravaUpload(ride.id); else { svLabel('Strava: ride too short yet'); setTimeout(() => svLabel(), 5000); } }
+    if (k === 'off') { sv.tok = null; localStorage.removeItem(SK); svLabel(); }
+  });
+  svBtn.addEventListener('click', () => { if (!sv.tok) connect(); });
+
   /* ----- workouts ----- */
   const FTP_KEY = 'golden-hour-ride-ftp';
   let FTP = +localStorage.getItem(FTP_KEY) || 250;
