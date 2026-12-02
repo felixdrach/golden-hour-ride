@@ -211,11 +211,18 @@ async function overpass(query, log, wait = 150000, rounds = 1) {
 
 /* ---------- quick terrain: the open Terrarium tiles (about 6 m a pixel here; SRTM and national surveys) ---------- */
 // Good enough to ride on straight away; the survey's 1 m terrain follows in the background (see refine below).
-async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
+async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = null) {
   const Z = 14, n = 2 ** Z;
   const tx = lon => (lon + 180) / 360 * n, ty = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n; };
-  const jobs = [], tiles = new Map();
-  for (let x = Math.floor(tx(minLon)); x <= Math.floor(tx(maxLon)); x++) for (let y = Math.floor(ty(maxLat)); y <= Math.floor(ty(minLat)); y++) jobs.push([x, y]);
+  const jobs = [], tiles = new Map(), seen = new Set();
+  if (keys) for (const key of keys) {                  // only the map tiles under these 1 km survey squares (i_j in km)
+    const [i, j] = key.split('_').map(Number);
+    for (const [E, N] of [[0, 0], [1000, 0], [0, 1000], [1000, 1000], [500, 500]]) {
+      const [lat, lon] = utmToLl(i * 1000 + E, j * 1000 + N, zone), x = Math.floor(tx(lon)), y = Math.floor(ty(lat)), k = x + '_' + y;
+      if (!seen.has(k)) { seen.add(k); jobs.push([x, y]); }
+    }
+  }
+  else for (let x = Math.floor(tx(minLon)); x <= Math.floor(tx(maxLon)); x++) for (let y = Math.floor(ty(maxLat)); y <= Math.floor(ty(minLat)); y++) jobs.push([x, y]);
   log(`Terrain (quick preview): ${jobs.length} map tiles…`);
   const one = async ([x, y]) => {
     const blob = await (await get(`${TERRARIUM}${Z}/${x}/${y}.png`)).blob();
@@ -245,7 +252,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 18;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads
+export const MAP_VERSION = 19;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike' }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -289,9 +296,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   // the terrain square, and the 1 km tiles near the route
   const Es = line.map(p => p[0]), Ns = line.map(p => p[1]);
   const minE = Math.min(...Es), maxE = Math.max(...Es), minN = Math.min(...Ns), maxN = Math.max(...Ns);
-  const size = Math.ceil((Math.max(maxE - minE, maxN - minN) + 2 * MARGIN) / 200) * 200, cells = size / CELL, HALF = size / 2;
-  const cE = Math.round((minE + maxE) / 2 / CELL) * CELL, cN = Math.round((minN + maxN) / 2 / CELL) * CELL;
-  if (size > 16000) throw new Error('that route spreads over more than 14 km: try a smaller loop');
+  // The ground is kept in tiles of 1 km along the route (those within 1.1 km of it), not as one square, so a route may be
+  // as long as you like. The local origin sits on a whole kilometre, so a local tile is a survey tile.
+  const size = Math.ceil((Math.max(maxE - minE, maxN - minN) + 2 * MARGIN) / 200) * 200, HALF = size / 2;
+  const cE = Math.round((minE + maxE) / 2 / 1000) * 1000, cN = Math.round((minN + maxN) / 2 / 1000) * 1000;
   // what is loaded first: the places nearest the rider, ahead of him before behind him (behind counts 2.5 times as far)
   const score = k => { const d = k * STEP - focus; return d >= 0 ? d : -d * 2.5; };
   const want = new Map();
@@ -320,13 +328,11 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   }
   let rough = null;
   if (part) {
-    const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
-    rough = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);
+    rough = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
   }
   if (quick) {
-    const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
-    terrain = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);
+    terrain = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
   } else log(`Terrain: ${keys.length} tiles of 1 km² from the survey…`);
   let fresh = 0;
@@ -347,8 +353,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   // squares without a survey (abroad): the open terrain tiles fill them
   let filled = false;
   if (!quick && !part && terrain.tiles.size < keys.length) {
-    const a = utmToLl(cE - HALF, cN - HALF, zone), b = utmToLl(cE + HALF, cN + HALF, zone), c = utmToLl(cE - HALF, cN + HALF, zone), d = utmToLl(cE + HALF, cN - HALF, zone);
-    rough = await quickTerrain(Math.min(a[0], d[0]), Math.min(a[1], c[1]), Math.max(b[0], c[0]), Math.max(b[1], d[1]), zone, log);
+    rough = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
     filled = true;
   }
@@ -491,32 +496,36 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let climb = 0; for (let k = 1; k < H.length; k++) climb += Math.max(0, H[k] - H[k - 1]);
   log(`  climb ${Math.round(climb)} m${spans.length ? `, ${spans.length} bridge${spans.length > 1 ? 's' : ''}` : ''}`);
 
-  // terrain grid, 10 m; squares without survey tiles are filled in from their neighbours
+  // the ground, in the 1 km tiles along the route: heights every 10 m (101 a side, edges shared with the neighbours),
+  // a gap in the survey filled in from round it
   log('Shaping the ground…');
   await sleep(0);
-  const W = cells + 1, grid = new Float32Array(W * W).fill(NaN);
-  for (let iz = 0; iz < W; iz++) {
-    const N = cN + HALF - iz * CELL;
-    for (let ix = 0; ix < W; ix++) {
-      const E = cE - HALF + ix * CELL; let s = 0, n = 0;
-      for (const [dx, dz] of [[-2.5, -2.5], [2.5, -2.5], [-2.5, 2.5], [2.5, 2.5]]) { const h = terrain.at(E + dx, N + dz); if (h !== null) { s += h; n++; } }
-      if (n) grid[iz * W + ix] = s / n;
-    }
-  }
-  for (let pass = 0, holes = 1; holes && pass < 2000; pass++) {
-    holes = 0;
-    const next = grid.slice();
-    for (let k = 0; k < grid.length; k++) if (Number.isNaN(grid[k])) {
-      const x = k % W; let s = 0, n = 0;
-      for (const q of [x > 0 ? k - 1 : -1, x < W - 1 ? k + 1 : -1, k - W, k + W]) if (q >= 0 && q < grid.length && !Number.isNaN(grid[q])) { s += grid[q]; n++; }
-      if (n) next[k] = s / n; else holes++;
-    }
-    grid.set(next);
+  const TV = 101, gtiles = new Map();                   // local tile key "li_lj" -> { li, lj, h }
+  for (const key of want.keys()) {
+    const [i, j] = key.split('_').map(Number), li = i - cE / 1000, lj = cN / 1000 - j - 1;
+    gtiles.set(li + '_' + lj, { li, lj, h: null, lu: new Uint8Array(TV * TV), wood: new Uint8Array(TV * TV) });
   }
   let lo = Infinity, hi = -Infinity;
-  for (const h of grid) { if (h < lo) lo = h; if (h > hi) hi = h; }
-  const q = new Uint16Array(grid.length);
-  for (let k = 0; k < grid.length; k++) q[k] = Math.round((grid[k] - lo) / (hi - lo || 1) * 65535);
+  for (const t of gtiles.values()) {
+    const g = new Float32Array(TV * TV).fill(NaN);
+    for (let iz = 0; iz < TV; iz++) for (let ix = 0; ix < TV; ix++) {
+      const E = cE + t.li * 1000 + ix * CELL, N = cN - (t.lj * 1000 + iz * CELL); let sum = 0, n = 0;
+      for (const [dx, dz] of [[-2.5, -2.5], [2.5, -2.5], [-2.5, 2.5], [2.5, 2.5]]) { const h = terrain.at(E + dx, N + dz); if (h !== null) { sum += h; n++; } }
+      if (n) g[iz * TV + ix] = sum / n;
+    }
+    for (let pass = 0, holes = 1; holes && pass < 300; pass++) {
+      holes = 0; const next = g.slice();
+      for (let k = 0; k < g.length; k++) if (Number.isNaN(g[k])) {
+        const x = k % TV; let sum = 0, n = 0;
+        for (const q2 of [x > 0 ? k - 1 : -1, x < TV - 1 ? k + 1 : -1, k - TV, k + TV]) if (q2 >= 0 && q2 < g.length && !Number.isNaN(g[q2])) { sum += g[q2]; n++; }
+        if (n) next[k] = sum / n; else holes++;
+      }
+      g.set(next);
+    }
+    for (let k = 0; k < g.length; k++) { if (Number.isNaN(g[k])) g[k] = H[0]; if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; }
+    t.h = g;
+  }
+  const tileOf = (x, z) => gtiles.get(Math.floor(x / 1000) + '_' + Math.floor(z / 1000));
 
   const road = [];
   for (let k = 0; k < line.length - 1; k += 3) road.push([+(line[k][0] - cE).toFixed(2), +H[k].toFixed(2), +(-(line[k][1] - cN)).toFixed(2)]);
@@ -651,27 +660,20 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   log('Placing buildings, woods and hedges…');
   await sleep(0);
   const local = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E - cE, -(N - cN)]; };
-  // routeNear only looks a bin or so around a point; further out, a 20 m distance map of the whole square answers
-  const DG = 20, DW = Math.ceil(size / DG) + 1, dmap = new Float32Array(DW * DW).fill(1e9);
-  for (const [E, N] of line) { const ix = Math.floor((E - cE + HALF) / DG), iz = Math.floor((cN - N + HALF) / DG); if (ix >= 0 && iz >= 0 && ix < DW && iz < DW) dmap[iz * DW + ix] = 0; }
-  for (let pass = 0; pass < 2; pass++) {            // two-pass chamfer distance
-    const step = pass ? -1 : 1, from = pass ? DW - 1 : 0, to = pass ? -1 : DW;
-    for (let iz = from; iz !== to; iz += step) for (let ix = from; ix !== to; ix += step) {
-      let v = dmap[iz * DW + ix];
-      for (const [dx, dz, w] of [[-step, 0, DG], [0, -step, DG], [-step, -step, DG * 1.414], [step, -step, DG * 1.414]]) {
-        const jx = ix + dx, jz = iz + dz;
-        if (jx >= 0 && jz >= 0 && jx < DW && jz < DW) v = Math.min(v, dmap[jz * DW + jx] + w);
-      }
-      dmap[iz * DW + ix] = v;
-    }
-  }
+  // routeNear only looks a bin or so around a point; further out, the route every 25 m in 250 m cells answers (to 1.5 km)
+  const RC = 250, rcells = new Map();
+  for (let k = 0; k < line.length; k += 5) { const x = line[k][0] - cE, z = cN - line[k][1], key = Math.floor(x / RC) * 65536 + Math.floor(z / RC); (rcells.get(key) || rcells.set(key, []).get(key)).push([x, z]); }
   const roadDist = (x, z) => {
     const d = routeNear(x + cE, cN - z)[0];
     if (d < 1e8) return d;
-    const ix = Math.floor((x + HALF) / DG), iz = Math.floor((z + HALF) / DG);
-    return ix >= 0 && iz >= 0 && ix < DW && iz < DW ? Math.max(40, dmap[iz * DW + ix]) : 1e9;
+    let best = 1e9; const cx = Math.floor(x / RC), cz = Math.floor(z / RC);
+    for (let r = 0; r <= 6 && best > r * RC; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+      if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue;
+      for (const [px, pz] of rcells.get((cx + a) * 65536 + cz + b) || []) best = Math.min(best, Math.hypot(px - x, pz - z));
+    }
+    return Math.max(40, best);
   };
-  const inside = (x, z, m = 0) => Math.abs(x) < HALF - m && Math.abs(z) < HALF - m;
+  const inside = (x, z, m = 0) => !!tileOf(x, z) && (!m || (!!tileOf(x + m, z) && !!tileOf(x - m, z) && !!tileOf(x, z + m) && !!tileOf(x, z - m)));
   const bestBox = pts => {
     let best = null;
     for (let k = 1; k < pts.length; k++) {
@@ -845,24 +847,32 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       for (const m of e.members || []) if (m.type === 'way' && m.geometry && m.geometry.length >= 3) (m.role === 'inner' ? holes : woods).push(m.geometry.map(p => local(p.lat, p.lon)));
     }
   }
-  const mask = new Uint8Array(W * W);
-  const fill = (poly, val, into = mask) => {
+  // woods and land use, rasterised into the tiles (10 m points): a polygon fills every tile it overlaps
+  const fill = (poly, val, field) => {
     if (poly[0][0] !== poly[poly.length - 1][0] || poly[0][1] !== poly[poly.length - 1][1]) poly = poly.concat([poly[0]]);
-    const zs = poly.map(p => p[1]);
-    for (let iz = Math.max(0, Math.ceil((Math.min(...zs) + HALF) / size * cells)); iz <= Math.min(cells, Math.floor((Math.max(...zs) + HALF) / size * cells)); iz++) {
-      const z = -HALF + iz * size / cells, xs = [];
-      for (let k = 1; k < poly.length; k++) { const [x1, z1] = poly[k - 1], [x2, z2] = poly[k]; if ((z1 <= z && z < z2) || (z2 <= z && z < z1)) xs.push(x1 + (z - z1) / (z2 - z1) * (x2 - x1)); }
-      xs.sort((a, b) => a - b);
-      for (let k = 0; k + 1 < xs.length; k += 2)
-        for (let ix = Math.max(0, Math.ceil((xs[k] + HALF) / size * cells)); ix <= Math.min(cells, Math.floor((xs[k + 1] + HALF) / size * cells)); ix++) into[iz * W + ix] = val;
+    const xs0 = poly.map(p => p[0]), zs0 = poly.map(p => p[1]), x0 = Math.min(...xs0), x1 = Math.max(...xs0), z0 = Math.min(...zs0), z1 = Math.max(...zs0);
+    for (let li = Math.floor(x0 / 1000); li <= Math.floor(x1 / 1000); li++) for (let lj = Math.floor(z0 / 1000); lj <= Math.floor(z1 / 1000); lj++) {
+      const t = gtiles.get(li + '_' + lj); if (!t) continue;
+      const into = t[field];
+      for (let iz = Math.max(0, Math.ceil((z0 - lj * 1000) / CELL)); iz <= Math.min(TV - 1, Math.floor((z1 - lj * 1000) / CELL)); iz++) {
+        const z = lj * 1000 + iz * CELL, xs = [];
+        for (let k = 1; k < poly.length; k++) { const [xa, za] = poly[k - 1], [xb, zb] = poly[k]; if ((za <= z && z < zb) || (zb <= z && z < za)) xs.push(xa + (z - za) / (zb - za) * (xb - xa)); }
+        xs.sort((a, c) => a - c);
+        for (let k = 0; k + 1 < xs.length; k += 2)
+          for (let ix = Math.max(0, Math.ceil((xs[k] - li * 1000) / CELL)); ix <= Math.min(TV - 1, Math.floor((xs[k + 1] - li * 1000) / CELL)); ix++) into[iz * TV + ix] = val;
+      }
     }
   };
-  woods.forEach(p => fill(p, 1)); holes.forEach(p => fill(p, 0));
-  // land use: farmland, meadow, orchard, vineyard, gardens and parks, scrub; run-length coded (value, count) to keep it small
-  const lu = new Uint8Array(W * W);
-  landPolys.sort((a, c) => ({ 6: 3, 4: 2, 5: 2, 7: 2 }[a[0]] || 1) - ({ 6: 3, 4: 2, 5: 2, 7: 2 }[c[0]] || 1)).forEach(([v, p]) => fill(p, v, lu));
-  const rle = [];
-  for (let i = 0; i < lu.length;) { const v = lu[i]; let n = 1; while (i + n < lu.length && lu[i + n] === v && n < 255) n++; rle.push(v, n); i += n; }
+  woods.forEach(p => fill(p, 1, 'wood')); holes.forEach(p => fill(p, 0, 'wood'));
+  // land use: farmland, meadow, orchard, vineyard, gardens and parks, scrub
+  landPolys.sort((a, c) => ({ 6: 3, 4: 2, 5: 2, 7: 2 }[a[0]] || 1) - ({ 6: 3, 4: 2, 5: 2, 7: 2 }[c[0]] || 1)).forEach(([v, p]) => fill(p, v, 'lu'));
+  const rleOf = a => { const r = []; for (let i = 0; i < a.length;) { const v = a[i]; let n = 1; while (i + n < a.length && a[i + n] === v && n < 255) n++; r.push(v, n); i += n; } return bytesToB64(Uint8Array.from(r)); };
+  const bitsOf = a => { const b2 = new Uint8Array((a.length + 7) >> 3); a.forEach((v, i) => { if (v) b2[i >> 3] |= 1 << (i & 7); }); return bytesToB64(b2); };
+  const tileOut = [...gtiles.values()].map(t => {
+    const q2 = new Uint16Array(TV * TV), tl = Math.min(...t.h), th = Math.max(...t.h);
+    for (let k = 0; k < q2.length; k++) q2[k] = Math.round((t.h[k] - tl) / (th - tl || 1) * 65535);
+    return [t.li, t.lj, +tl.toFixed(2), +th.toFixed(2), bytesToB64(new Uint8Array(q2.buffer)), rleOf(t.lu), bitsOf(t.wood)];
+  });
   // facts about the road we ride, one byte for every point of `road`: 1 no markings, 2 pavement on the left, 4 on the right, 8 built up
   const rmeta = new Uint8Array(road.length);
   let rwide = null, rspeed = null, rpath = null, rturn = null;
@@ -943,16 +953,13 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     rpath = new Uint8Array(road.length * 2);
     paths(rawL).forEach((v, r) => rpath[r * 2] = Math.round(v * 4)); paths(rawR).forEach((v, r) => rpath[r * 2 + 1] = Math.round(v * 4));
   }
-  const bits = new Uint8Array((mask.length + 7) >> 3);
-  mask.forEach((v, i) => { if (v) bits[i >> 3] |= 1 << (i & 7); });
 
   const title = name || (names.length > 1 ? `${names[0]} – ${names.slice(1, loop ? undefined : -1).join(' – ')}${loop ? ' loop' : ` – ${names[names.length - 1]}`}` : names[0]);
   const course = {
-    name: title, loop, size, cells, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges, tunnels, banks,
+    name: title, loop, tiles: tileOut, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges, tunnels, banks,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
-    dem: bytesToB64(new Uint8Array(q.buffer)),
   };
-  const osm = { buildings, trees, lines, side, lamps, signs, water, power, parking, rounds, rail, over: overRoads, ponds, squares, landuse: bytesToB64(Uint8Array.from(rle)), rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rturn: bytesToB64(rturn), rpath: bytesToB64(rpath), places: towns, woods: bytesToB64(bits), credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
+  const osm = { buildings, trees, lines, side, lamps, signs, water, power, parking, rounds, rail, over: overRoads, ponds, squares, rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rturn: bytesToB64(rturn), rpath: bytesToB64(rpath), places: towns, credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
   const id = keepId || 'my-' + Date.now().toString(36), old = keepId ? await store.getCourse(keepId).catch(() => null) : null;
   const km = +(line.length * STEP / 1000).toFixed(1);
   if (old) course.name = old.info.name;

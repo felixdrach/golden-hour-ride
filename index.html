@@ -341,9 +341,9 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 56 · 02.12. 19:38';
+  const BUILD = 'build 57 · 02.12. 19:44';
   let MAPV = null; window.RIDE_BUILD = BUILD;
-  const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
+  const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
     const rec = await (await import('./js/store.js')).getCourse(COURSE);
     window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm; if (rec.loop === false) rec.course.loop = false;
@@ -357,12 +357,37 @@ if (COURSE !== 'valley') {
   }
   real = window.RIDE_COURSES[COURSE];
   real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
+  if (real.tiles) {             // built in 1 km tiles along the route (map data 19 on): heights, land use and woods per tile
+    const TV = 101, b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), td = new Map(), tk = (i, j) => (i + 4096) * 8192 + j + 4096;
+    let ext = 0;
+    for (const [li, lj, lo, hi, hb, lub, wb] of real.tiles) {
+      const q = new Uint16Array(b(hb).buffer), h = Float32Array.from(q, v => lo + v / 65535 * (hi - lo));
+      const r = b(lub), lu = new Uint8Array(TV * TV); for (let i = 0, k = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; }
+      const wbits = b(wb), wood = new Uint8Array(TV * TV); for (let k = 0; k < wood.length; k++) wood[k] = (wbits[k >> 3] >> (k & 7)) & 1;
+      td.set(tk(li, lj), { li, lj, h, lu, wood });
+      ext = Math.max(ext, Math.abs(li * 1000), Math.abs(li * 1000 + 1000), Math.abs(lj * 1000), Math.abs(lj * 1000 + 1000));
+    }
+    real.tileKeys = real.tiles.map(t => [t[0], t[1]]); real.size = 2 * ext; real.lu = true;
+    real.h = Float32Array.from(td.values(), t => t.h[5050]);                 // (only to tell this ground from another)
+    const at = (x, z) => td.get(tk(Math.floor(x / 1000), Math.floor(z / 1000)));
+    const k10 = (t, x, z) => Math.min(TV - 1, Math.max(0, Math.round((z - t.lj * 1000) / 10))) * TV + Math.min(TV - 1, Math.max(0, Math.round((x - t.li * 1000) / 10)));
+    real.wood = (x, z) => { const t = at(x, z); return !!t && t.wood[k10(t, x, z)] === 1; };
+    real.landuse = (x, z) => { const t = at(x, z); return t ? t.lu[k10(t, x, z)] : 0; };
+    real.demAt = (x, z) => {                   // the survey, between its 10 m points; beside the tiles, the nearest tile's edge
+      let t = at(x, z);
+      if (!t) { let best = 1e18; for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) { const u = td.get(tk(Math.floor(x / 1000) + a, Math.floor(z / 1000) + c)); if (!u) continue; const cx = Math.max(u.li * 1000, Math.min(u.li * 1000 + 999.9, x)), cz = Math.max(u.lj * 1000, Math.min(u.lj * 1000 + 999.9, z)), d = (cx - x) ** 2 + (cz - z) ** 2; if (d < best) { best = d; t = u; } }
+        if (!t) return real.road[0][1]; x = Math.max(t.li * 1000, Math.min(t.li * 1000 + 999.9, x)); z = Math.max(t.lj * 1000, Math.min(t.lj * 1000 + 999.9, z)); }
+      const fx = Math.min(99.999, (x - t.li * 1000) / 10), fz = Math.min(99.999, (z - t.lj * 1000) / 10), ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz, h = t.h;
+      return (h[iz * TV + ix] * (1 - u) + h[iz * TV + ix + 1] * u) * (1 - v) + (h[(iz + 1) * TV + ix] * (1 - u) + h[(iz + 1) * TV + ix + 1] * u) * v;
+    };
+  } else {
   const wb = Uint8Array.from(atob(real.osm.woods), c => c.charCodeAt(0));
   real.wood = (x, z) => {                 // is this spot mapped as woodland?
     const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
     if (ix < 0 || iz < 0 || ix > g || iz > g) return false;
     const i = iz * (g + 1) + ix; return ((wb[i >> 3] >> (i & 7)) & 1) === 1;
   };
+  }
   const dec = s => s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null;
   real.rmeta = dec(real.osm.rmeta);                 // per 15 m of road: 1 no markings, 2 pavement left, 4 pavement right, 8 built up
   real.lamps = real.osm.lamps || []; real.signs = real.osm.signs || [];
@@ -401,14 +426,16 @@ if (COURSE !== 'valley') {
   real.alpine = ['at', 'ch', 'li', 'it', 'fr', 'si'].includes(real.country);       // the Alps: chalets, conifers, rock and snow up high
   real.rturn = dec(real.osm.rturn);
   real.rwide = dec(real.osm.rwide); real.rspeed = dec(real.osm.rspeed); real.rpath = dec(real.osm.rpath);   // width in 10 cm, limit in 10 km/h, paths alongside in 25 cm
-  { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
-  real.landuse = (x, z) => {                         // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
+  if (!real.tiles) { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
+  if (!real.tiles) real.landuse = (x, z) => {        // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
     if (!real.lu) return 0;
     const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
     return ix < 0 || iz < 0 || ix > g || iz > g ? 0 : real.lu[iz * (g + 1) + ix];
   };
-  const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
-  real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
+  if (!real.tiles) {
+    const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
+    real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
+  }
   $('credit').textContent = real.credit + ' ' + real.osm.credit;
   $('ver').textContent = BUILD + (MAPV ? ` · map data ${MAPV}` + (MAPV < (await import('./js/builder.js')).MAP_VERSION ? ' (old)' : '') : '');
 }
@@ -427,6 +454,7 @@ $('course').addEventListener('change', e => {
   location.search = q.toString();
 });
 function demH(x, z) {                 // the real ground under a point
+  if (real.demAt) return real.demAt(x, z);
   const g = real.cells, w = g + 1, f = v => Math.min(g - 1e-6, Math.max(0, (v + real.size / 2) / (real.size / g)));
   const fx = f(x), fz = f(z), ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz, h = real.h;
   return (h[iz * w + ix] * (1 - u) + h[iz * w + ix + 1] * u) * (1 - v) + (h[(iz + 1) * w + ix] * (1 - u) + h[(iz + 1) * w + ix + 1] * u) * v;
