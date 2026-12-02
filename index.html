@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 49 · 02.12. 16:36';
+  const BUILD = 'build 50 · 02.12. 17:13';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -369,7 +369,22 @@ if (COURSE !== 'valley') {
   // car parks and roundabout rings are hard ground: no grass, no trees on them (2 m cells)
   real.pavedSet = new Set();
   const pk = (x, z) => (Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768;
-  real.onPaved = (x, z) => real.pavedSet.has(pk(x, z));
+  // squares and paved forecourts (paving stones), and ground kept clear without paving (track beds, streams, tunnels)
+  real.sqSet = new Set(); real.clearSet = new Set();
+  real.onPaved = (x, z) => { const k = pk(x, z); return real.pavedSet.has(k) || real.sqSet.has(k) || real.clearSet.has(k); };
+  const fillPoly = (c, set) => {
+    const n = c.length / 2; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let k = 0; k < n; k++) { x0 = Math.min(x0, c[k * 2]); x1 = Math.max(x1, c[k * 2]); z0 = Math.min(z0, c[k * 2 + 1]); z1 = Math.max(z1, c[k * 2 + 1]); }
+    if ((x1 - x0) * (z1 - z0) > 400000) return;
+    for (let z = Math.floor(z0 / 2) * 2 + 1; z < z1; z += 2) for (let x = Math.floor(x0 / 2) * 2 + 1; x < x1; x += 2) {
+      let inn = false;
+      for (let a = 0, b = n - 1; a < n; b = a++) { const xa = c[a * 2], za = c[a * 2 + 1], xb = c[b * 2], zb = c[b * 2 + 1]; if ((za > z) !== (zb > z) && x < (xb - xa) * (z - za) / (zb - za) + xa) inn = !inn; }
+      if (inn) set.add(pk(x, z));
+    }
+  };
+  for (const c of real.osm.squares || []) fillPoly(c, real.sqSet);
+  real.pondSet = new Set(); real.onPond = (x, z) => real.pondSet.has(pk(x, z));
+  for (const c of real.osm.ponds || []) { fillPoly(c, real.clearSet); fillPoly(c, real.pondSet); }
   for (const [, ...c] of real.osm.parking || []) {
     const n = c.length / 2; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (let k = 0; k < n; k++) { x0 = Math.min(x0, c[k * 2]); x1 = Math.max(x1, c[k * 2]); z0 = Math.min(z0, c[k * 2 + 1]); z1 = Math.max(z1, c[k * 2 + 1]); }
@@ -492,6 +507,23 @@ function nearRoad(x, z) {
 }
 
 /* ---------- side roads at junctions, and bridges (German courses; see tools/build_course_de.py) ---------- */
+// streams and rivers, for cutting their bed into the ground: [x, z, half width] every 6 m, in 20 m cells
+const waterHash = new Map();
+for (const [w, ...c] of real && real.osm.water || []) for (let k = 0; k < c.length; k += 2) {
+  const key = (Math.floor(c[k] / 20) + 4096) * 8192 + Math.floor(c[k + 1] / 20) + 4096;
+  (waterHash.get(key) || waterHash.set(key, []).get(key)).push([c[k], c[k + 1], w / 2]);
+  // no grass or trees growing in the water (2 m cells, every metre along it)
+  if (k + 2 < c.length) for (let t = 0; t < 1; t += 1 / 6) {
+    const x = c[k] + (c[k + 2] - c[k]) * t, z = c[k + 1] + (c[k + 3] - c[k + 1]) * t, r = w / 2 + 0.6;
+    for (let a = -r; a <= r; a += 1) for (let b = -r; b <= r; b += 1) if (a * a + b * b <= r * r) real.clearSet.add((Math.floor((x + a) / 2) + 32768) * 65536 + Math.floor((z + b) / 2) + 32768);
+  }
+}
+function nearWater(x, z) {               // how far from the water's edge (negative: in it), and how wide it is there
+  if (!waterHash.size) return null;
+  const cx = Math.floor(x / 20) + 4096, cz = Math.floor(z / 20) + 4096; let best = 1e9, hw = 0;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [px, pz, h] of waterHash.get((cx + a) * 8192 + cz + b) || []) { const d = Math.hypot(x - px, z - pz) - h; if (d < best) { best = d; hw = h; } }
+  return best < 1e8 ? [best, hw] : null;
+}
 const SIDE = real && real.osm.side || [];
 const sideHash = new Map(), SCELL = 20, skey = (cx, cz) => cx * 8192 + cz;
 for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
@@ -556,6 +588,10 @@ function terrainH(x, z) {
     // asphalt (the side road's own bank takes up the difference)
     if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.15);   // gently: the ground grid is 10 m, and a steep rise would tip over the road's edge
   }
+  // a stream lies in its bed, a little below the meadow (not where the road crosses it)
+  const wt = nearWater(x, z);
+  if (wt && wt[0] < 5) h -= (wt[1] >= 3 ? 1.8 : 1.0) * smooth(5, -0.5, wt[0]) * (n ? smooth(6, 13, n.d) : 1);
+  if (real && real.onPond && real.onPond(x, z) && !(n && n.d < 8)) h -= 0.9;          // under a pond the ground lies below its water
   // and on a steep hillside the road runs in a cutting, its bank no steeper than one in four, for the same reason
   if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.25);
   // and under a bridge the ground stays below the deck (about 1 m thick), however high the survey says it is: it may never come up through the asphalt
@@ -978,7 +1014,7 @@ if (bridgeRuns.length) {
 // electrified. A bridge (a railway's or another road's) is a concrete deck from one end to the other, at least 5 m above
 // the route where it crosses, on abutments and piers. In a tunnel the road runs through a concrete tube.
 if (real && ((real.osm.rail || []).length || (real.osm.over || []).length || (real.tunnels || []).length)) {
-  const pave = (x, z) => real.pavedSet.add((Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768);
+  const pave = (x, z) => real.clearSet.add((Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768);
   const conc = [], steel = [], dark = [], lamps = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3();
   const box = (list, x, y, z, ang, w, h, l) => { q.setFromAxisAngle(up, ang); list.push(m4.compose(ps.set(x, y, z), q, sc.set(w, h, l)).clone()); };   // centred
   const clearance = (x, z) => { const nr = nearRoad(x, z); return nr && nr.d < halfW(nr.i) + 3 ? nr.y + 5.3 : -1e9; };
@@ -1306,21 +1342,24 @@ if (cornerWalks.length && PAVE) {
 }
 
 /* ---------- car parks and the rest of roundabout rings: asphalt laid over the ground, 2 m squares ---------- */
-if (real && real.pavedSet.size) {
+if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] of [[real.pavedSet, false], [real.sqSet, true]]) {
+  if (!cells.size) continue;
   const pos = [], uv = [], idx = [];
-  for (const key of real.pavedSet) {
+  for (const key of cells) {
+    if (paving && real.pavedSet.has(key)) continue;
     const x = (Math.floor(key / 65536) - 32768) * 2, z = (key % 65536 - 32768) * 2;
     const cx = x + 1, cz = z + 1, nr = nearRoad(cx, cz);
     if (nr && nr.d < halfW(nr.i) + 0.2) continue;                 // the road itself is drawn already
     const b = pos.length / 3;
-    for (const [dx, dz] of [[0, 0], [2, 0], [2, 2], [0, 2]]) { pos.push(x + dx, meshH(x + dx, z + dz) + 0.04, z + dz); uv.push((x + dx) / 5, (z + dz) / 5); }
+    for (const [dx, dz] of [[0, 0], [2, 0], [2, 2], [0, 2]]) { pos.push(x + dx, meshH(x + dx, z + dz) + (paving ? 0.05 : 0.04), z + dz); uv.push((x + dx) / (paving ? 1.6 : 5), (z + dz) / (paving ? 1.6 : 5)); }
     idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
   }
   if (idx.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: asphaltPlain, color: 0xd2cec6, roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    const m = new THREE.Mesh(g, paving && PAVE ? PAVE.paveMat : new THREE.MeshStandardMaterial({ map: asphaltPlain, color: 0xd2cec6, roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
     m.receiveShadow = true; scene.add(m);
   }
+  if (paving) continue;
   // roundabout islands: a kerb round a raised lawn, kept clear of the lane the route takes
   const lawn = new THREE.MeshStandardMaterial({ color: 0x6f8f45, roughness: 1 }), kerb = PAVE ? PAVE.kerbMat : new THREE.MeshStandardMaterial({ color: 0x8a8882 });
   for (const [cx, cz, r, w] of real.osm.rounds || []) {
@@ -1662,6 +1701,12 @@ if (XMAS) {
     }
   }
   let treeMap = boughMap;
+  // the spruce, kept for the mixed woods and gardens of a German course (the woods there are a good part spruce)
+  const pineGeo = new THREE.BufferGeometry();
+  pineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos.slice(), 3)); pineGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv.slice(), 2));
+  pineGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm.slice(), 3)); pineGeo.setIndex(idx.slice());
+  const pineMat = new THREE.MeshStandardMaterial({ map: boughMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  const pineTrunk = new THREE.CylinderGeometry(0.06, 0.24, 10.8, 6).translate(0, 5.4, 0);
   if (real && !real.alpine) {      // broadleaf (German and English courses): a rounded crown made of leaf cards, in place of the pine boughs
     pos.length = uv.length = nrm.length = idx.length = 0;
     const [lc, lg] = canvas2d(256, 256);
@@ -1768,6 +1813,18 @@ if (XMAS) {
         }
       }
     }
+    // ponds, lakes and rivers mapped as areas: a flat water surface at the level of their lowest shore
+    for (const c of real.osm.ponds || []) {
+      const n = c.length / 2; if (n < 3) continue;
+      const ring = []; let lo = 1e9;
+      for (let k = 0; k < n; k++) { ring.push(new THREE.Vector2(c[k * 2], c[k * 2 + 1])); lo = Math.min(lo, meshH(c[k * 2], c[k * 2 + 1])); }
+      if (ring.length > 3 && ring[0].distanceTo(ring[ring.length - 1]) < 0.5) ring.pop();
+      const tri = THREE.ShapeUtils.triangulateShape(ring, []); if (!tri.length) continue;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ring.flatMap(v => [v.x, lo + 0.15, v.y]), 3));
+      g.setIndex(tri.flat()); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x34433f, roughness: 0.3, metalness: 0.1, envMapIntensity: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      m.receiveShadow = true; scene.add(m);
+    }
     // streams and rivers: the water, and the alders, willows and bushes along their banks (a stream through the fields
     // in this country nearly always has them)
     const W = real.osm.water || [];
@@ -1778,9 +1835,10 @@ if (XMAS) {
         for (let k = 0; k < n; k++) {
           const x = c[k * 2], z = c[k * 2 + 1], a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1);
           let dx = c[b * 2] - c[a * 2], dz = c[b * 2 + 1] - c[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-          const nx = -dz * w / 2, nz = dx * w / 2, y = Math.min(meshH(x, z), meshH(x + nx, z + nz), meshH(x - nx, z - nz)) + 0.06;
-          pos.push(x + nx, y, z + nz, x - nx, y, z - nz);
-          if (k) { const i = base + k * 2; idx.push(i - 2, i - 1, i, i - 1, i + 1, i); }
+          // the water follows the ground across (it lies in its bed), a little wider than mapped so it shows through the grass
+          const hw = w / 2 + 0.4, nx = -dz * hw, nz = dx * hw;
+          pos.push(x + nx, meshH(x + nx, z + nz) + 0.15, z + nz, x, meshH(x, z) + 0.15, z, x - nx, meshH(x - nx, z - nz) + 0.15, z - nz);
+          if (k) { const i = base + k * 3; idx.push(i - 3, i - 2, i, i - 2, i + 1, i, i - 2, i - 1, i + 1, i - 1, i + 2, i + 1); }
           // the banks, both sides, about every 5 m
           for (const sd of [1, -1]) {
             if (rnd() < 0.25) continue;
@@ -1792,7 +1850,7 @@ if (XMAS) {
         }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-      const water = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3d4a45, roughness: 0.15, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const water = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x34433f, roughness: 0.3, metalness: 0.1, envMapIntensity: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
       water.receiveShadow = true; scene.add(water);
     }
   }
@@ -1827,15 +1885,33 @@ if (XMAS) {
     }
   }
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
+  const fh2 = (x, z) => { const v = Math.sin(Math.floor(x) * 12.9898 + Math.floor(z) * 78.233) * 43758.5453; return v - Math.floor(v); };     // the same tree for the same spot, every time
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const TB = 600, groups = new Map(), fols = [];
   for (const sp of spots) { if (real && real.onPaved(sp[0], sp[2])) continue; const k = Math.floor(sp[0] / TB) + ',' + Math.floor(sp[2] / TB); (groups.get(k) || groups.set(k, []).get(k)).push(sp); }
   let off = 0;
-  for (const [key, list] of groups) {
-  const fol = new THREE.InstancedMesh(folGeo, folMat, list.length), trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
+  // Kinds of tree on a German course: 0 a round broadleaf (beech, lime, maple), 1 a spruce, 2 a narrow one (birch, poplar,
+  // alder), 3 a broad low one (oak in the open, fruit trees). Which, by where it stands: woods are mixed with spruce,
+  // orchards are fruit trees, gardens and streets a mixture.
+  const mixed = real && !real.alpine;
+  const kindAt = (x, z, small) => {
+    if (!mixed) return 0;
+    const h = fh2(x, z), u = real.landuse(x, z);
+    if (real.wood(x, z)) return h < 0.36 ? 1 : h < 0.44 ? 2 : 0;
+    if (u === 4) return 3;
+    if (small && small < 0.5) return h < 0.15 ? 1 : 0;            // bushes and young trees
+    return h < 0.12 ? 1 : h < 0.32 ? 2 : h < 0.45 ? 3 : 0;
+  };
+  const birchMat = new THREE.MeshStandardMaterial({ color: 0xcfc9bd, roughness: 0.9 });
+  for (const [key, list0] of groups) {
+  for (const kind of [0, 1, 2, 3]) {
+  const list = list0.filter(sp => kindAt(sp[0], sp[2], sp[3]) === kind); if (!list.length) continue;
+  const birch = kind === 2 && fh2(list[0][0] + 7, list[0][2]) < 0.5;
+  const fol = new THREE.InstancedMesh(kind === 1 ? pineGeo : folGeo, kind === 1 ? pineMat : folMat, list.length), trunk = new THREE.InstancedMesh(kind === 1 ? pineTrunk : trunkGeo, birch ? birchMat : trunkMat, list.length);
   list.forEach(([x, y, z, small], i) => {
     const s = small ? small * (0.85 + rnd() * 0.3) : 0.9 + rnd() * 0.9;
-    ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
+    const [kx, ky] = [[1, 1], [kind === 1 ? 0.9 : 1, kind === 1 ? 1.15 : 1], [0.55, 1.3], [1.3, 0.72]][kind];
+    ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * kx * (0.85 + rnd() * 0.3), s * ky, s * kx * (0.85 + rnd() * 0.3));
     m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
       const nr = nearRoad(x, z);
@@ -1848,13 +1924,19 @@ if (XMAS) {
         }
       }
     }
-    fol.setColorAt(i, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
+    // the leaves' own shade: beech and lime fresh, oak darker, birch and poplar yellower, spruce a deep blue-green
+    if (kind === 1) col.setRGB(0.55 + rnd() * 0.15, 0.62 + rnd() * 0.15, 0.6 + rnd() * 0.15);
+    else if (kind === 2) col.setRGB(0.85 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.55 + rnd() * 0.2);
+    else if (kind === 3) col.setRGB(0.6 + rnd() * 0.2, 0.68 + rnd() * 0.2, 0.5 + rnd() * 0.2);
+    else col.setRGB(0.66 + rnd() * 0.36, 0.72 + rnd() * 0.3, 0.55 + rnd() * 0.35);
+    fol.setColorAt(i, col);
   });
   for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }     // drawn only when in view
   const [a, b] = key.split(',').map(Number);
   treeCells.push({ cx: (a + 0.5) * TB, cz: (b + 0.5) * TB, meshes: [fol, trunk] });
-  if (fol.instanceColor) fols.push({ fol, base: fol.instanceColor.array.slice(), off });
+  if (fol.instanceColor && kind !== 1) fols.push({ fol, base: fol.instanceColor.array.slice(), off });     // spruce stays green in autumn and winter
   off += list.length;
+  }
   }
   if (fols.length) Object.assign(seasonal, { fols, folMat, pines: !real || real.alpine });   // (a course may have no trees at all)
 }
@@ -2323,7 +2405,7 @@ if (real && real.osm.buildings.length) {
         let clear = true;
         for (const f of [-0.5, 0, 0.5]) {
           const ex = hx + tx * L * f, ez = hz + tz * L * f, sdd = nearSide(ex, ez), rr = nearRoad(ex, ez);
-          if ((sdd && sdd.d < 2.5) || (real.onPaved && real.onPaved(ex, ez)) || (rr && rr.d < halfW(rr.i) + 1.2)) clear = false;
+          if ((sdd && sdd.d < 7) || (real.onPaved && real.onPaved(ex, ez)) || (rr && rr.d < halfW(rr.i) + 1.2)) clear = false;     // well clear of corners and side roads
         }
         if (!clear) continue;
         qh.setFromAxisAngle(up, Math.atan2(tx, tz));
