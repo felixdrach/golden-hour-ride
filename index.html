@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 38 · 02.12. 00:30';
+  const BUILD = 'build 39 · 02.12. 09:15';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -598,8 +598,32 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
     snowAmt = max(snowAmt, uSnowCover * smoothstep(0.15, 0.55, 0.85 - vMix.x + (l2 - 0.3) * 0.7));   // winter: snow lies everywhere but the steepest rock
     diffuseColor.rgb *= mix(mix(gc, rc, rockAmt), ${XMAS ? 'vec3(0.66, 0.70, 0.78)' : 'vec3(0.92)'}, snowAmt) * mix(1., vShade, uSunAmt);`);
 };
-const terrain = new THREE.Mesh(tGeo, terrainMat);
-terrain.receiveShadow = true; terrain.castShadow = true;
+// The land in squares of 64 cells, so only those in view are drawn; beyond 2 km each square uses every second point
+// (a quarter of the triangles). It casts no shadow: its own shading is worked out once above, and drawing all of it a
+// second time into the shadow map every frame was the heaviest thing the ride did.
+const terrain = new THREE.Group(), tChunks = [];
+{
+  const CH = 64, n = Math.ceil(TG / CH);
+  for (let cz = 0; cz < n; cz++) for (let cx = 0; cx < n; cx++) {
+    const x0 = cx * CH, z0 = cz * CH, x1 = Math.min(TG, x0 + CH), z1 = Math.min(TG, z0 + CH), mk = step => {
+      const idx = [];
+      for (let iz = z0; iz < z1; iz += step) for (let ix = x0; ix < x1; ix += step) {
+        const s2 = Math.min(step, x1 - ix), t2 = Math.min(step, z1 - iz), a = iz * TW + ix, b = (iz + t2) * TW + ix, c = b + s2, d = a + s2;
+        idx.push(a, b, d, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      for (const k in tGeo.attributes) g.setAttribute(k, tGeo.attributes[k]);
+      g.setIndex(idx);
+      let lo = new V3(1e9, 1e9, 1e9), hi = new V3(-1e9, -1e9, -1e9);
+      for (const iz of [z0, z1]) for (let ix = x0; ix <= x1; ix += 8) { const k = iz * TW + ix; lo.min(new V3(tPos[k * 3], tPos[k * 3 + 1], tPos[k * 3 + 2])); hi.max(new V3(tPos[k * 3], tPos[k * 3 + 1], tPos[k * 3 + 2])); }
+      for (let iz = z0; iz <= z1; iz += 4) for (let ix = x0; ix <= x1; ix += 4) { const y = tPos[(iz * TW + ix) * 3 + 1]; lo.y = Math.min(lo.y, y); hi.y = Math.max(hi.y, y); }
+      g.boundingBox = new THREE.Box3(lo, hi); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+      const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = true; terrain.add(m); return m;
+    };
+    const fine = mk(1), coarse = mk(2); coarse.visible = false;
+    tChunks.push({ x: (x0 + x1) / 2 * TC - TS / 2, z: (z0 + z1) / 2 * TC - TS / 2, fine, coarse });
+  }
+}
 scene.add(terrain);
 
 /* ---------- road ---------- */
@@ -2881,6 +2905,7 @@ function tick() {
   if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
     at(st.s, pose);
     for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < 2900; for (const m of c.meshes) m.visible = v; }
+    for (const c of tChunks) { const far = Math.hypot(c.x - pose.p.x, c.z - pose.p.z) > 2000; c.fine.visible = !far; c.coarse.visible = far; }
   }
   at(st.s, pose);
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.

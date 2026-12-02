@@ -362,11 +362,13 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       return [...got.values()];
     };
     const big = size > 3000;
-    const both = quick ? Promise.all([overpass(mkRoads(rbb), log, 25000, 1), big ? Promise.resolve([]) : overpass(mkMap(bb), log, 25000, 1)])
+    // the quick build gets the map too, area by area from where the ride starts: the roads all along (they are light),
+    // houses, woods and the rest for the first few areas, so the start has its town at once; the survey build adds the rest
+    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800).slice(0, big ? 4 : 99), mkMap, 'houses and woods')])
       : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
-      [ways, els] = quick ? await Promise.race([both, sleep(26000).then(() => { throw new Error('the map server is slow'); })]) : await both;
+      [ways, els] = quick ? await Promise.race([both, sleep(60000).then(() => { throw new Error('the map server is slow'); })]) : await both;
       mapOk = !partial || quick;
       if (partial) warnings.push('part of the map did not load: it is fetched again on the next ride');
     } catch (err) {
