@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 58 · 02.12. 20:06';
+  const BUILD = 'build 59 · 02.12. 20:08';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3608,23 +3608,35 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
 
 /* ---------- the horizon: the hills around the course out to about 25 km, from open terrain tiles (about 150 m detail),
    fetched after the start. Woods on the slopes and tops, fields on the flats; the haze of the weather over them. ---------- */
-if (real && real.origin && !COURSE_INFO.vintage) (async () => {
+// On a long route it is built again round the rider once he has ridden 12 km from where it was centred.
+if (real && real.origin && !COURSE_INFO.vintage) {
+  const ttiles = new Map(), fogU = { value: scene.fog.color }, denU = { value: 0 }, hz = { far: null, cx: 0, cz: 0, busy: false };
+  frameHooks.push(() => { denU.value = scene.fog.density; });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
+  mat.onBeforeCompile = sh => {                       // the weather's haze, worked out here as for the rest (the scene's fog is off for this mesh)
+    sh.uniforms.uFogC = fogU; sh.uniforms.uFogD = denU;
+    sh.fragmentShader = 'uniform vec3 uFogC; uniform float uFogD;\n' + sh.fragmentShader.replace('#include <dithering_fragment>',
+      '#include <dithering_fragment>\n float dd = length(vViewPosition) * uFogD; gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogC, 1. - exp(-dd * dd));');
+  };
+  const build = async (ox, oz) => {
   try {
+    hz.busy = true;
     const { utmToLl } = await import('./js/geo.js');
     const Z = 10, n2 = 2 ** Z, tx = lon => (lon + 180) / 360 * n2, ty = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n2; };
     const SPAN = 50000, STEP = 250, G = SPAN / STEP + 1, cE = real.origin[0], cN = real.origin[1];
-    const [la0, lo0] = utmToLl(cE - SPAN / 2, cN - SPAN / 2, real.zone), [la1, lo1] = utmToLl(cE + SPAN / 2, cN + SPAN / 2, real.zone);
-    const tiles = new Map(), jobs = [];
+    const [la0, lo0] = utmToLl(cE + ox - SPAN / 2, cN - oz - SPAN / 2, real.zone), [la1, lo1] = utmToLl(cE + ox + SPAN / 2, cN - oz + SPAN / 2, real.zone);
+    const jobs = [];
     for (let x = Math.floor(tx(Math.min(lo0, lo1))); x <= Math.floor(tx(Math.max(lo0, lo1))); x++) for (let y = Math.floor(ty(Math.max(la0, la1))); y <= Math.floor(ty(Math.min(la0, la1))); y++) jobs.push([x, y]);
     await Promise.all(jobs.map(async ([x, y]) => {
+      if (ttiles.has(x + '_' + y)) return;
       const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${x}/${y}.png`); if (!r.ok) return;
       const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       const c = new OffscreenCanvas(256, 256), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
       const px = g.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
       for (let k = 0; k < 65536; k++) h[k] = px[k * 4] * 256 + px[k * 4 + 1] + px[k * 4 + 2] / 256 - 32768;
-      tiles.set(x + '_' + y, h);
+      ttiles.set(x + '_' + y, h);
     }));
-    const pix = (X, Y) => { const t = tiles.get((X >> 8) + '_' + (Y >> 8)); return t ? t[(Y & 255) * 256 + (X & 255)] : null; };
+    const pix = (X, Y) => { const t = ttiles.get((X >> 8) + '_' + (Y >> 8)); return t ? t[(Y & 255) * 256 + (X & 255)] : null; };
     const dem = (x, z) => {
       const [lat, lon] = utmToLl(cE + x, cN - z, real.zone), X = tx(lon) * 256 - 0.5, Y = ty(lat) * 256 - 0.5, xi = Math.floor(X), yi = Math.floor(Y), u = X - xi, v = Y - yi;
       const a = pix(xi, yi), b = pix(xi + 1, yi), c = pix(xi, yi + 1), d = pix(xi + 1, yi + 1);
@@ -3632,7 +3644,7 @@ if (real && real.origin && !COURSE_INFO.vintage) (async () => {
     };
     const pos = new Float32Array(G * G * 3), col = new Float32Array(G * G * 3), idx = [];
     for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
-      const x = -SPAN / 2 + i * STEP, z = -SPAN / 2 + j * STEP, k = j * G + i;
+      const x = ox - SPAN / 2 + i * STEP, z = oz - SPAN / 2 + j * STEP, k = j * G + i;
       let h = dem(x, z); if (h === null) h = 0;
       if (tileIn(x, z)) h = (real.demAt ? real.demAt(x, z) : demH(x, z)) - 15;     // under the course's own tiles: just below them (and in their place while a tile is not built)
       else {                                                              // near a tile: joined to its edge
@@ -3654,18 +3666,21 @@ if (real && real.origin && !COURSE_INFO.vintage) (async () => {
       col.set(c, k * 3); void hRel;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const fogU = { value: scene.fog.color }, denU = { value: 0 };
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
-    mat.onBeforeCompile = sh => {                       // the weather's haze, worked out here as for the rest (the scene's fog is off for this mesh)
-      sh.uniforms.uFogC = fogU; sh.uniforms.uFogD = denU;
-      sh.fragmentShader = 'uniform vec3 uFogC; uniform float uFogD;\n' + sh.fragmentShader.replace('#include <dithering_fragment>',
-        '#include <dithering_fragment>\n float dd = length(vViewPosition) * uFogD; gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogC, 1. - exp(-dd * dd));');
-    };
     const far = new THREE.Mesh(g, mat); far.frustumCulled = false; far.receiveShadow = false; scene.add(far);
-    frameHooks.push(() => { denU.value = scene.fog.density; });
-    st0.horizon = jobs.length;
+    if (hz.far) { scene.remove(hz.far); hz.far.geometry.dispose(); }
+    Object.assign(hz, { far, cx: ox, cz: oz }); st0.horizon = ttiles.size;
   } catch (err) { console.warn('horizon:', err); }
-})();
+  hz.busy = false;
+  };
+  build(0, 0);
+  const hp = mkPose();
+  frameHooks.push(() => {
+    if (hz.busy || (uTime.value % 2) > 0.06) return;
+    at(st.s, hp);
+    if (Math.hypot(hp.p.x - hz.cx, hp.p.z - hz.cz) > 12000) build(Math.round(hp.p.x / 1000) * 1000, Math.round(hp.p.z / 1000) * 1000);
+  });
+}
+
 
 $('restart').addEventListener('click', () => { st.s = 0; });
 
