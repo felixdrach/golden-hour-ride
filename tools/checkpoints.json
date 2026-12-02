@@ -1,0 +1,70 @@
+{
+ "course": "weissach",
+ "about": "Fixed comparison points on the Unterweissach – Juxkopf round: the ride at each km (tools/checkpoints.py) next to Street View looking the same way. Compared before and after each change to the look.",
+ "points": [
+  {
+   "km": 0.3,
+   "lat": 48.931531,
+   "lon": 9.482133,
+   "heading": 74,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.931531,9.482133&heading=74&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 2.3,
+   "lat": 48.939708,
+   "lon": 9.496995,
+   "heading": 339,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.939708,9.496995&heading=339&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 5.3,
+   "lat": 48.954309,
+   "lon": 9.480569,
+   "heading": 298,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.954309,9.480569&heading=298&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 8.3,
+   "lat": 48.972104,
+   "lon": 9.459569,
+   "heading": 353,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.972104,9.459569&heading=353&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 12.3,
+   "lat": 48.999596,
+   "lon": 9.480708,
+   "heading": 64,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.999596,9.480708&heading=64&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 17.3,
+   "lat": 49.018594,
+   "lon": 9.452404,
+   "heading": 245,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=49.018594,9.452404&heading=245&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 23.3,
+   "lat": 49.01685,
+   "lon": 9.469484,
+   "heading": 130,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=49.01685,9.469484&heading=130&pitch=0&fov=90",
+   "notes": ""
+  },
+  {
+   "km": 30.3,
+   "lat": 48.975317,
+   "lon": 9.456407,
+   "heading": 136,
+   "streetview": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=48.975317,9.456407&heading=136&pitch=0&fov=90",
+   "notes": ""
+  }
+ ]
+}

@@ -209,7 +209,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 16;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares
+export const MAP_VERSION = 17;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -484,6 +484,23 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const road = [];
   for (let k = 0; k < line.length - 1; k += 3) road.push([+(line[k][0] - cE).toFixed(2), +H[k].toFixed(2), +(-(line[k][1] - cN)).toFixed(2)]);
+  // The ground beside the road at 1 m survey detail: for each road point, 35 heights across from 34 m left to 34 m right,
+  // every 2 m, relative to the road (in 5 cm; -32768 where the survey has none). The 10 m ground grid smooths away the
+  // banks of a cutting or an embankment; with these the ride draws them as they are. Survey courses only.
+  let banks = null;
+  if (!quick && terrain.tiles) {
+    const sAt = (E, N) => Terrain.prototype.at.call({ tiles: terrain.tiles }, E, N);
+    const b = new Int16Array(road.length * 35);
+    for (let r = 0; r < road.length; r++) {
+      const k = Math.min(line.length - 2, r * 3), a = line[Math.max(0, k - 2)], c = line[Math.min(line.length - 1, k + 2)];
+      const L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, pe = (c[1] - a[1]) / L, pn = -(c[0] - a[0]) / L;      // to the right of the direction of travel
+      for (let j = 0; j < 35; j++) {
+        const o = (j - 17) * 2, h = sAt(line[k][0] + pe * o, line[k][1] + pn * o);
+        b[r * 35 + j] = h === null || nearBridge[k] ? -32768 : Math.max(-32767, Math.min(32767, Math.round((h - H[k]) * 20)));
+      }
+    }
+    banks = bytesToB64(new Uint8Array(b.buffer));
+  }
   const bridges = spans.map(([k, j]) => [line[k][0] - cE, -(line[k][1] - cN), line[j][0] - cE, -(line[j][1] - cN)].map(v => +v.toFixed(1)));
   const tunnels = tunnelSpans.map(([k, j]) => [Math.floor(k / 3), Math.ceil(j / 3)]);      // as points of the road (every 3rd line point)
 
@@ -888,7 +905,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const title = name || (names.length > 1 ? `${names[0]} – ${names.slice(1, loop ? undefined : -1).join(' – ')}${loop ? ' loop' : ` – ${names[names.length - 1]}`}` : names[0]);
   const course = {
-    name: title, loop, size, cells, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges, tunnels,
+    name: title, loop, size, cells, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges, tunnels, banks,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
     dem: bytesToB64(new Uint8Array(q.buffer)),
   };

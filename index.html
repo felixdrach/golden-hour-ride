@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 50 · 02.12. 17:13';
+  const BUILD = 'build 51 · 02.12. 18:26';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -564,6 +564,18 @@ if (real && real.bridges) {
 }
 
 /* ---------- terrain ---------- */
+// the ground beside the road at 1 m survey detail (survey courses since map data 17): 35 heights across each road point,
+// every 2 m from 34 m left to 34 m right, relative to the road, in 5 cm
+const BK = real && real.banks ? new Int16Array(Uint8Array.from(atob(real.banks), c => c.charCodeAt(0)).buffer) : null, BKR = BK ? BK.length / 35 : 0;
+function bankH(x, z, nr) {             // the surveyed ground here, or null (too far out, on a bridge, no survey)
+  if (!BK || !nr || nr.d > 33 || onBridge[nr.i]) return null;
+  const sd = (x - P[nr.i].x) * R[nr.i].x + (z - P[nr.i].z) * R[nr.i].z, fr = LOOPED ? nr.i / N * BKR : nr.i / (N - 1) * (BKR - 1);
+  const r0 = Math.floor(fr) % BKR, r1 = (r0 + 1) % BKR, tr = fr - Math.floor(fr), fj = sd / 2 + 17, j0 = Math.max(0, Math.min(33, Math.floor(fj))), tj = Math.max(0, Math.min(1, fj - j0));
+  const v = [BK[r0 * 35 + j0], BK[r0 * 35 + j0 + 1], BK[r1 * 35 + j0], BK[r1 * 35 + j0 + 1]];
+  if (v.some(q => q === -32768)) return null;
+  const rd = real.road, y0 = rd[r0][1], y1 = rd[Math.min(rd.length - 1, r1)][1];
+  return ((y0 + v[0] / 20) * (1 - tj) + (y0 + v[1] / 20) * tj) * (1 - tr) + ((y1 + v[2] / 20) * (1 - tj) + (y1 + v[3] / 20) * tj) * tr;
+}
 function baseH(x, z) {
   if (real) return demH(x, z);
   const r = Math.hypot(x, z) || 1;
@@ -592,6 +604,9 @@ function terrainH(x, z) {
   const wt = nearWater(x, z);
   if (wt && wt[0] < 5) h -= (wt[1] >= 3 ? 1.8 : 1.0) * smooth(5, -0.5, wt[0]) * (n ? smooth(6, 13, n.d) : 1);
   if (real && real.onPond && real.onPond(x, z) && !(n && n.d < 8)) h -= 0.9;          // under a pond the ground lies below its water
+  // where the 1 m banks are drawn over it, the coarse ground keeps well below them, so it never shows through
+  const bk = n && n.d < 33 ? bankH(x, z, n) : null;
+  if (bk !== null) h = Math.min(h, bk - 1.4 * smooth(33, 25, n.d));
   // and on a steep hillside the road runs in a cutting, its bank no steeper than one in four, for the same reason
   if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.25);
   // and under a bridge the ground stays below the deck (about 1 m thick), however high the survey says it is: it may never come up through the asphalt
@@ -618,7 +633,7 @@ const terrainCache = (() => {
 })();
 const TKEY = real && !XMAS && !COURSE_INFO.vintage ? (() => { let hs = 0; for (let i = 0; i < real.h.length; i += 997) hs = (hs * 31 + Math.round(real.h[i] * 10)) | 0;
   return [window.RIDE_BUILD, TS, TG, real.demMin, real.demMax, real.h.length, hs, (real.road || []).length, (real.osm && real.osm.buildings || []).length,
-    COURSE_INFO.quality || '', sunDir.toArray().map(v => v.toFixed(3)).join(',')].join('|'); })() : null;
+    COURSE_INFO.quality || '', (real.banks || '').length, sunDir.toArray().map(v => v.toFixed(3)).join(',')].join('|'); })() : null;
 const tCache = TKEY ? await terrainCache.get(TKEY) : null; window.__groundCached = !!tCache;
 for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
   const x = -TS / 2 + ix * TC, z = -TS / 2 + iz * TC, k = iz * TW + ix, h = tCache ? tCache.H[k] : terrainH(x, z);
@@ -630,12 +645,15 @@ for (let iz = 0, q = 0; iz < TG; iz++) for (let ix = 0; ix < TG; ix++) {
   tIdx[q++] = a; tIdx[q++] = b; tIdx[q++] = d; tIdx[q++] = b; tIdx[q++] = c; tIdx[q++] = d;
 }
 // Exact height of the rendered mesh (so grass and trees sit on it, not near it).
-function meshH(x, z) {
+function meshCoarse(x, z) {
   const fx = (x + TS / 2) / TC, fz = (z + TS / 2) / TC;
   const ix = Math.min(TG - 1, Math.max(0, Math.floor(fx))), iz = Math.min(TG - 1, Math.max(0, Math.floor(fz)));
   const u = fx - ix, v = fz - iz, a = H[iz * TW + ix], b = H[(iz + 1) * TW + ix], c = H[(iz + 1) * TW + ix + 1], d = H[iz * TW + ix + 1];
   return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v);
 }
+// the height of the ground as drawn: the coarse grid, or beside the road the 1 m banks (set up below, with the road widths)
+let stripAt = null;
+function meshH(x, z) { const c = meshCoarse(x, z); if (!stripAt) return c; const s = stripAt(x, z, c); return s === null ? c : s; }
 const tGeo = new THREE.BufferGeometry();
 tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
 tGeo.setAttribute('uv', new THREE.BufferAttribute(tUv, 2));
@@ -685,7 +703,7 @@ if (tCache) {
       if (h + 3 + sunDir.y * t > HMAX) break;                     // the ray is above the highest ground: nothing further can block it
       const px = x + sunDir.x * t, pz = z + sunDir.z * t;
       if (Math.abs(px) > TS / 2 || Math.abs(pz) > TS / 2) break;
-      lit = Math.min(lit, (h + 3 + sunDir.y * t - meshH(px, pz)) / t * 10);
+      lit = Math.min(lit, (h + 3 + sunDir.y * t - meshCoarse(px, pz)) / t * 10);
       if (lit <= 0) { lit = 0; break; }
     }
     shade[k] = 1 - far * 0.58 * (1 - lit);
@@ -777,6 +795,57 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
 }
 const RM = (typeof real !== 'undefined' && real && real.rmeta) || null;
 const meta = i => RM ? RM[Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1))))] : 0;
+
+/* ---------- the banks beside the road at 1 m survey detail: cuttings and embankments as they are ---------- */
+// A strip of ground each side, from the edge of the verge (or pavement) out to 33 m, drawn over the coarse 10 m ground
+// (which is kept well below it). Close in it starts at the verge's foot; by 26 to 33 m out it has blended into the coarse
+// ground. Side roads keep their own level, and on bridges and in tunnels there is none.
+if (BK) {
+  const inTun = new Uint8Array(N);
+  for (const [r0, r1] of real.tunnels || []) for (let i = Math.max(0, Math.round(r0 / real.road.length * N) - 4); i <= Math.min(N - 1, Math.round(r1 / real.road.length * N) + 4); i++) inTun[i] = 1;
+  const inner = i => halfW(i) + 3.3;               // where the verge (or the pavement's bank) ends
+  stripAt = (x, z, coarse) => {
+    const nr = nearRoad(x, z); if (!nr || nr.d > 33 || onBridge[nr.i] || inTun[nr.i]) return null;
+    const i0 = nr.i, d = nr.d, y = nr.y, sd = (x - P[i0].x) * R[i0].x + (z - P[i0].z) * R[i0].z;
+    const st0 = halfW(i0) + (meta(i0) & (sd > 0 ? 4 : 2) ? 3.4 : 3.3);
+    if (d < st0 - 0.5) return null;
+    const b = bankH(x, z, nr); if (b === null) return null;
+    let h = y - 0.72 + (b - (y - 0.72)) * smooth(st0, st0 + 3, d);      // from the verge's foot up (or down) to the survey
+    h = h + (coarse - h) * smooth(26, 33, d);                            // and out into the coarse ground
+    const sv = nearSide(x, z);
+    if (sv && sv.d < 9) h = (sv.y - 0.35) + (h - (sv.y - 0.35)) * smooth(0.5, 9, sv.d);   // side roads keep their level
+    return h;
+  };
+  const stripMat = terrainMat.clone(); stripMat.onBeforeCompile = terrainMat.onBeforeCompile;
+  stripMat.polygonOffset = true; stripMat.polygonOffsetFactor = -1; stripMat.polygonOffsetUnits = -1; stripMat.side = THREE.DoubleSide;
+  const col = tGeo.attributes.color.array, mix = tGeo.attributes.aMix.array, shd = tGeo.attributes.aShade.array;
+  const near = (x, z) => Math.min(TG, Math.max(0, Math.round((z + TS / 2) / TC))) * TW + Math.min(TG, Math.max(0, Math.round((x + TS / 2) / TC)));
+  const ST = 6, CH = 360;                          // a row every 9 m; pieces of about 540 m
+  for (let c0 = 0; c0 < N; c0 += CH) for (const side of [-1, 1]) {
+    const pos = [], uv = [], cl = [], mx = [], sh = [], idx = [];
+    let rows = 0, cols = 0;
+    for (let i = c0; i <= Math.min(LOOPED ? c0 + CH : N - 1, c0 + CH); i += ST) {
+      const ii = i % N, offs = [];
+      for (let o = 3; o <= 33; o += 1.5) offs.push(o);
+      cols = offs.length;
+      for (const o of offs) {
+        const off = Math.max(o, inner(ii) - 0.3) + (o - 3) * 0, x = P[ii].x + R[ii].x * side * off, z = P[ii].z + R[ii].z * side * off;
+        let h = meshH(x, z);
+        if (onBridge[ii] || inTun[ii]) h = meshCoarse(x, z) - 3;      // none here: tucked under the ground
+        pos.push(x, h, z); uv.push(x / 4, z / 4);
+        const k = near(x, z); cl.push(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]); mx.push(mix[k * 2], mix[k * 2 + 1]); sh.push(shd[k]);
+      }
+      if (rows) { const b = rows * cols; for (let j = 0; j + 1 < cols; j++) { const a0 = b - cols + j, a1 = a0 + 1, b0 = b + j, b1 = b0 + 1; side > 0 ? idx.push(a0, b0, a1, a1, b0, b1) : idx.push(a0, a1, b0, a1, b1, b0); } }
+      rows++;
+    }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mx, 2)); g.setAttribute('aShade', new THREE.Float32BufferAttribute(sh, 1));
+    g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, stripMat); m.receiveShadow = true; m.castShadow = true; scene.add(m);
+  }
+}
 function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
