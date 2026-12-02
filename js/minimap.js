@@ -64,7 +64,14 @@ const CSS = `
   #minimap { position: fixed; left: 18px; top: 18px; border-radius: 14px; overflow: hidden; cursor: pointer; z-index: 2;
     background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); }
   #minimap canvas { display: block; }
-  body.clean #minimap { display: none; }
+  body.clean #minimap, body.clean #minimap-open { display: none; }
+  /* folded away: only a round button with a map on it, big enough to hit while riding */
+  #minimap.folded { display: none; }
+  #minimap-open { position: fixed; left: 14px; top: 64px; width: 52px; height: 52px; border-radius: 50%; z-index: 2; cursor: pointer; display: none;
+    background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); backdrop-filter: blur(6px); color: #fff; font-size: 24px; line-height: 50px; text-align: center; padding: 0; }
+  body.minimap-folded #minimap-open { display: block; }
+  @media (min-width: 641px) { #minimap-open { top: 18px; left: 18px; } body.minimap-folded #ctl { left: 90px !important; } }
+  @media (max-width: 640px) { #minimap-map, #minimap-zoom, #minimap-up, #minimap-size { padding: 6px 10px; font-size: 12px; } #minimap-size { font-size: 16px; } #minimap-map { top: 40px; } #minimap-up { top: 40px; } }
   body.has-minimap #ctl { left: 240px; }
   body.has-minimap.big-minimap #ctl { left: 380px; }
 `;
@@ -76,7 +83,15 @@ export function init(ctx) {
   const box = document.createElement('div'); box.id = 'minimap'; box.title = 'Course map – click to make it bigger or smaller';
   const cv = document.createElement('canvas'); box.append(cv); document.body.append(box);
   document.body.classList.add('has-minimap');
-  let big = localStorage.getItem('golden-hour-ride-minimap') === 'big';
+  // three sizes: folded away (a round button), small, big; on a phone it starts folded away
+  let size = localStorage.getItem('golden-hour-ride-minimap') || (matchMedia('(max-width: 640px)').matches ? 'folded' : 'small');
+  if (!['folded', 'small', 'big'].includes(size)) size = 'small';
+  let big = size === 'big';
+  const openBtn = document.createElement('button'); openBtn.id = 'minimap-open'; openBtn.textContent = '🗺'; openBtn.title = 'Show the course map'; openBtn.setAttribute('aria-label', 'Show the course map');
+  document.body.append(openBtn);
+  const fold = f => { box.classList.toggle('folded', f); document.body.classList.toggle('minimap-folded', f); document.body.classList.toggle('has-minimap', !f); };
+  fold(size === 'folded');
+  openBtn.addEventListener('click', e => { e.stopPropagation(); size = 'small'; big = false; localStorage.setItem('golden-hour-ride-minimap', size); fold(false); szlabel(); layout(); draw(); });
   const georef = !!(real && real.zone && real.origin);                  // only the German courses carry UTM coordinates, so only they can show a map
   let mapMode = 'plain'; try { const m = localStorage.getItem(MAPKEY); if (MAPS[m]) mapMode = m; } catch {}
   const tiles = new Map(); let redo = 0;
@@ -216,9 +231,13 @@ export function init(ctx) {
     const i = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N) % N; vcx = P[i].x; vcz = P[i].z; headA = heading(i); phi = -Math.PI / 2 - headA; ulabel(); layout(); draw();
   });
   ulabel(); box.append(ub);
-  const sz = document.createElement('button'); sz.id = 'minimap-size'; sz.title = 'Make the map bigger or smaller';
-  const szlabel = () => { sz.textContent = big ? '⤡' : '⤢'; };
-  sz.addEventListener('click', e => { e.stopPropagation(); big = !big; localStorage.setItem('golden-hour-ride-minimap', big ? 'big' : 'small'); szlabel(); layout(); draw(); });
+  const sz = document.createElement('button'); sz.id = 'minimap-size'; sz.title = 'Bigger, or (when big) fold the map away';
+  const szlabel = () => { sz.textContent = big ? '✕' : '⤢'; };
+  sz.addEventListener('click', e => {             // small -> big -> folded away (the round button brings it back)
+    e.stopPropagation();
+    if (!big) { big = true; size = 'big'; } else { big = false; size = 'folded'; fold(true); }
+    localStorage.setItem('golden-hour-ride-minimap', size); szlabel(); layout(); draw();
+  });
   szlabel(); box.append(sz);
   // a click on the height profile jumps to that place on the course
   const jump = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (y > MH) { st.s = Math.max(0, Math.min(0.9999, x / r.width)) * LEN; draw(); } };
