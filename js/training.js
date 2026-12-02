@@ -1,0 +1,318 @@
+// Training add-on: each ride is recorded once a second (power, speed, heart rate, cadence, position on the real
+// map) and kept in this browser, ready to download as a .fit file for Strava or Garmin Connect. Also: a heart rate
+// or cadence sensor over Bluetooth, structured workouts (the trainer holds the target power in ERG mode), and a
+// ghost of your best earlier ride on the same course.
+import * as THREE from 'three';
+import { utmToLl } from './geo.js';
+import { choiceMenu } from './hovermenu.js';
+
+/* ---------- storage: one record per ride, in its own IndexedDB ---------- */
+const DB = 'golden-hour-ride-tracks', KEEP = 40;
+const open = () => new Promise((ok, no) => {
+  const r = indexedDB.open(DB, 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('rides', { keyPath: 'id' });
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+let dbp = null;
+const tx = (mode, fn) => (dbp ||= open()).then(db => new Promise((ok, no) => {
+  const t = db.transaction('rides', mode), q = fn(t.objectStore('rides'));
+  t.oncomplete = () => ok(q && q.result); t.onerror = () => no(t.error);
+}));
+const getRide = id => tx('readonly', s => s.get(id));
+const putRide = r => tx('readwrite', s => s.put(r));
+const allRides = () => tx('readonly', s => s.getAll());
+const delRide = id => tx('readwrite', s => s.delete(id));
+
+/* ---------- FIT file (Garmin's Flexible and Interoperable Data Transfer format) ---------- */
+const CRC = [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400];
+function crc16(bytes, from = 0, to = bytes.length) {
+  let c = 0;
+  for (let i = from; i < to; i++) {
+    const b = bytes[i];
+    let t = CRC[c & 0xF]; c = (c >> 4) & 0x0FFF; c = c ^ t ^ CRC[b & 0xF];
+    t = CRC[c & 0xF]; c = (c >> 4) & 0x0FFF; c = c ^ t ^ CRC[(b >> 4) & 0xF];
+  }
+  return c;
+}
+// base types: [id, size, invalid]
+const T = { enum: [0x00, 1, 0xFF], u8: [0x02, 1, 0xFF], u16: [0x84, 2, 0xFFFF], s32: [0x85, 4, 0x7FFFFFFF], u32: [0x86, 4, 0xFFFFFFFF], u32z: [0x8C, 4, 0] };
+const FIT_EPOCH = 631065600;            // 1989-12-31 00:00 UTC, in Unix seconds
+export function buildFit(r) {
+  const out = []; let local = 0; const defs = new Map();
+  const put = (n, size) => { for (let i = 0; i < size; i++) out.push((n >>> (8 * i)) & 0xFF); };
+  // msg(global, [[field, type, value], …]): writes a definition when this field layout is new, then the values
+  const msg = (global, fields) => {
+    const key = global + ':' + fields.map(f => f[0]).join(',');
+    let lt = defs.get(key);
+    if (lt === undefined) {
+      lt = local++ % 16; defs.set(key, lt);
+      for (const [k, v] of defs) if (v === lt && k !== key) defs.delete(k);
+      out.push(0x40 | lt, 0, 0); put(global, 2); out.push(fields.length);
+      for (const [num, t] of fields) out.push(num, T[t][1], T[t][0]);
+    }
+    out.push(lt);
+    for (const [, t, v] of fields) put(v == null || !isFinite(v) ? T[t][2] : Math.round(v), T[t][1]);
+  };
+  const ts = ms => Math.round(ms / 1000) - FIT_EPOCH;
+  const s = r.samples, n = s.t.length, t0 = s.t[0], t1 = s.t[n - 1];
+  const has = a => a && a.some(v => v != null && v > 0);
+  const avg = a => { let k = 0, m = 0; for (const v of a) if (v != null) { k += v; m++; } return m ? k / m : null; };
+  const max = a => a.reduce((m, v) => v != null && v > m ? v : m, 0);
+  const hr = has(s.hr) ? s.hr : null, cad = has(s.cad) ? s.cad : null, geo = s.lat && s.lat.some(v => v != null);
+  let asc = 0; for (let i = 1; i < n; i++) { const d = s.alt[i] - s.alt[i - 1]; if (d > 0) asc += d; }
+  const dist = s.d[n - 1] - s.d[0], secs = n;            // one sample per riding second: the timer time
+
+  msg(0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 0], [3, 'u32z', (t0 / 1000) >>> 0], [4, 'u32', ts(t0)]]);     // file id: an activity
+  msg(21, [[253, 'u32', ts(t0)], [0, 'enum', 0], [1, 'enum', 0]]);                                                // timer start
+  const semi = deg => deg * 2147483648 / 180;
+  for (let i = 0; i < n; i++) {
+    const f = [[253, 'u32', ts(s.t[i])]];
+    if (geo) f.push([0, 's32', s.lat[i] == null ? null : semi(s.lat[i])], [1, 's32', s.lon[i] == null ? null : semi(s.lon[i])]);
+    f.push([2, 'u16', (s.alt[i] + 500) * 5], [5, 'u32', (s.d[i] - s.d[0]) * 100], [6, 'u16', s.v[i] * 1000], [7, 'u16', s.p[i]]);
+    if (hr) f.push([3, 'u8', hr[i]]);
+    if (cad) f.push([4, 'u8', cad[i]]);
+    msg(20, f);
+  }
+  msg(21, [[253, 'u32', ts(t1)], [0, 'enum', 0], [1, 'enum', 4]]);                                                // timer stop
+  const common = [[253, 'u32', ts(t1)], [2, 'u32', ts(t0)], [7, 'u32', (t1 - t0 + 1000)], [8, 'u32', secs * 1000], [9, 'u32', dist * 100]];
+  msg(19, [...common, [0, 'enum', 9], [1, 'enum', 1], [19, 'u16', avg(s.p)], [20, 'u16', max(s.p)], [25, 'enum', 2], [39, 'enum', 58],
+    [15, 'u8', hr ? avg(hr) : null], [16, 'u8', hr ? max(hr) : null], [17, 'u8', cad ? avg(cad) : null], [21, 'u16', asc]]);         // lap
+  msg(18, [...common, [0, 'enum', 8], [1, 'enum', 1], [5, 'enum', 2], [6, 'enum', 58], [20, 'u16', avg(s.p)], [21, 'u16', max(s.p)],
+    [16, 'u8', hr ? avg(hr) : null], [17, 'u8', hr ? max(hr) : null], [18, 'u8', cad ? avg(cad) : null], [22, 'u16', asc],
+    [25, 'u16', 0], [26, 'u16', 1]]);                                                                                // session: virtual ride
+  const tz = -new Date(t0).getTimezoneOffset() * 60;
+  msg(34, [[253, 'u32', ts(t1)], [0, 'u32', secs * 1000], [1, 'u16', 1], [2, 'enum', 0], [3, 'enum', 26], [4, 'enum', 1], [5, 'u32', ts(t1) + tz]]);
+
+  const body = Uint8Array.from(out), file = new Uint8Array(14 + body.length + 2), dv = new DataView(file.buffer);
+  file[0] = 14; file[1] = 0x20; dv.setUint16(2, 2132, true); dv.setUint32(4, body.length, true); file.set([46, 70, 73, 84], 8);   // ".FIT"
+  dv.setUint16(12, crc16(file, 0, 12), true);
+  file.set(body, 14);
+  dv.setUint16(14 + body.length, crc16(file, 0, 14 + body.length), true);
+  return file;
+}
+
+/* ---------- workouts: steps of [minutes, share of FTP] ---------- */
+const rep = (k, on, off) => Array.from({ length: k }, () => [on, off]).flat();
+const WORKOUTS = [
+  { id: 'z2', name: 'Endurance 45 min', steps: [[5, 0.55], [35, 0.68], [5, 0.5]] },
+  { id: 'ss', name: 'Sweet spot 3×10', steps: [[8, 0.55], [2, 0.75], ...rep(3, [10, 0.9], [4, 0.55]), [6, 0.5]] },
+  { id: 'thr', name: 'Threshold 4×8', steps: [[8, 0.55], [2, 0.8], ...rep(4, [8, 1.0], [4, 0.55]), [6, 0.5]] },
+  { id: 'vo2', name: 'VO2max 5×3', steps: [[10, 0.55], [2, 0.8], ...rep(5, [3, 1.18], [3, 0.5]), [7, 0.5]] },
+  { id: 'over', name: 'Over-unders 3×9', steps: [[10, 0.55], ...rep(3, [9, 'ou'], [5, 0.55]), [6, 0.5]] },
+];
+// "ou": a minute just over threshold, two just under, three times over
+const expand = w => w.steps.flatMap(([m, f]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f]]);
+
+export async function init(ctx) {
+  const { st, at, mkPose, scene, LANE, real, COURSE_INFO, $ } = ctx;
+  const hud = $('hud'), ctl = $('ctl'), course = COURSE_INFO.id;
+  const css = document.createElement('style');
+  css.textContent = `#wo { position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 3; color: #fff; text-align: center;
+      padding: 8px 16px 10px; border-radius: 14px; background: rgba(20,16,12,.55); backdrop-filter: blur(8px); min-width: 300px; font-variant-numeric: tabular-nums; }
+    #wo[hidden] { display: none; } #wo .t { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
+    #wo .big { font-size: 28px; font-weight: 300; } #wo .big small { font-size: 13px; opacity: .8; margin-left: 6px; }
+    #wo svg { display: block; width: 100%; height: 34px; margin-top: 6px; }
+    #wo button { all: unset; cursor: pointer; position: absolute; top: 6px; right: 10px; opacity: .7; }
+    #ghostgap.ahead b { color: #9fe39f; } #ghostgap.behind b { color: #ffb08a; }
+    #log td button.fit { margin: 0; padding: 1px 7px; font-size: 10px; }
+    body.clean #wo { display: none; }`;
+  document.head.append(css);
+  const stat = (id, label) => { const d = document.createElement('div'); d.id = id; d.hidden = true; d.innerHTML = `<b>–</b><span>${label}</span>`; hud.append(d); return d; };
+  const hrBox = stat('h-hr', 'heart rate'), cadBox = stat('h-cd', 'cadence'), gapBox = stat('ghostgap', 'ghost');
+  const button = (id, text, title) => { const b = document.createElement('button'); b.id = id; b.textContent = text; b.title = title; ctl.append(b); return b; };
+
+  /* ----- sensors: heart rate strap, or a cadence sensor; cadence also from the trainer's crank data ----- */
+  const sens = { hr: null, hrAt: 0, cad: null, cadAt: 0 };
+  const crank = { revs: null, time: 0 };
+  const cadFrom = (revs, time) => {           // cumulative crank revolutions and their time in 1/1024 s
+    if (crank.revs !== null) {
+      const dr = (revs - crank.revs) & 0xFFFF, dt = ((time - crank.time) & 0xFFFF) / 1024;
+      if (dt > 0) { sens.cad = Math.min(200, Math.round(dr / dt * 60)); sens.cadAt = performance.now(); }
+      else if (performance.now() - sens.cadAt > 2500) sens.cad = 0;
+    }
+    crank.revs = revs; crank.time = time;
+  };
+  st.powerData = dv => {                      // the trainer's Cycling Power Measurement: crank revolutions if it sends them
+    try {
+      const fl = dv.getUint16(0, true); let o = 4;
+      if (fl & 1) o += 1; if (fl & 4) o += 2; if (fl & 16) o += 6;
+      if (fl & 32) cadFrom(dv.getUint16(o, true), dv.getUint16(o + 2, true));
+    } catch {}
+  };
+  const SENSOR_KEY = 'golden-hour-ride-sensor';
+  const hrBtn = button('hrbtn', 'Heart rate / cadence', 'Connect a heart rate strap or a cadence sensor over Bluetooth');
+  async function useSensor(dev) {
+    const server = await dev.gatt.connect();
+    let any = false;
+    try {
+      const ch = await (await server.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
+      await ch.startNotifications(); any = true;
+      ch.addEventListener('characteristicvaluechanged', e => { const d = e.target.value; sens.hr = d.getUint8(0) & 1 ? d.getUint16(1, true) : d.getUint8(1); sens.hrAt = performance.now(); });
+    } catch {}
+    try {
+      const ch = await (await server.getPrimaryService('cycling_speed_and_cadence')).getCharacteristic('csc_measurement');
+      await ch.startNotifications(); any = true;
+      ch.addEventListener('characteristicvaluechanged', e => { const d = e.target.value, f = d.getUint8(0), o = f & 1 ? 7 : 1; if (f & 2) cadFrom(d.getUint16(o, true), d.getUint16(o + 2, true)); });
+    } catch {}
+    if (!any) throw new Error('no heart rate or cadence');
+    try { localStorage.setItem(SENSOR_KEY, dev.id); } catch {}
+    hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected');
+    dev.addEventListener('gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; });
+  }
+  hrBtn.addEventListener('click', async () => {
+    if (!navigator.bluetooth) { hrBtn.textContent = 'Needs Chrome or Edge'; return; }
+    try {
+      if (navigator.bluetooth.getDevices) {
+        const id = localStorage.getItem(SENSOR_KEY);
+        for (const d of await navigator.bluetooth.getDevices()) if (d.id === id) { hrBtn.textContent = 'Connecting…'; try { await useSensor(d); return; } catch {} }
+      }
+      const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['heart_rate'] }, { services: ['cycling_speed_and_cadence'] }], optionalServices: ['heart_rate', 'cycling_speed_and_cadence'] });
+      hrBtn.textContent = 'Connecting…'; await useSensor(dev);
+    } catch { hrBtn.textContent = 'Heart rate / cadence'; }
+  });
+
+  /* ----- recording: one sample per riding second ----- */
+  const id = st.logRide ? st.logRide.t : new Date().toISOString();
+  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [] });
+  let ride = { id, course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
+  const old = await getRide(id).catch(() => null);
+  if (old && old.course === course) ride = old;
+  const pose = mkPose();
+  let lastS = st.s, lastDist = st.dist, dirty = false;
+  const known = new Set((await allRides().catch(() => [])).map(r => r.id));
+  const tick = () => {
+    // a jump (skip, restart, a click on the profile) makes this ride no use as a ghost
+    let ds = st.s - lastS; if (ds < -ctx.LEN / 2) ds += ctx.LEN;
+    if (Math.abs(ds - (st.dist - lastDist)) > 25) ride.skipped = true;
+    lastS = st.s; lastDist = st.dist;
+    const now = performance.now();
+    if (now - sens.cadAt > 3000 && sens.cad) sens.cad = 0;
+    if (st.v < 0.3 && st.power < 5) return;                 // standing still: the timer pauses
+    at(st.s, pose);
+    const S = ride.samples;
+    let lat = null, lon = null;
+    if (real && real.origin) [lat, lon] = utmToLl(pose.p.x + real.origin[0], real.origin[1] - pose.p.z, real.zone);
+    S.t.push(Date.now()); S.d.push(+st.dist.toFixed(1)); S.s.push(+st.s.toFixed(1)); S.v.push(+st.v.toFixed(2)); S.p.push(Math.round(st.power));
+    S.hr.push(now - sens.hrAt < 5000 ? sens.hr : null); S.cad.push(sens.cad); S.alt.push(+pose.p.y.toFixed(1));
+    S.lat.push(lat == null ? null : +lat.toFixed(6)); S.lon.push(lon == null ? null : +lon.toFixed(6));
+    dirty = true;
+  };
+  let nextAt = performance.now() + 1000;                 // driven by the frames: a sample for every second ridden, even when frames are slow
+  const save = async () => {
+    if (!dirty || ride.samples.t.length < 30) return; dirty = false;
+    try {
+      await putRide(ride); known.add(ride.id);
+      if (known.size > KEEP) {                              // keep the newest
+        const ids = [...known].sort(); for (const k of ids.slice(0, ids.length - KEEP)) { await delRide(k); known.delete(k); }
+      }
+    } catch {}
+  };
+  setInterval(save, 10000);
+  addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+  st.hasTrack = t => known.has(t) || (t === ride.id && ride.samples.t.length >= 30);
+  st.exportFit = async t => {
+    const r = t === ride.id ? ride : await getRide(t);
+    if (!r || r.samples.t.length < 2) return;
+    const blob = new Blob([buildFit(r)], { type: 'application/vnd.ant.fit' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `ride-${r.id.slice(0, 16).replace(/[:T]/g, '-')}-${(r.name || r.course).replace(/[^\w\-äöüÄÖÜß]+/g, '_').slice(0, 30)}.fit`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+
+  /* ----- workouts ----- */
+  const FTP_KEY = 'golden-hour-ride-ftp';
+  let FTP = +localStorage.getItem(FTP_KEY) || 250;
+  const box = document.createElement('div'); box.id = 'wo'; box.hidden = true; document.body.append(box);
+  const wo = { plan: null, steps: null, t: 0, name: '' };
+  const woBtn = button('wobtn', 'Workout: off', 'Structured workouts. A smart trainer with control holds the target power (ERG mode); on the slider the target is set for you');
+  const ftpLabel = document.createElement('label'); ftpLabel.id = 'ftp'; ftpLabel.title = 'Your FTP: the workouts are set as shares of it';
+  ftpLabel.innerHTML = `FTP <input type="number" min="80" max="500" step="5" inputmode="numeric" style="width:58px"> W`;
+  ctl.append(ftpLabel);
+  const ftpIn = ftpLabel.querySelector('input'); ftpIn.value = FTP;
+  ftpIn.addEventListener('keydown', e => e.stopPropagation());
+  ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
+  const stop = () => { wo.plan = null; st.erg = null; box.hidden = true; woBtn.textContent = 'Workout: off'; };
+  const start = w => { wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
+    k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
+  woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function draw() {
+    if (!wo.plan) return;
+    const total = wo.steps.reduce((a, s) => a + s[0], 0);
+    let acc = 0, k = 0; while (k < wo.steps.length - 1 && acc + wo.steps[k][0] <= wo.t) acc += wo.steps[k++][0];
+    const [dur, f] = wo.steps[k], left = acc + dur - wo.t, target = Math.round(FTP * f / 5) * 5;
+    const next = wo.steps[k + 1];
+    let x = 0; const bars = wo.steps.map(([d, ff], i) => {
+      const w = d / total * 300, h = Math.min(1.3, ff) / 1.3 * 32, c = ff >= 1.05 ? '#ff8a6a' : ff >= 0.88 ? '#ffc46a' : ff >= 0.7 ? '#9fd88a' : '#8ab8e8';
+      const r = `<rect x="${x.toFixed(1)}" y="${(34 - h).toFixed(1)}" width="${Math.max(0.5, w - 0.4).toFixed(1)}" height="${h.toFixed(1)}" fill="${c}" opacity="${i === k ? 1 : 0.55}"/>`;
+      x += w; return r;
+    }).join('');
+    box.innerHTML = `<button title="End the workout">✕</button><div class="t">${wo.name} · step ${k + 1} of ${wo.steps.length}${st.ergOn && st.ergOn() ? ' · ERG' : ''}</div>` +
+      `<div class="big">${target} W<small>${mmss(left)} left${next ? ` · then ${Math.round(FTP * next[1] / 5) * 5} W` : ''}</small></div>` +
+      `<svg viewBox="0 0 300 34" preserveAspectRatio="none">${bars}<rect x="${(wo.t / total * 300).toFixed(1)}" y="0" width="1.2" height="34" fill="#fff"/></svg>`;
+    box.querySelector('button').onclick = stop;
+    st.erg = target;
+    if (!st.trainer) st.target = target;                     // on the slider: ride the plan without touching it
+    if (wo.t >= total) stop();
+  }
+  let woLast = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = (now - woLast) / 1000; woLast = now;
+    if (!wo.plan || document.hidden) return;
+    if (st.v > 0.3 || st.power > 5) wo.t += Math.min(dt, 2);
+    draw();
+  }, 500);
+  ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
+
+  /* ----- ghost: your best earlier ride on this course, from the same start ----- */
+  let ghost = null;
+  const ghostBtn = button('ghostbtn', 'Ghost: off', 'Ride against your best earlier ride on this course (same start, no skips)');
+  const GHOST_KEY = 'golden-hour-ride-ghost';
+  let ghostOn = localStorage.getItem(GHOST_KEY) !== '0';
+  const pickGhost = async () => {
+    const list = (await allRides().catch(() => [])).filter(r => r.course === course && r.id !== ride.id && !r.skipped &&
+      Math.abs(r.s0 - ride.s0) < 60 && r.samples.d.length > 120);
+    let best = null, bv = 0;
+    for (const r of list) { const d = r.samples.d, v = (d[d.length - 1] - d[0]) / d.length; if (d[d.length - 1] - d[0] > 1000 && v > bv) { bv = v; best = r; } }
+    ghost = best && { d: best.samples.d.map(x => x - best.samples.d[0]), when: best.id };
+    ghostBtn.textContent = ghostOn ? (ghost ? 'Ghost: ' + new Date(ghost.when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'Ghost: no earlier ride') : 'Ghost: off';
+  };
+  await pickGhost();
+  ghostBtn.addEventListener('click', () => { ghostOn = !ghostOn; localStorage.setItem(GHOST_KEY, ghostOn ? '1' : '0'); pickGhost(); });
+  // a pale rider on a bike
+  const mat = new THREE.MeshBasicMaterial({ color: 0xbfe4ff, transparent: true, opacity: 0.42, depthWrite: false });
+  const g = new THREE.Group();
+  for (const z of [-0.52, 0.52]) { const w = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.025, 6, 24), mat); w.rotation.y = Math.PI / 2; w.position.set(0, 0.34, z); g.add(w); }
+  const bar = (len, r, x, y, z, rx) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), mat); m.position.set(x, y, z); m.rotation.x = rx; g.add(m); };
+  bar(0.62, 0.03, 0, 0.6, 0, Math.PI / 2 - 0.25);            // top tube
+  bar(0.75, 0.16, 0, 1.15, -0.12, 0.75);                    // back, leaning forward
+  bar(0.55, 0.06, 0.12, 1.12, 0.22, 1.1); bar(0.55, 0.06, -0.12, 1.12, 0.22, 1.1);   // arms
+  bar(0.8, 0.07, 0.11, 0.7, -0.2, 0.25); bar(0.8, 0.07, -0.11, 0.7, -0.2, -0.15);     // legs
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), mat); head.position.set(0, 1.6, 0.25); g.add(head);
+  g.visible = false; scene.add(g);
+  const gp = mkPose(), gq = mkPose();
+  return () => {
+    const nowF = performance.now();
+    if (nowF - nextAt > 5000) nextAt = nowF;                // back from a hidden tab: the ride was paused
+    for (let k = 0; k < 5 && nowF >= nextAt; k++) { tick(); nextAt += 1000; }
+    hrBox.hidden = !(performance.now() - sens.hrAt < 5000); if (!hrBox.hidden) hrBox.querySelector('b').textContent = sens.hr;
+    cadBox.hidden = sens.cad == null; if (!cadBox.hidden) cadBox.querySelector('b').textContent = sens.cad;
+    if (!ghostOn || !ghost || ride.skipped) { g.visible = false; gapBox.hidden = true; return; }
+    const S = ride.samples, sec = S.t.length, mine = sec ? st.dist - S.d[0] : 0;
+    const gd = ghost.d[Math.min(ghost.d.length - 1, sec)];
+    if (sec >= ghost.d.length) { g.visible = false; gapBox.hidden = true; return; }
+    const s = (ride.s0 + gd) % ctx.LEN;
+    at(s, gp); at(s + 1, gq);
+    g.position.copy(gp.p).addScaledVector(gp.r, LANE * 0.55); g.position.y = gp.p.y;
+    g.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z);
+    g.visible = Math.abs(gd - mine) < 400;
+    // the gap in seconds: when the ghost was where you are now
+    let k = ghost.d.findIndex(x => x >= mine); if (k < 0) k = ghost.d.length;
+    const gap = sec - k;
+    gapBox.hidden = sec < 5; gapBox.className = gap > 0 ? 'behind' : 'ahead';
+    gapBox.querySelector('b').textContent = (gap > 0 ? '+' : gap < 0 ? '−' : '±') + Math.abs(gap) + ' s';
+  };
+}

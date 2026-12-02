@@ -124,6 +124,7 @@
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
   <button id="wxlive" title="Use the real weather where this course lies (Open-Meteo): sun, cloud, mist, rain or snow. Checked every 15 minutes">Live weather: off</button>
+  <button id="detail" title="Detail: low for phones and older laptops, high for a fast computer. Point at it to choose; the page reloads and you carry on where you are">Detail: high</button>
   <button id="bt">Connect trainer</button>
   <label id="wt" title="Your weight with the bike and kit: it decides how hard the climbs are and how fast you roll">Weight <input id="wval" type="number" min="40" max="200" step="1" inputmode="numeric"> kg</label>
   <span id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></span>
@@ -196,14 +197,21 @@ const imgTex = (img, srgb) => {
   t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t;
 };
 
+/* ---------- detail level: low, medium or high (Look menu), kept in this browser. Phones and tablets start on medium ---------- */
+const QUALITY_KEY = 'golden-hour-ride-quality';
+const QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
+  v = q || v || (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); return ['low', 'medium', 'high'].includes(v) ? v : 'high'; })();
+const QL = { low: { pr: 1, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false },
+  medium: { pr: 1.5, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true },
+  high: { pr: 2, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true } }[QUALITY];
 /* ---------- renderer ---------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, QL.pr));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.33;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = QL.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
 $('c').addEventListener('webglcontextlost', e => {
   e.preventDefault(); console.warn('ride: graphics context lost');
@@ -265,7 +273,7 @@ scene.fog = new THREE.FogExp2(hazeCol, 0.0007);
 
 const sun = new THREE.DirectionalLight(0xffb070, 10);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.mapSize.set(QL.shadow, QL.shadow);
 Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 1, far: 700 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.6;
@@ -292,8 +300,8 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 44 · 02.12. 14:01';
-  let MAPV = null;
+  const BUILD = 'build 45 · 02.12. 14:13';
+  let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
     const rec = await (await import('./js/store.js')).getCourse(COURSE);
@@ -516,9 +524,28 @@ function terrainH(x, z) {
 const TS = real ? real.size : 3200, TG = real ? real.cells : 400, TC = TS / TG, TW = TG + 1;
 const H = new Float32Array(TW * TW);
 const tPos = new Float32Array(TW * TW * 3), tUv = new Float32Array(TW * TW * 2), tCol = new Float32Array(TW * TW * 3);
+// The ground of a real course is worked out once and kept in this browser (IndexedDB, about 10 to 30 MB a course, the last
+// three courses): the next start of the same course skips it. Any new build of the page, other map data or other survey
+// heights work it out afresh.
+const terrainCache = (() => {
+  const open = () => new Promise((ok, no) => { const r = indexedDB.open('golden-hour-ride-ground', 1); r.onupgradeneeded = () => r.result.createObjectStore('g'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const run = (mode, fn) => open().then(db => new Promise((ok, no) => { const t = db.transaction('g', mode), q = fn(t.objectStore('g')); t.oncomplete = () => { ok(q && q.result); db.close(); }; t.onerror = () => no(t.error); }));
+  return {
+    get: key => run('readonly', s => s.get(COURSE)).then(r => r && r.key === key ? r : null).catch(() => null),
+    put: rec => run('readwrite', s => s.put(rec, COURSE)).then(() => run('readwrite', s => s.getAllKeys())).then(keys => {
+      const order = JSON.parse(localStorage.getItem('golden-hour-ride-ground') || '[]').filter(k => k !== COURSE && keys.includes(k)); order.push(COURSE);
+      while (order.length > 3) { const k = order.shift(); run('readwrite', s => s.delete(k)); }
+      localStorage.setItem('golden-hour-ride-ground', JSON.stringify(order));
+    }).catch(() => {}),
+  };
+})();
+const TKEY = real && !XMAS && !COURSE_INFO.vintage ? (() => { let hs = 0; for (let i = 0; i < real.h.length; i += 997) hs = (hs * 31 + Math.round(real.h[i] * 10)) | 0;
+  return [window.RIDE_BUILD, TS, TG, real.demMin, real.demMax, real.h.length, hs, (real.road || []).length, (real.osm && real.osm.buildings || []).length,
+    COURSE_INFO.quality || '', sunDir.toArray().map(v => v.toFixed(3)).join(',')].join('|'); })() : null;
+const tCache = TKEY ? await terrainCache.get(TKEY) : null; window.__groundCached = !!tCache;
 for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
-  const x = -TS / 2 + ix * TC, z = -TS / 2 + iz * TC, k = iz * TW + ix, h = terrainH(x, z);
-  H[k] = h; tPos.set([x, h, z], k * 3); tUv.set([x / 4, z / 4], k * 2);
+  const x = -TS / 2 + ix * TC, z = -TS / 2 + iz * TC, k = iz * TW + ix, h = tCache ? tCache.H[k] : terrainH(x, z);
+  H[k] = h; tPos[k * 3] = x; tPos[k * 3 + 1] = h; tPos[k * 3 + 2] = z; tUv[k * 2] = x / 4; tUv[k * 2 + 1] = z / 4;
 }
 const tIdx = new Uint32Array(TG * TG * 6);
 for (let iz = 0, q = 0; iz < TG; iz++) for (let ix = 0; ix < TG; ix++) {
@@ -537,7 +564,11 @@ tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
 tGeo.setAttribute('uv', new THREE.BufferAttribute(tUv, 2));
 tGeo.setIndex(new THREE.BufferAttribute(tIdx, 1));
 tGeo.computeVertexNormals();
-{
+if (tCache) {
+  tGeo.setAttribute('color', new THREE.BufferAttribute(tCache.col, 3));
+  tGeo.setAttribute('aMix', new THREE.BufferAttribute(tCache.mix, 2));
+  tGeo.setAttribute('aShade', new THREE.BufferAttribute(tCache.shade, 1));
+} else {
   const nrm = tGeo.attributes.normal.array, col = new THREE.Color();
   const LU_SOIL = new THREE.Color(1.1, 0.8, 0.55), LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
   const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
@@ -583,6 +614,7 @@ tGeo.computeVertexNormals();
     shade[k] = 1 - far * 0.58 * (1 - lit);
   }
   tGeo.setAttribute('aShade', new THREE.BufferAttribute(shade, 1));
+  if (TKEY) setTimeout(() => terrainCache.put({ key: TKEY, H, col: tCol, mix: tMix, shade }), 4000);
 }
 function speckleTex(size, base, spread, count) {
   const [c, g] = canvas2d(size, size);
@@ -1167,7 +1199,7 @@ grassMat.onBeforeCompile = s => {
 };
 const chunks = [];
 {
-  const PER = 40, COUNT = 7000, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
+  const PER = 40, COUNT = QL.grass, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const build = c0 => {
     const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
     for (let k = 0; k < COUNT; k++) {
@@ -1398,7 +1430,7 @@ if (XMAS) {
   smokeAt.forEach((p, k) => { for (let i = 0; i < PUFFS; i++) { sp.set(p, (k * PUFFS + i) * 3); ph[k * PUFFS + i] = rnd(); } });
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
   const smoke = new THREE.Points(sg, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, 2) / (2 * Math.tan(0.6)) }, uCol: { value: new V3(0.5, 0.52, 0.6) } },
+    transparent: true, depthWrite: false, uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)) }, uCol: { value: new V3(0.5, 0.52, 0.6) } },
     vertexShader: `uniform float uTime, uPx; attribute float aPh; varying float vA;
       void main(){
         float age = fract(uTime * 0.07 + aPh);
@@ -1638,7 +1670,7 @@ if (xl.p.length) {         // every Christmas light is one glowing point; bright
   g.setAttribute('position', new THREE.Float32BufferAttribute(xl.p, 3)); g.setAttribute('aCol', new THREE.Float32BufferAttribute(xl.c, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
   const lights = new THREE.Points(g, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, 2) / (2 * Math.tan(0.6)) } },
+    uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)) } },
     vertexShader: `uniform float uTime, uPx; attribute vec3 aCol; attribute float aPh; varying vec3 vCol;
       void main(){
         vec4 mv = viewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv;
@@ -2145,7 +2177,7 @@ if (real && real.osm.buildings.length) {
 
   const take = grp => { if (!grp) return null; scene.remove(grp); grp.traverse(o => { if (o.isInstancedMesh) { o.dispose(); if (o.geometry.attributes.aFac) o.geometry.dispose(); } }); return null; };
   const cull = grp => { grp.traverse(o => { if (o.isInstancedMesh) { o.frustumCulled = true; o.computeBoundingSphere(); } }); return grp; };
-  const FULL = 1000, FAR = 2100, HALF = BOX * 0.71;
+  const FULL = 1000, FAR = QL.far, HALF = BOX * 0.71;
   // how much of a square is wanted, seen from where the rider is and where he looks: 2 everything, 1 the houses, 0 nothing
   const want = (c, px, pz, tx, tz) => {
     const dx = c.cx - px, dz = c.cz - pz, d = Math.hypot(dx, dz) - HALF, ahead = dx * tx + dz * tz + HALF;
@@ -2267,7 +2299,7 @@ const uLid = { value: 0 }, uCloudLit = { value: new V3() }, uCloudDark = { value
 }
 
 /* ---------- smoke from the quarry workings on the scarp (real courses) ---------- */
-const uPx = { value: innerHeight * Math.min(devicePixelRatio, 2) / (2 * Math.tan(0.6)) };      // metres to pixels at 1 m
+const uPx = { value: innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)) };      // metres to pixels at 1 m
 if (real && real.quarry) {
   const [qx, qz] = real.quarry, cands = [], src = [];
   for (let n = 0; n < 400; n++) {
@@ -2514,7 +2546,7 @@ function drawHeadUnit(kmh, w) {
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.6, 3.5);
-composer.addPass(bloom);
+if (QL.bloom) composer.addPass(bloom);
 const rays = new ShaderPass({      // light shafts: smear the bright sky outward from the sun
   uniforms: { tDiffuse: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) }, uAmt: { value: 0 }, uThr: { value: hazeLum * 2.0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
@@ -2592,7 +2624,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
   lens.uniforms.uAspect.value = innerWidth / innerHeight;
-  uPx.value = innerHeight * Math.min(devicePixelRatio, 2) / (2 * Math.tan(0.6));
+  uPx.value = innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6));
 });
 
 /* ---------- input: keys, slider, smart trainer ---------- */
@@ -2695,7 +2727,19 @@ function simParams(gradePct) {
 }
 
 // about once a second, or sooner when the gradient has moved by more than 0.5 %
+// in a workout (st.erg set), the trainer holds that power instead: Set Target Power, every 2 s or when it changes
+const OP_POWER = 0x05;
+st.ergOn = () => !!bike.point && st.erg != null;
 async function sendGrade() {
+  if (st.erg != null && bike.point) {
+    const now = performance.now(), w = Math.round(st.erg);
+    if (bike.busy || (now - bike.at < 2000 && w === bike.ergSent)) return;
+    bike.busy = true; bike.at = now; const point = bike.point;
+    try { await point.writeValueWithResponse(Uint8Array.of(OP_POWER, w & 255, (w >> 8) & 255)); bike.ergSent = w; bike.fails = 0; }
+    catch (err) { if (bike.point === point && ++bike.fails >= 3) { bike.point = null; clearInterval(bike.timer); btLabel(); } }
+    bike.busy = false; return;
+  }
+  if (bike.ergSent != null) { bike.ergSent = null; bike.at = 0; }       // back from ERG: the gradient goes out straight away
   const now = performance.now(), g = Math.max(-20, Math.min(20, grade)) * (grade > 0 ? HILLS : HILLS * 0.5), wait = now - bike.at;
   if (!bike.point || bike.busy || wait < 250 || (wait < 1000 && Math.abs(g - bike.sent) <= 0.5)) return;
   bike.busy = true; bike.at = now;
@@ -2730,7 +2774,7 @@ async function useTrainer(dev) {
   const svc = await server.getPrimaryService('cycling_power');
   const ch = await svc.getCharacteristic('cycling_power_measurement');
   await ch.startNotifications();
-  ch.addEventListener('characteristicvaluechanged', e => { st.trainer = true; setTarget(e.target.value.getInt16(2, true)); });
+  ch.addEventListener('characteristicvaluechanged', e => { st.trainer = true; setTarget(e.target.value.getInt16(2, true)); if (st.powerData) st.powerData(e.target.value); });
   if (!watched.has(dev)) {
     watched.add(dev);
     dev.addEventListener('gattserverdisconnected', () => {
@@ -2809,13 +2853,14 @@ if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rej
   const draw = () => {
     const all = load().filter(r => r.t !== ride.t); if (st.dist >= MIN) all.push({ ...ride, m: Math.round(st.dist) });
     const today = new Date().toDateString(), sum = f => all.filter(f).reduce((a, r) => a + r.m, 0);
-    const rows = all.slice(-10).reverse().map(r => `<tr><td>${day(r.t)}</td><td class="muted">${(COURSES.find(c => c.id === r.c) || COURSES[0]).short}</td><td class="muted">${mins(r.s)}</td><td>${km(r.m)} km</td></tr>`).join('');
+    const rows = all.slice(-10).reverse().map(r => `<tr><td>${day(r.t)}</td><td class="muted">${(COURSES.find(c => c.id === r.c) || COURSES[0]).short}</td><td class="muted">${mins(r.s)}</td><td>${km(r.m)} km</td><td>${st.hasTrack && st.hasTrack(r.t) ? `<button class="fit" data-t="${r.t}" title="Download this ride as a .fit file for Strava or Garmin Connect">FIT</button>` : ''}</td></tr>`).join('');
     box.innerHTML = `<button id="logx" aria-label="Close the log">✕</button><h3>Ride log</h3><div class="tot"><div><b>${km(sum(r => new Date(r.t).toDateString() === today))}</b><span>km today</span></div>` +
       `<div><b>${km(sum(() => true))}</b><span>km in total</span></div><div><b>${all.length}</b><span>rides</span></div></div>` +
       (rows ? `<table>${rows}</table>` : `<div class="muted">Rides appear here after the first 100 m.</div>`) +
       (ok ? '' : `<div class="muted" style="margin-top:8px">This browser is not letting the page save, so the log will not be kept.</div>`) +
       (all.length ? `<button id="logclear">Clear log</button>` : '');
     $('logx').onclick = close;
+    for (const b of box.querySelectorAll('button.fit')) b.onclick = e => { e.stopPropagation(); st.exportFit(b.dataset.t); };
     const c = $('logclear'); if (c) c.onclick = () => { if (confirm('Delete the whole ride log from this browser?')) { try { localStorage.removeItem(KEY); } catch {} st.dist = 0; ride.s = 0; draw(); } };
   };
   const close = () => { box.hidden = true; btn.classList.remove('on'); };
@@ -2942,7 +2987,7 @@ const frameHooks = [];
   const ctx = { scene, camera, P, T, R, N, LEN, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
-  for (const name of ['radio', 'news', 'traffic', 'minimap']) {
+  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training']) {
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
@@ -2950,10 +2995,25 @@ const frameHooks = [];
 
 $('restart').addEventListener('click', () => { st.s = 0; });
 
+// detail level: kept in this browser, the page reloads with it and you ride on from the same spot
+{
+  const LBL = { low: 'Low', medium: 'Medium', high: 'High' }, btn = $('detail');
+  btn.textContent = 'Detail: ' + LBL[QUALITY];
+  const pick = q => {
+    if (q === QUALITY) return;
+    try { localStorage.setItem(QUALITY_KEY, q); } catch {}
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+      logT: st.logRide.t, secs: st.logRide.s }));
+    location.reload();
+  };
+  choiceMenu(btn, () => Object.keys(LBL).map(id => ({ id, label: LBL[id], on: id === QUALITY })), pick);
+  btn.addEventListener('click', () => pick({ low: 'medium', medium: 'high', high: 'low' }[QUALITY]));
+}
+
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
-  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
-    ['Trainer', ['bt', 'wt', 'hills']], ['Ride', ['skip', 'restart', 'logbtn', 'clean']]];
+  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive', 'detail']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
+    ['Trainer', ['bt', 'hrbtn', 'wt', 'hills', 'wobtn', 'ftp']], ['Ride', ['skip', 'restart', 'ghostbtn', 'logbtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
     const items = ids.map($).filter(Boolean); if (!items.length) continue;
@@ -3030,8 +3090,8 @@ function tick() {
   if (houseStream) houseStream(st.s, first);
   if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
     at(st.s, pose);
-    for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < 2900; for (const m of c.meshes) m.visible = v; }
-    for (const c of tChunks) { const far = Math.hypot(c.x - pose.p.x, c.z - pose.p.z) > 2000; c.fine.visible = !far; c.coarse.visible = far; }
+    for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < QL.trees; for (const m of c.meshes) m.visible = v; }
+    for (const c of tChunks) { const far = Math.hypot(c.x - pose.p.x, c.z - pose.p.z) > QL.fine; c.fine.visible = !far; c.coarse.visible = far; }
   }
   at(st.s, pose);
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
@@ -3071,8 +3131,8 @@ function tick() {
   let built = false;
   for (const c of chunks) {
     const d2 = c.c.distanceToSquared(camera.position);
-    if (d2 < 230 * 230) { if (!c.mesh && !built) { c.mesh = c.build(); built = true; } }
-    else if (c.mesh && d2 > 330 * 330) { scene.remove(c.mesh); c.mesh.dispose(); c.mesh = null; }
+    if (d2 < QL.grassR * QL.grassR) { if (!c.mesh && !built) { c.mesh = c.build(); built = true; } }
+    else if (c.mesh && d2 > (QL.grassR + 100) ** 2) { scene.remove(c.mesh); c.mesh.dispose(); c.mesh = null; }
   }
 
   sunNdc.copy(camera.position).addScaledVector(sunDir, 1000).project(camera);
