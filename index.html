@@ -124,6 +124,7 @@
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
   <button id="wxlive" title="Use the real weather where this course lies (Open-Meteo): sun, cloud, mist, rain or snow. Checked every 15 minutes">Live weather: off</button>
+  <button id="sunclock" title="Sun by the clock: the sun stands where it really is now (on the next start of the page). Off: the weather's own sun">Sun: weather</button>
   <button id="detail" title="Detail: low for phones and older laptops, high for a fast computer. Point at it to choose; the page reloads and you carry on where you are">Detail: high</button>
   <button id="bt">Connect trainer</button>
   <label id="wt" title="Your weight with the bike and kit: it decides how hard the climbs are and how fast you roll">Weight <input id="wval" type="number" min="40" max="200" step="1" inputmode="numeric"> kg</label>
@@ -197,6 +198,26 @@ const imgTex = (img, srgb) => {
   t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t;
 };
 
+/* ---------- cloud shadows: patches of shade drifting across everything the sun lights (houses, roads, trees, land).
+   Added to three's own light code, so every lit material has it; how dark, and whether at all, follows the weather. ---------- */
+const CLOUD_SH = { value: { x: 0, y: 0, z: 5, w: 2.2 } };          // time, strength, drift (m/s east, south)
+for (const k of ['standard', 'physical', 'lambert', 'phong']) THREE.ShaderLib[k].uniforms.uCloudSh = CLOUD_SH;
+THREE.ShaderChunk.lights_pars_begin += `
+uniform vec4 uCloudSh;
+float clH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float clN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(clH(i), clH(i + vec2(1, 0)), f.x), mix(clH(i + vec2(0, 1)), clH(i + vec2(1, 1)), f.x), f.y); }
+float cloudShadeAt(vec3 vp) {
+  if (uCloudSh.y < 0.001) return 1.;
+  vec3 wp = cameraPosition + transpose(mat3(viewMatrix)) * vp;
+  vec2 p = (wp.xz - uCloudSh.zw * uCloudSh.x) / 480.;
+  float n = clN(p) * 0.55 + clN(p * 2.13 + 7.1) * 0.3 + clN(p * 4.7 + 3.3) * 0.15;
+  return 1. - uCloudSh.y * smoothstep(0.52, 0.64, n);
+}`;
+// the sun is cut off in a cloud's shadow, and the light from the sky dims a little too
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin
+  .replace('vec3 geometryPosition = - vViewPosition;', 'vec3 geometryPosition = - vViewPosition;\nfloat cloudSh = cloudShadeAt( geometryPosition );')
+  .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= cloudSh;')
+  .replace('#if defined( RE_IndirectSpecular )', '#if defined( RE_IndirectDiffuse )\n\tirradiance *= mix( 1.0, cloudSh, 0.5 );\n#endif\n#if defined( RE_IndirectSpecular )');
 /* ---------- detail level: low, medium or high (Look menu), kept in this browser. Phones and tablets start on medium ---------- */
 const QUALITY_KEY = 'golden-hour-ride-quality';
 const QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
@@ -234,7 +255,23 @@ const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' &
 const WX_KEY = 'golden-hour-ride-weather';
 const WX_START = XMAS ? 'snow' : (new URLSearchParams(location.search).get('weather') || (() => { try { return localStorage.getItem(WX_KEY); } catch { return null; } })() || 'day');
 const LOW_SUN = XMAS || ['golden', 'mist', 'starry'].includes(WX_START);
-const SUN_ELEV = XMAS ? 4.5 : LOW_SUN ? 11 : 38, SUN_AZ = -24;
+// "Sun: by the clock" (Look menu): the sun stands where it really is now, worked out for the middle of Germany (it differs
+// by a degree or two across the country) and rounded to the quarter hour. At night or in the last minutes of dusk the
+// chosen weather's own sun is kept. It is set when the page loads, like the rest.
+const SUNCLOCK_KEY = 'golden-hour-ride-sunclock';
+const SUN_NOW = (() => {
+  let on = false; try { on = localStorage.getItem(SUNCLOCK_KEY) === '1'; } catch {}
+  if (!on || XMAS) return null;
+  const rad = Math.PI / 180, lat = 50 * rad, lon = 9.5, t = Math.round(Date.now() / 9e5) * 9e5;
+  const d = t / 864e5 + 2440587.5 - 2451545, g = (357.529 + 0.98560028 * d) * rad, qq = 280.459 + 0.98564736 * d;
+  const L = (qq + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad, e = (23.439 - 3.6e-7 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = ((18.697374558 + 24.06570982441908 * d) * 15 + lon) * rad - ra;
+  const elev = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H)) / rad;
+  const az = Math.atan2(-Math.cos(dec) * Math.sin(H), Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.cos(H) * Math.sin(lat)) / rad;   // from north, clockwise
+  return elev < 4 ? { night: true } : { elev: Math.min(64, elev), az: 180 - az };
+})();
+const SUN_ELEV = XMAS ? 4.5 : SUN_NOW && !SUN_NOW.night ? SUN_NOW.elev : LOW_SUN ? 11 : 38, SUN_AZ = SUN_NOW && !SUN_NOW.night ? SUN_NOW.az : -24;
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEV), THREE.MathUtils.degToRad(SUN_AZ));
 const sunFlat = new V3(sunDir.x, 0, sunDir.z).normalize();
 
@@ -300,7 +337,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 45 · 02.12. 14:13';
+  const BUILD = 'build 46 · 02.12. 14:54';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -1573,6 +1610,30 @@ if (XMAS) {
         else if (rnd() < 0.035) { spots.push([x, meshH(x, z), z, 0.55 + rnd() * 0.45]); g++; }
       }
     }
+    // gardens: beside and behind the houses of the villages a fruit tree, a birch or a big shrub here and there. Invented,
+    // as the map seldom has them, but only next to houses it does have, never on a house, a road, a path or a car park.
+    {
+      const occ = new Set(), ok = (x, z) => !occ.has((Math.floor(x / 3) + 8192) * 16384 + Math.floor(z / 3) + 8192);
+      for (const [x, z, w, d, a] of real.osm.buildings) {
+        const c = Math.cos(a), sn = Math.sin(a);
+        for (let u = -w / 2 - 1.5; u <= w / 2 + 1.5; u += 1.5) for (let v = -d / 2 - 1.5; v <= d / 2 + 1.5; v += 1.5)
+          occ.add((Math.floor((x + u * c - v * sn) / 3) + 8192) * 16384 + Math.floor((z + u * sn + v * c) / 3) + 8192);
+      }
+      let g = 0;
+      for (const [x, z, w, d, a, , , kind] of real.osm.buildings) {
+        if (g > 9000 || kind === 3 || kind === 5 || w * d > 450 || w * d < 40) continue;
+        const nr0 = nearRoad(x, z); if (!nr0 || nr0.d > 220) continue;
+        const k = rnd() < 0.45 ? 0 : rnd() < 0.7 ? 1 : 2;
+        for (let j = 0; j < k; j++) {
+          const t = rnd() * Math.PI * 2, r = Math.max(w, d) / 2 + 3 + rnd() * 6, gx = x + Math.cos(t) * r, gz = z + Math.sin(t) * r;
+          if (!ok(gx, gz) || (real.onPaved && real.onPaved(gx, gz))) continue;
+          const nr = nearRoad(gx, gz); if (nr && nr.d < halfW(nr.i) + 4.5) continue;
+          const sdr = nearSide(gx, gz); if (sdr && sdr.d < 3.5) continue;
+          const u = real.landuse(gx, gz); if (u === 2 || u === 5) continue;
+          spots.push([gx, meshH(gx, gz), gz, rnd() < 0.4 ? 0.32 + rnd() * 0.15 : 0.5 + rnd() * 0.3]); g++;
+        }
+      }
+    }
     // streams and rivers: the water, and the alders, willows and bushes along their banks (a stream through the fields
     // in this country nearly always has them)
     const W = real.osm.water || [];
@@ -1801,6 +1862,11 @@ if (real && real.osm.buildings.length) {
           sc *= 0.85 + 0.15 * step(0.5, fract(b.y * 28.));
           c = mix(c, sc, sh);
         }
+        // newer houses have roller shutters instead: the box over the window, and on some windows the shutter part way down
+        float roll = 0.;
+        if (win && !shopHere && shut == 0. && (style == 0. || style == 1.) && fh(vec3(seed, 31., 2.)) < 0.75) {
+          roll = fh(vec3(seed, face * 7. + bi, si + 17.)); roll = roll < 0.45 ? 0. : roll < 0.8 ? (roll - 0.45) * 1.6 : 1.;
+        }
         if (win) {
           float fr = rect(b, wl - vec2(0.03, 0.03), wh + vec2(0.03, 0.03), aa), gl = rect(b, wl, wh, aa);
           vec3 frame = style == 1. ? vec3(0.86, 0.84, 0.8) : vec3(0.93, 0.92, 0.89);
@@ -1808,6 +1874,13 @@ if (real && real.osm.buildings.length) {
           float bars = shopHere ? 0. : max(rect(b, vec2((wl.x + wh.x) / 2. - 0.012, wl.y), vec2((wl.x + wh.x) / 2. + 0.012, wh.y), aa), rect(b, vec2(wl.x, mix(wl.y, wh.y, 0.62) - 0.012), vec2(wh.x, mix(wl.y, wh.y, 0.62) + 0.012), aa));
           if (lit) { glass = shopHere ? vec3(1., 0.86, 0.62) : vec3(1., 0.72, 0.4) * (0.7 + 0.3 * fh(vec3(seed, bi, si + 9.))); facGlow = glass * gl * (1. - bars) * (shopHere ? 1.6 : 1.1) * smoothstep(0.2, 0.6, uWinLit); }
           c = mix(c, frame, fr); c = mix(c, mix(glass, frame, bars), gl);
+          if (shut == 0. && (style == 0. || style == 1.) && !shopHere && fh(vec3(seed, 31., 2.)) < 0.75) {
+            vec3 rc = fh(vec3(seed, 32., 2.)) < 0.6 ? vec3(0.74, 0.74, 0.72) : vec3(0.27, 0.28, 0.3);
+            float slat = 0.85 + 0.15 * step(0.5, fract(b.y * 40.));
+            float down = rect(b, vec2(wl.x, wh.y - (wh.y - wl.y) * roll), wh, aa) * step(0.01, roll);
+            c = mix(c, rc * slat, down);
+            c = mix(c, c * 0.92 + rc * 0.08, rect(b, vec2(wl.x - 0.03, wh.y + 0.03), vec2(wh.x + 0.03, wh.y + 0.08), aa));   // the shutter box
+          }
           // depth: the reveal throws a shadow across the top and one side of the glass, a sill below, a rain streak under it
           float rv = rect(b, wl, vec2(wh.x, wh.y), aa) * (1. - rect(b, wl + vec2(0.04, 0.), wh - vec2(0., 0.06), aa));
           c *= 1. - 0.45 * rv * (1. - bars);
@@ -1903,6 +1976,11 @@ if (real && real.osm.buildings.length) {
   ends.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, .5, -.5, 0, -.5, -.5, 1, 0,   .5, 0, -.5, .5, 0, .5, .5, 1, 0], 3));
   ends.computeVertexNormals();
   const spire = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0);
+  const solarMat = new THREE.MeshStandardMaterial({ map: (() => {          // solar panels: dark blue cells in a silver frame
+    const [cv, g] = canvas2d(128, 128); g.fillStyle = '#b8bcc2'; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { g.fillStyle = '#16213a'; g.fillRect(i * 32 + 1.5, j * 32 + 1.5, 29, 29); g.fillStyle = 'rgba(120,140,190,.18)'; g.fillRect(i * 32 + 2, j * 32 + 2, 29, 6); }
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t; })(),
+    roughness: 0.28, metalness: 0.35 });
   const endMat = new THREE.MeshStandardMaterial({ roughness: 0.95, side: THREE.DoubleSide }), tileMat = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
   // which face of a house looks onto the nearest road or side road (0 +x, 1 -x, 2 +z, 3 -z, as the shader numbers them),
   // and how far that road is
@@ -1925,15 +2003,16 @@ if (real && real.osm.buildings.length) {
     const add = (m, x, y, z, sx, sy, sz, colour) => { m.setMatrixAt(m.count, m4.compose(ps.set(x, y, z), q, sc.set(sx, sy, sz))); m.setColorAt(m.count++, col.set(colour).offsetHSL(0, 0, (rnd() - 0.5) * 0.05)); return m.count - 1; };
     const stone = inst(box, WALLS.stone);
     const churches = list.filter(b => b[7] === 3).length, fgeo = box.clone();
-    const facAttr = new THREE.InstancedBufferAttribute(new Float32Array((n + churches) * 4), 4), fac2Attr = new THREE.InstancedBufferAttribute(new Float32Array((n + churches) * 4), 4);
+    const facAttr = new THREE.InstancedBufferAttribute(new Float32Array((n * 3 + churches) * 4), 4), fac2Attr = new THREE.InstancedBufferAttribute(new Float32Array((n * 3 + churches) * 4), 4);
     fgeo.setAttribute('aFac', facAttr); fgeo.setAttribute('aFac2', fac2Attr);
-    const walls = inst(fgeo, facadeMat, n + churches);
+    const walls = inst(fgeo, facadeMat, n * 3 + churches);
     const wall = (x, y, z, w, hh, d, colour, plinth, storey, style, front, door, shut, shop) => {
       const i = add(walls, x, y, z, w, hh, d, colour);
       facAttr.array.set([plinth, storey, style, rnd() * 100], i * 4); fac2Attr.array.set([front, door, shut, shop], i * 4);
     };
-    const pitched = inst(hip, roofMat), flat = inst(box, roofMat), gables = inst(gable, tileMat), gableEnds = inst(ends, endMat), chimneys = inst(box, roofMat, n * 2);
+    const pitched = inst(hip, roofMat), flat = inst(box, roofMat), gables = inst(gable, tileMat, n * 3), gableEnds = inst(ends, endMat, n * 3), chimneys = inst(box, roofMat, n * 2);
     const spires = inst(spire, tileMat, Math.max(1, churches));
+    const solar = inst(box, solarMat, n), q2 = new THREE.Quaternion(), qx = new THREE.Quaternion(), xAxis = new V3(1, 0, 0);
     for (const b of list) {
       let [x, z, w, d, ang, h, roof, kind = 0, bcol = '', rcol = '', rshape = 0] = b;
       const c = Math.cos(ang), sn = Math.sin(ang);
@@ -2006,6 +2085,28 @@ if (real && real.osm.buildings.length) {
           const ox = (nk === 2 ? (k ? 0.3 : -0.3) : (rnd() - 0.5) * 0.6) * w, oz = (rnd() < 0.5 ? -1 : 1) * d * 0.12, ry = top + rh * (1 - Math.abs(oz) / (d / 2));
           add(chimneys, x + ox * c - oz * sn, ry - 0.6, z + ox * sn + oz * c, 0.6, 1.9, 0.6, pick(CHIMNEY));
         }
+        const home = (kind === 0 || kind === 1 || kind === 4) && style !== 6 && !real.alpine;
+        // dormers on one slope of the roof, now and then: a little wall with a window and its own small gable roof
+        if (home && d >= 8 && w >= 7 && rh > 2.6 && rnd() < 0.3) {
+          const side = rnd() < 0.5 ? 1 : -1, k = w > 12 && rnd() < 0.6 ? 2 : 1, dw = 1.9, dd = 1.6, dh = 1.45;
+          const vz = side * d * 0.2, ry = top + rh * (1 - (Math.abs(vz) + dd / 2) / (d / 2)) - 0.1;     // its front stands on the slope, its back runs into the roof
+          for (let j = 0; j < k; j++) {
+            const ux = k === 2 ? (j ? 0.22 : -0.22) * w : (rnd() - 0.5) * 0.3 * w, px = x + ux * c - vz * sn, pz = z + ux * sn + vz * c;
+            wall(px, ry, pz, dw, dh, dd, colour, 0, dh, 0, side > 0 ? 2 : 3, 0, 0, 0);
+            q2.copy(q); q.multiply(qx.setFromAxisAngle(up, Math.PI / 2));
+            add(gables, px, ry + dh - 0.1, pz, dd + 0.5, 0.75, dw + 0.4, roofCol);
+            q.copy(q2);
+          }
+        }
+        // solar panels on the other slope, on about one house in seven
+        if (home && d >= 7 && w >= 6 && rnd() < 0.15) {
+          const side = rnd() < 0.5 ? 1 : -1, half = d / 2, slopeL = Math.hypot(half, rh), tilt = Math.atan2(rh, half);
+          const vz = side * half * 0.5, ry = top + rh * 0.5 + 0.12, pw = Math.min(w - 2.2, 4 + rnd() * (w - 6)), pd = slopeL * (0.45 + rnd() * 0.2);
+          const ux = (rnd() - 0.5) * (w - pw - 1.5);
+          q2.copy(q); q.multiply(qx.setFromAxisAngle(xAxis, side * tilt));
+          add(solar, x + ux * c - vz * sn, ry, z + ux * sn + vz * c, pw, 0.05, pd, '#ffffff');
+          q.copy(q2);
+        }
       }
       if (kind === 3) {                     // a church tower at one end, with a spire
         const ts = Math.max(3, Math.min(7, d * 0.6, w * 0.3)), th = Math.min(45, h + Math.min(12, d / 2 * pitch) + 6 + w * 0.25), off = w / 2 - ts / 2;
@@ -2068,6 +2169,35 @@ if (real && real.osm.buildings.length) {
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
   const hedgeMat = new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), stoneWallMat = new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 });
   seasonal.hedge = { material: hedgeMat };
+  // front gardens: on about one house in three by the road a low hedge along the pavement, with a gap for the path and
+  // the drive (invented, beside houses the map has)
+  {
+    const hm = new THREE.InstancedMesh(box, hedgeMat, 1200); hm.count = 0;
+    const m4h = new THREE.Matrix4(), qh = new THREE.Quaternion(), sh = new V3(), ph = new V3();
+    for (const [x, z, w, d, , , , kind] of B) {
+      if (hm.count >= 1190 || (kind !== 0 && kind !== 4) || w * d > 320 || rnd() > 0.35) continue;
+      const nr = nearRoad(x, z); if (!nr || nr.d > 30) continue;
+      const i = nr.i, sd = ((x - P[i].x) * R[i].x + (z - P[i].z) * R[i].z) > 0 ? 1 : -1;
+      if (onBridge[i] || !(meta(i) & 8)) continue;                                // only in the villages
+      const edge = halfW(i) + (meta(i) & (sd > 0 ? 4 : 2) ? 2.4 : 1.1) + 0.45;
+      if (nr.d - Math.min(w, d) / 2 - edge < 2.6) continue;                       // no room between the pavement and the house
+      const tl = Math.hypot(T[i].x, T[i].z) || 1, tx = T[i].x / tl, tz = T[i].z / tl, along = (x - P[i].x) * tx + (z - P[i].z) * tz;
+      for (const half of [-1, 1]) {
+        if (rnd() < 0.25) continue;
+        const L = 2.5 + rnd() * 3.5, sft = along + half * (L / 2 + 1.6);
+        const hx = P[i].x + R[i].x * sd * edge + tx * sft, hz = P[i].z + R[i].z * sd * edge + tz * sft;
+        let clear = true;
+        for (const f of [-0.5, 0, 0.5]) {
+          const ex = hx + tx * L * f, ez = hz + tz * L * f, sdd = nearSide(ex, ez), rr = nearRoad(ex, ez);
+          if ((sdd && sdd.d < 2.5) || (real.onPaved && real.onPaved(ex, ez)) || (rr && rr.d < halfW(rr.i) + 1.2)) clear = false;
+        }
+        if (!clear) continue;
+        qh.setFromAxisAngle(up, Math.atan2(tx, tz));
+        hm.setMatrixAt(hm.count++, m4h.compose(ph.set(hx, meshH(hx, hz) - 0.15, hz), qh, sh.set(0.6 + rnd() * 0.2, 0.95 + rnd() * 0.45, L)));
+      }
+    }
+    hm.castShadow = hm.receiveShadow = true; hm.frustumCulled = false; scene.add(hm);
+  }
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 }), postMat = new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.5 });
   const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
   fg.fillRect(0, 0, 4, 32); fg.fillRect(30, 4, 4, 28); fg.fillRect(60, 0, 4, 32); fg.fillRect(0, 7, 64, 3); fg.fillRect(0, 17, 64, 3);
@@ -2433,6 +2563,8 @@ const WEATHER = {
 WEATHER.snow = { sun: 5, sunCol: [1, 0.64, 0.46], hemi: 2.5, fog: 0.0015, fogCol: [hz[0] * 0.8, hz[1] * 0.86, hz[2] * 1.05], dome: 0.4, domeH: hz, domeZ: grey(0.26, 0.33, 0.62),
                  cloud: 0.8, cLit: grey(1.7, 1.2, 1.05), cDark: grey(0.34, 0.4, 0.62), mote: 0, rays: 0.8, rain: 0, rough: 0.5, tint: 0.62, ground: 1, paint: 0, expo: 0.38, snow: 1 };
 for (const k in WEATHER) WEATHER[k].snow ??= 0;
+// how dark the shadows of passing clouds are: some on a fair day and in the evening, none under a closed sky or at night
+for (const k in WEATHER) WEATHER[k].cshade = { day: 0.8, golden: 0.55, snow: 0.3 }[k] || 0;
 // how many windows are lit: a few in the golden hour, most under the stars
 for (const [k, v] of Object.entries({ golden: 0.4, overcast: 0.3, rain: 0.55, mist: 0.5, starry: 1, snow: 0.6 })) if (WEATHER[k]) WEATHER[k].lit ??= v;
 for (const k in WEATHER) WEATHER[k].lit ??= 0.3;
@@ -2462,6 +2594,7 @@ function stepWeather(dt) {
     if (Array.isArray(a)) for (let i = 0; i < a.length; i++) a[i] += (b[i] - a[i]) * k;
     else wx[key] += (b - a) * (key === 'dome' ? Math.min(1, dt * (SCENERY !== null ? 0.25 : 4)) : k);      // the cloud lid closes fast, so the sun doesn't linger
   }
+  CLOUD_SH.value.y = wx.cshade; CLOUD_SH.value.x = uTime.value % 20000;
   sun.intensity = wx.sun; sun.color.setRGB(wx.sunCol[0], wx.sunCol[1], wx.sunCol[2], THREE.SRGBColorSpace);
   hemi.intensity = wx.hemi;
   scene.fog.density = wx.fog; scene.fog.color.fromArray(wx.fogCol);
@@ -2636,7 +2769,7 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
-window.ride = st; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
+window.ride = st; st.cloudSh = CLOUD_SH; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
@@ -2987,7 +3120,7 @@ const frameHooks = [];
   const ctx = { scene, camera, P, T, R, N, LEN, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
-  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training']) {
+  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'parked']) {
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
@@ -2995,6 +3128,17 @@ const frameHooks = [];
 
 $('restart').addEventListener('click', () => { st.s = 0; });
 
+// sun by the clock: kept in this browser, the page reloads with it
+{
+  const btn = $('sunclock');
+  btn.textContent = SUN_NOW ? (SUN_NOW.night ? 'Sun: by the clock (night)' : `Sun: by the clock (${Math.round(SUN_ELEV)}°)`) : 'Sun: weather';
+  btn.addEventListener('click', () => {
+    try { localStorage.setItem(SUNCLOCK_KEY, SUN_NOW ? '0' : '1'); } catch {}
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+      logT: st.logRide.t, secs: st.logRide.s }));
+    location.reload();
+  });
+}
 // detail level: kept in this browser, the page reloads with it and you ride on from the same spot
 {
   const LBL = { low: 'Low', medium: 'Medium', high: 'High' }, btn = $('detail');
@@ -3012,7 +3156,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
 
 /* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
 {
-  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive', 'detail']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
+  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive', 'sunclock', 'detail']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
     ['Trainer', ['bt', 'hrbtn', 'wt', 'hills', 'wobtn', 'ftp']], ['Ride', ['skip', 'restart', 'ghostbtn', 'logbtn', 'clean']]];
   const all = [];
   for (const [name, ids] of GROUPS) {
