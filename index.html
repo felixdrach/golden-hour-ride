@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 57 · 02.12. 19:44';
+  const BUILD = 'build 58 · 02.12. 20:06';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -671,16 +671,23 @@ const TKEY = real && !XMAS && !COURSE_INFO.vintage ? (() => { let hs = 0; for (l
   return ['tiles1', window.RIDE_BUILD, tileList.length, real.demMin, real.demMax, real.h.length, hs, (real.road || []).length, (real.osm && real.osm.buildings || []).length,
     COURSE_INFO.quality || '', (real.banks || '').length, sunDir.toArray().map(v => v.toFixed(3)).join(',')].join('|'); })() : null;
 const tCache = TKEY ? await terrainCache.get(TKEY) : null; window.__groundCached = !!tCache;
-tileList.forEach((t, n) => {
-  if (tCache && tCache.t && tCache.t[n]) { t.H = tCache.t[n].H; return; }
-  t.H = new Float32Array(TV * TV);
-  for (let iz = 0; iz < TV; iz++) for (let ix = 0; ix < TV; ix++) t.H[iz * TV + ix] = terrainH(t.x0 + ix * TCELL, t.z0 + iz * TCELL);
-});
+// Built all at once for the invented valley and the old Leckhampton course; on a real course a tile's heights are worked
+// out when first asked for, and its ground (and trees) built as the rider comes near (tileStream, below)
+const EAGER = !real || !!COURSE_INFO.vintage || XMAS;
+tileList.forEach((t, n) => { t.n = n; });
+function ensureH(t) {
+  if (t.H) return t.H;
+  if (tCache && tCache.t && tCache.t[t.n]) return (t.H = tCache.t[t.n].H);
+  const H = t.H = new Float32Array(TV * TV);
+  for (let iz = 0; iz < TV; iz++) for (let ix = 0; ix < TV; ix++) H[iz * TV + ix] = terrainH(t.x0 + ix * TCELL, t.z0 + iz * TCELL);
+  return H;
+}
+if (EAGER) tileList.forEach(ensureH);
 // Exact height of the drawn coarse ground (so grass and trees sit on it, not near it); off the tiles, the survey itself
 function meshCoarse(x, z) {
   const t = tileAt(x, z); if (!t) return real ? demH(x, z) : baseH(x, z);
   const fx = (x - t.x0) / TCELL, fz = (z - t.z0) / TCELL, ix = Math.min(TN - 1, Math.max(0, Math.floor(fx))), iz = Math.min(TN - 1, Math.max(0, Math.floor(fz)));
-  const u = fx - ix, v = fz - iz, H = t.H, a = H[iz * TV + ix], b = H[(iz + 1) * TV + ix], c = H[(iz + 1) * TV + ix + 1], d = H[iz * TV + ix + 1];
+  const u = fx - ix, v = fz - iz, H = t.H || ensureH(t), a = H[iz * TV + ix], b = H[(iz + 1) * TV + ix], c = H[(iz + 1) * TV + ix + 1], d = H[iz * TV + ix + 1];
   return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v);
 }
 // the height of the ground as drawn: the coarse grid, or beside the road the 1 m banks (set up below, with the road widths)
@@ -688,64 +695,77 @@ let stripAt = null;
 function meshH(x, z) { const c = meshCoarse(x, z); if (!stripAt) return c; const s = stripAt(x, z, c); return s === null ? c : s; }
 // the ground's colour, rock and snow, and baked shade at a point: from the nearest grid point of its tile
 function tileAttr(x, z) {
-  const t = tileAt(x, z); if (!t || !t.col) return null;
+  const t = tileAt(x, z); if (!t) return null;
+  if (!t.col) {                              // not built yet: the colour of this one point, with no baked shade
+    const h = meshCoarse(x, z), nx = meshCoarse(x - TCELL, z) - meshCoarse(x + TCELL, z), nz = meshCoarse(x, z - TCELL) - meshCoarse(x, z + TCELL), o = groundColour(x, z, h, 2 * TCELL / Math.hypot(nx, 2 * TCELL, nz), [0, 0, 0, 0, 0]);
+    return { t: { col: [o[0], o[1], o[2]], mix: [o[3], o[4]], shade: [1], pos: [x, h, z] }, k: 0 };
+  }
   const k = Math.min(TN, Math.max(0, Math.round((z - t.z0) / TCELL))) * TV + Math.min(TN, Math.max(0, Math.round((x - t.x0) / TCELL)));
   return { t, k };
 }
-{
-  let HMAX = -1e9; for (const t of tileList) for (let k = 0; k < t.H.length; k++) if (t.H[k] > HMAX) HMAX = t.H[k];
+// the ground's colour at a point (grass, the land use, rock and snow), without the baked shade
+const HMAX = EAGER ? Math.max(...tileList.map(t => Math.max(...ensureH(t)))) : Math.max(real.demMax || 0, ...(real.tiles || []).map(t => t[3])) + 30;
+const groundColour = (() => {
   const col = new THREE.Color();
   const LU_SOIL = new THREE.Color(1.1, 0.8, 0.55), LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
   const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1);
-  tileList.forEach((t, n) => {
-    const c0 = tCache && tCache.t && tCache.t[n];
-    const pos = new Float32Array(TV * TV * 3), uv = new Float32Array(TV * TV * 2), nrm = new Float32Array(TV * TV * 3);
-    for (let iz = 0; iz < TV; iz++) for (let ix = 0; ix < TV; ix++) {
-      const k = iz * TV + ix, x = t.x0 + ix * TCELL, z = t.z0 + iz * TCELL;
-      pos[k * 3] = x; pos[k * 3 + 1] = t.H[k]; pos[k * 3 + 2] = z; uv[k * 2] = x / 4; uv[k * 2 + 1] = z / 4;
-      // the normal from the heights round it, across the tile's edges too, so neighbouring tiles light alike
-      const nx = meshCoarse(x - TCELL, z) - meshCoarse(x + TCELL, z), nz = meshCoarse(x, z - TCELL) - meshCoarse(x, z + TCELL), l = Math.hypot(nx, 2 * TCELL, nz);
-      nrm[k * 3] = nx / l; nrm[k * 3 + 1] = 2 * TCELL / l; nrm[k * 3 + 2] = nz / l;
+  return (x, z, h, ny, out) => {          // out: [r, g, b, rock, snow]
+    // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
+    const AL = real && real.alpine, rk = AL ? Math.min(1, smooth(0.8, 0.6, ny) * smooth(1300, 1800, h) + smooth(2200, 2600, h) * 0.7) : real ? 0 : smooth(0.86, 0.66, ny),
+      sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : AL ? smooth(2500, 2900, h) * smooth(0.45, 0.7, ny) : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
+    col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
+    { const m = fbm(x / 90 + 21, z / 90 + 4, 3); col.multiplyScalar(0.86 + m * 0.3); }      // lusher and thinner patches of grass
+    if (real && real.lu && !XMAS) {                          // what the map says grows here
+      const u = real.landuse(x, z), v = fbm(x / 140 + 7, z / 140, 2);
+      if (u === 2) { if (v < 0.42) col.lerp(LU_SOIL, 0.75); else col.lerp(v > 0.56 ? LU_CROP : LU_STUBBLE, 0.55); }   // fields: bare earth, green crop or pale stubble, parcel by parcel
+      else if (u === 3) col.lerp(LU_MEADOW, 0.35);
+      else if (u === 4) col.lerp(LU_MEADOW, 0.2);
+      else if (u === 5) col.lerp(LU_VINE, 0.45);
+      else if (u === 6) col.lerp(LU_LAWN, 0.4);
+      else if (u === 7) col.lerp(LU_SCRUB, 0.5);
     }
-    t.pos = pos; t.uv = uv; t.nrm = nrm;
-    if (c0) { t.col = c0.col; t.mix = c0.mix; t.shade = c0.shade; return; }
-    t.col = new Float32Array(TV * TV * 3); t.mix = new Float32Array(TV * TV * 2); t.shade = new Float32Array(TV * TV);
-    for (let k = 0; k < TV * TV; k++) {
-      const x = pos[k * 3], h = pos[k * 3 + 1], z = pos[k * 3 + 2], ny = nrm[k * 3 + 1];
-      // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
-      const AL = real && real.alpine, rk = AL ? Math.min(1, smooth(0.8, 0.6, ny) * smooth(1300, 1800, h) + smooth(2200, 2600, h) * 0.7) : real ? 0 : smooth(0.86, 0.66, ny),
-        sn = XMAS ? smooth(0.42, 0.72, ny) * 1.25 : AL ? smooth(2500, 2900, h) * smooth(0.45, 0.7, ny) : real ? 0 : smooth(330, 430, h) * smooth(0.5, 0.75, ny);
-      col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)));
-      { const m = fbm(x / 90 + 21, z / 90 + 4, 3); col.multiplyScalar(0.86 + m * 0.3); }      // lusher and thinner patches of grass
-      if (real && real.lu && !XMAS) {                          // what the map says grows here
-        const u = real.landuse(x, z), v = fbm(x / 140 + 7, z / 140, 2);
-        if (u === 2) { if (v < 0.42) col.lerp(LU_SOIL, 0.75); else col.lerp(v > 0.56 ? LU_CROP : LU_STUBBLE, 0.55); }   // fields: bare earth, green crop or pale stubble, parcel by parcel
-        else if (u === 3) col.lerp(LU_MEADOW, 0.35);
-        else if (u === 4) col.lerp(LU_MEADOW, 0.2);
-        else if (u === 5) col.lerp(LU_VINE, 0.45);
-        else if (u === 6) col.lerp(LU_LAWN, 0.4);
-        else if (u === 7) col.lerp(LU_SCRUB, 0.5);
-      }
-      col.lerp(white, rk);   // tint the grass, leave rock alone
-      if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
-      // relief that reads from far away: gullies darker, crests lighter, and ridges casting long shadows across distant slopes
-      const around = meshCoarse(x - TCELL, z) + meshCoarse(x + TCELL, z) + meshCoarse(x, z - TCELL) + meshCoarse(x, z + TCELL);
-      const cav = Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
-      t.col[k * 3] = col.r * cav; t.col[k * 3 + 1] = col.g * cav; t.col[k * 3 + 2] = col.b * cav; t.mix[k * 2] = rk; t.mix[k * 2 + 1] = sn;
-      let lit = 1, far = smooth(450, 650, Math.hypot(x, z));
-      if (real) { const nr = nearRoad(x, z); far = smooth(120, 220, nr ? nr.d : 999); }       // on a real course the road goes everywhere: bake wherever the live shadows can't reach
-      if (far > 0) for (let s2 = 20; s2 < 1400; s2 += 22) {          // walk toward the sun; does a ridge get in the way?
-        if (h + 3 + sunDir.y * s2 > HMAX) break;                     // the ray is above the highest ground: nothing further can block it
-        const px = x + sunDir.x * s2, pz = z + sunDir.z * s2;
-        if (!tileAt(px, pz)) break;
-        lit = Math.min(lit, (h + 3 + sunDir.y * s2 - meshCoarse(px, pz)) / s2 * 10);
-        if (lit <= 0) { lit = 0; break; }
-      }
-      t.shade[k] = 1 - far * 0.58 * (1 - lit);
+    col.lerp(white, rk);   // tint the grass, leave rock alone
+    if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
+    out[0] = col.r; out[1] = col.g; out[2] = col.b; out[3] = rk; out[4] = sn; return out;
+  };
+})();
+// a tile's ground: positions, normals, colours, rock and snow, and the baked shade
+function tileGround(t) {
+  if (t.col) return t;
+  const H = ensureH(t), pos = new Float32Array(TV * TV * 3), uv = new Float32Array(TV * TV * 2), nrm = new Float32Array(TV * TV * 3);
+  for (let iz = 0; iz < TV; iz++) for (let ix = 0; ix < TV; ix++) {
+    const k = iz * TV + ix, x = t.x0 + ix * TCELL, z = t.z0 + iz * TCELL;
+    pos[k * 3] = x; pos[k * 3 + 1] = H[k]; pos[k * 3 + 2] = z; uv[k * 2] = x / 4; uv[k * 2 + 1] = z / 4;
+    // the normal from the heights round it, across the tile's edges too, so neighbouring tiles light alike
+    const nx = meshCoarse(x - TCELL, z) - meshCoarse(x + TCELL, z), nz = meshCoarse(x, z - TCELL) - meshCoarse(x, z + TCELL), l = Math.hypot(nx, 2 * TCELL, nz);
+    nrm[k * 3] = nx / l; nrm[k * 3 + 1] = 2 * TCELL / l; nrm[k * 3 + 2] = nz / l;
+  }
+  t.pos = pos; t.uv = uv; t.nrm = nrm;
+  const c0 = tCache && tCache.t && tCache.t[t.n];
+  if (c0) { t.col = c0.col; t.mix = c0.mix; t.shade = c0.shade; return t; }
+  const colA = new Float32Array(TV * TV * 3), mixA = new Float32Array(TV * TV * 2), shade = new Float32Array(TV * TV), o = [0, 0, 0, 0, 0];
+  for (let k = 0; k < TV * TV; k++) {
+    const x = pos[k * 3], h = pos[k * 3 + 1], z = pos[k * 3 + 2];
+    groundColour(x, z, h, nrm[k * 3 + 1], o);
+    // relief that reads from far away: gullies darker, crests lighter, and ridges casting long shadows across distant slopes
+    const around = meshCoarse(x - TCELL, z) + meshCoarse(x + TCELL, z) + meshCoarse(x, z - TCELL) + meshCoarse(x, z + TCELL);
+    const cav = Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
+    colA[k * 3] = o[0] * cav; colA[k * 3 + 1] = o[1] * cav; colA[k * 3 + 2] = o[2] * cav; mixA[k * 2] = o[3]; mixA[k * 2 + 1] = o[4];
+    let lit = 1, far = smooth(450, 650, Math.hypot(x, z));
+    if (real) { const nr = nearRoad(x, z); far = smooth(120, 220, nr ? nr.d : 999); }       // on a real course the road goes everywhere: bake wherever the live shadows can't reach
+    if (far > 0) for (let s2 = 20; s2 < 1400; s2 += 22) {          // walk toward the sun; does a ridge get in the way?
+      if (h + 3 + sunDir.y * s2 > HMAX) break;                     // the ray is above the highest ground: nothing further can block it
+      const px = x + sunDir.x * s2, pz = z + sunDir.z * s2;
+      if (!tileAt(px, pz)) break;
+      lit = Math.min(lit, (h + 3 + sunDir.y * s2 - meshCoarse(px, pz)) / s2 * 10);
+      if (lit <= 0) { lit = 0; break; }
     }
-  });
-  if (TKEY && !tCache) setTimeout(() => terrainCache.put({ key: TKEY, t: tileList.map(t => ({ H: t.H, col: t.col, mix: t.mix, shade: t.shade })) }), 4000);
+    shade[k] = 1 - far * 0.58 * (1 - lit);
+  }
+  t.col = colA; t.mix = mixA; t.shade = shade;
+  return t;
 }
+if (EAGER) { tileList.forEach(tileGround); if (TKEY && !tCache) setTimeout(() => terrainCache.put({ key: TKEY, t: tileList.map(t => ({ H: t.H, col: t.col, mix: t.mix, shade: t.shade })) }), 4000); }
 function speckleTex(size, base, spread, count) {
   const [c, g] = canvas2d(size, size);
   g.fillStyle = `rgb(${base},${base},${base})`; g.fillRect(0, 0, size, size);
@@ -760,6 +780,7 @@ function speckleTex(size, base, spread, count) {
 /* ---------- seasons: spring, summer, autumn, winter (see setSeason below); these are shared by the materials ---------- */
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
+let treesFor = () => {}, treesDrop = () => {};
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -782,21 +803,32 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
 // triangles). It casts no shadow: its own shading is worked out once above, and drawing all of it a second time into the
 // shadow map every frame was the heaviest thing the ride did.
 const terrain = new THREE.Group(), tChunks = [];
-{
+const tileMesh = (() => {
   const idxOf = step => { const idx = []; for (let iz = 0; iz < TN; iz += step) for (let ix = 0; ix < TN; ix += step) { const a = iz * TV + ix, b = (iz + step) * TV + ix; idx.push(a, b, a + step, b, b + step, a + step); } return idx; };
-  const I1 = idxOf(1), I2 = idxOf(2);
-  for (const t of tileList) {
-    const g0 = new THREE.BufferGeometry();
-    g0.setAttribute('position', new THREE.BufferAttribute(t.pos, 3)); g0.setAttribute('uv', new THREE.BufferAttribute(t.uv, 2)); g0.setAttribute('normal', new THREE.BufferAttribute(t.nrm, 3));
-    g0.setAttribute('color', new THREE.BufferAttribute(t.col, 3)); g0.setAttribute('aMix', new THREE.BufferAttribute(t.mix, 2)); g0.setAttribute('aShade', new THREE.BufferAttribute(t.shade, 1));
-    let lo = 1e9, hi = -1e9; for (let k = 0; k < t.H.length; k++) { lo = Math.min(lo, t.H[k]); hi = Math.max(hi, t.H[k]); }
-    const box = new THREE.Box3(new V3(t.x0, lo, t.z0), new V3(t.x0 + TILE, hi, t.z0 + TILE)), sph = box.getBoundingSphere(new THREE.Sphere());
-    const mk = idx => { const g = new THREE.BufferGeometry(); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]); g.setIndex(idx); g.boundingBox = box; g.boundingSphere = sph; const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = true; terrain.add(m); return m; };
-    const fine = mk(I1), coarse = mk(I2); coarse.visible = false;
-    t.attr = g0.attributes;
-    tChunks.push({ x: t.x0 + TILE / 2, z: t.z0 + TILE / 2, fine, coarse });
-  }
-}
+  const I1 = new THREE.BufferAttribute(Uint32Array.from(idxOf(1)), 1), I2 = new THREE.BufferAttribute(Uint32Array.from(idxOf(2)), 1);
+  return {
+    build(t) {
+      if (t.chunk) return;
+      tileGround(t);
+      const g0 = new THREE.BufferGeometry();
+      g0.setAttribute('position', new THREE.BufferAttribute(t.pos, 3)); g0.setAttribute('uv', new THREE.BufferAttribute(t.uv, 2)); g0.setAttribute('normal', new THREE.BufferAttribute(t.nrm, 3));
+      g0.setAttribute('color', new THREE.BufferAttribute(t.col, 3)); g0.setAttribute('aMix', new THREE.BufferAttribute(t.mix, 2)); g0.setAttribute('aShade', new THREE.BufferAttribute(t.shade, 1));
+      let lo = 1e9, hi = -1e9; for (let k = 0; k < t.H.length; k++) { lo = Math.min(lo, t.H[k]); hi = Math.max(hi, t.H[k]); }
+      const box = new THREE.Box3(new V3(t.x0, lo, t.z0), new V3(t.x0 + TILE, hi, t.z0 + TILE)), sph = box.getBoundingSphere(new THREE.Sphere());
+      const mk = idx => { const g = new THREE.BufferGeometry(); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]); g.setIndex(idx); g.boundingBox = box; g.boundingSphere = sph; const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = true; terrain.add(m); return m; };
+      const fine = mk(I1), coarse = mk(I2); coarse.visible = false;
+      t.attr = g0.attributes;
+      t.chunk = { x: t.x0 + TILE / 2, z: t.z0 + TILE / 2, fine, coarse }; tChunks.push(t.chunk);
+    },
+    drop(t) {                                 // taken down when far behind: its heights stay, the rest is built again if needed
+      if (!t.chunk) return;
+      for (const m of [t.chunk.fine, t.chunk.coarse]) { terrain.remove(m); m.geometry.dispose(); }
+      tChunks.splice(tChunks.indexOf(t.chunk), 1); t.chunk = null; t.attr = null;
+      if (!EAGER) { t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null; }
+    },
+  };
+})();
+if (EAGER) tileList.forEach(t => tileMesh.build(t));
 scene.add(terrain);
 
 /* ---------- road ---------- */
@@ -1950,65 +1982,31 @@ if (XMAS) {
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
   };
   const trunkGeo = real ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
-  const spots = [];
+  // Trees are laid out tile by tile (1 km), when the tile is built near the rider, and taken down again with it. The same
+  // tile always gets the same trees.
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
+  const tk2 = (x, z) => tkey(Math.floor(x / TILE), Math.floor(z / TILE)), put = (m, k, v) => (m.get(k) || m.set(k, []).get(k)).push(v);
+  const treesB = new Map(), houseB = new Map(), bankB = new Map(), pathB = new Map();
+  const occ = new Set(), okG = (x, z) => !occ.has((Math.floor(x / 3) + 8192) * 16384 + Math.floor(z / 3) + 8192);
   if (real) {
     for (const [bx, bz, w] of real.osm.buildings) for (let dx = -w / 2 - 4; dx <= w / 2 + 4; dx += 10) for (let dz = -w / 2 - 4; dz <= w / 2 + 4; dz += 10) built.add(cellKey(bx + dx, bz + dz));
-    for (const [x, z] of real.osm.trees) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
-    // orchards (Streuobstwiesen) and scrub as the map draws them: fruit trees in loose rows about 10 m apart, low bushes
-    if (real.lu) {
-      let n = 0;
-      for (const pass of [0, 1]) for (const t of tileList) for (let z = t.z0 + 5; z < t.z0 + TILE && n < 60000; z += 10) for (let x = t.x0 + 5; x < t.x0 + TILE && n < 60000; x += 10) {   // first what lies by the road, then the rest
-        const u = real.landuse(x, z); if (u !== 4 && u !== 7) continue;
-        const jx = x + (rnd() - 0.5) * 4, jz = z + (rnd() - 0.5) * 4, nr = nearRoad(jx, jz);
-        const close = nr && nr.d < 60;
-        if (pass === 0 ? !close : close) continue;
-        if ((nr && nr.d < 8) || built.has(cellKey(jx, jz))) continue;
-        const sd = nearSide(jx, jz); if (sd && sd.d < 3) continue;
-        if (u === 4) { if (rnd() < 0.15) continue; spots.push([jx, meshH(jx, jz), jz, 0.55]); n++; }
-        else {                       // scrub is a thicket: near the road a bush every 3 to 4 m, now and then a young tree above it
-          const dense = close ? 2 : 1;          // (sparser than it was: a mapped strip of scrub is mostly low bushes with open grass between)
-          for (let k = 0; k < dense; k++) { if (rnd() < 0.35) continue; const bx = jx + (rnd() - 0.5) * 10, bz = jz + (rnd() - 0.5) * 10; spots.push([bx, meshH(bx, bz), bz, rnd() < 0.08 ? 0.7 + rnd() * 0.35 : 0.3 + rnd() * 0.22]); n++; }
-        }
-      }
+    for (const [x, z, w, d, a] of real.osm.buildings) {
+      const c = Math.cos(a), sn = Math.sin(a);
+      for (let u = -w / 2 - 1.5; u <= w / 2 + 1.5; u += 1.5) for (let v = -d / 2 - 1.5; v <= d / 2 + 1.5; v += 1.5)
+        occ.add((Math.floor((x + u * c - v * sn) / 3) + 8192) * 16384 + Math.floor((z + u * sn + v * c) / 3) + 8192);
     }
-    // right beside the road, finer than the 10 m grid above: thickets on the banks (a narrow strip of scrub is common there)
-    // and trees in the gardens and parks along the street, now and then, never on a house or a path
-    {
-      let g = 0;
-      for (let i = 0; i < N && g < 30000; i += 3) for (const sd of [-1, 1]) for (let off = 6; off < 45; off += 3) {
-        const x = P[i].x + R[i].x * sd * off + (rnd() - 0.5) * 2.5, z = P[i].z + R[i].z * sd * off + (rnd() - 0.5) * 2.5, u = real.landuse(x, z);
-        if (u !== 7 && u !== 6) continue;
-        const nr = nearRoad(x, z); if (!nr || nr.d < 5.5 || built.has(cellKey(x, z))) continue;
-        const sdr = nearSide(x, z); if (sdr && sdr.d < 3) continue;
-        if (u === 7) { if (rnd() < 0.3) { spots.push([x, meshH(x, z), z, rnd() < 0.08 ? 0.7 + rnd() * 0.4 : 0.3 + rnd() * 0.22]); g++; } }
-        else if (rnd() < 0.035) { spots.push([x, meshH(x, z), z, 0.55 + rnd() * 0.45]); g++; }
-      }
+    for (const tr of real.osm.trees) put(treesB, tk2(tr[0], tr[1]), tr);
+    for (const b of real.osm.buildings) put(houseB, tk2(b[0], b[1]), b);
+    for (const [w, ...c] of real.osm.water || []) {
+      const n = c.length / 2;
+      for (let k = 0; k < n; k++) { const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1); let dx = c[b * 2] - c[a * 2], dz = c[b * 2 + 1] - c[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1; put(bankB, tk2(c[k * 2], c[k * 2 + 1]), [c[k * 2], c[k * 2 + 1], dx / l, dz / l, w]); }
     }
-    // gardens: beside and behind the houses of the villages a fruit tree, a birch or a big shrub here and there. Invented,
-    // as the map seldom has them, but only next to houses it does have, never on a house, a road, a path or a car park.
-    {
-      const occ = new Set(), ok = (x, z) => !occ.has((Math.floor(x / 3) + 8192) * 16384 + Math.floor(z / 3) + 8192);
-      for (const [x, z, w, d, a] of real.osm.buildings) {
-        const c = Math.cos(a), sn = Math.sin(a);
-        for (let u = -w / 2 - 1.5; u <= w / 2 + 1.5; u += 1.5) for (let v = -d / 2 - 1.5; v <= d / 2 + 1.5; v += 1.5)
-          occ.add((Math.floor((x + u * c - v * sn) / 3) + 8192) * 16384 + Math.floor((z + u * sn + v * c) / 3) + 8192);
-      }
-      let g = 0;
-      for (const [x, z, w, d, a, , , kind] of real.osm.buildings) {
-        if (g > 9000 || kind === 3 || kind === 5 || w * d > 450 || w * d < 40) continue;
-        const nr0 = nearRoad(x, z); if (!nr0 || nr0.d > 220) continue;
-        const k = rnd() < 0.45 ? 0 : rnd() < 0.7 ? 1 : 2;
-        for (let j = 0; j < k; j++) {
-          const t = rnd() * Math.PI * 2, r = Math.max(w, d) / 2 + 3 + rnd() * 6, gx = x + Math.cos(t) * r, gz = z + Math.sin(t) * r;
-          if (!ok(gx, gz) || (real.onPaved && real.onPaved(gx, gz))) continue;
-          const nr = nearRoad(gx, gz); if (nr && nr.d < halfW(nr.i) + 4.5) continue;
-          const sdr = nearSide(gx, gz); if (sdr && sdr.d < 3.5) continue;
-          const u = real.landuse(gx, gz); if (u === 2 || u === 5) continue;
-          spots.push([gx, meshH(gx, gz), gz, rnd() < 0.4 ? 0.32 + rnd() * 0.15 : 0.5 + rnd() * 0.3]); g++;
-        }
-      }
-    }
+  }
+  for (let i = 0; i < N; i++) if (i % 3 === 0 || i % 5 === 0) {      // which bits of the route reach into which tile (out to 430 m)
+    const seen = new Set();
+    for (const [a, b] of [[-430, -430], [430, -430], [-430, 430], [430, 430], [0, 0], [-430, 0], [430, 0], [0, -430], [0, 430]]) { const k = tk2(P[i].x + a, P[i].z + b); if (!seen.has(k)) { seen.add(k); put(pathB, k, i); } }
+  }
+  if (real) {
     // ponds, lakes and rivers mapped as areas: a flat water surface at the level of their lowest shore
     for (const c of real.osm.ponds || []) {
       const n = c.length / 2; if (n < 3) continue;
@@ -2035,14 +2033,6 @@ if (XMAS) {
           const hw = w / 2 + 0.4, nx = -dz * hw, nz = dx * hw;
           pos.push(x + nx, meshH(x + nx, z + nz) + 0.15, z + nz, x, meshH(x, z) + 0.15, z, x - nx, meshH(x - nx, z - nz) + 0.15, z - nz);
           if (k) { const i = base + k * 3; idx.push(i - 3, i - 2, i, i - 2, i + 1, i, i - 2, i - 1, i + 1, i - 1, i + 2, i + 1); }
-          // the banks, both sides, about every 5 m
-          for (const sd of [1, -1]) {
-            if (rnd() < 0.6) continue;              // a line of alders and willows, with gaps, mostly bushes
-            const off = w / 2 + 1 + rnd() * 3, bx = x + sd * -dz * off + (rnd() - 0.5) * 3, bz = z + sd * dx * off + (rnd() - 0.5) * 3;
-            const nr = nearRoad(bx, bz); if ((nr && nr.d < 7) || built.has(cellKey(bx, bz))) continue;
-            const sdr = nearSide(bx, bz); if (sdr && sdr.d < 3) continue;
-            spots.push([bx, meshH(bx, bz), bz, rnd() < 0.6 ? 0.32 + rnd() * 0.2 : 0.65 + rnd() * 0.45]);
-          }
         }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -2050,42 +2040,10 @@ if (XMAS) {
       water.receiveShadow = true; scene.add(water);
     }
   }
-  for (let n = 0; n < (real ? 320000 : 70000) && spots.length < (real ? 26000 : 7000); n++) {
-    const t0 = tileList[Math.floor(rnd() * tileList.length)], x = t0.x0 + rnd() * TILE, z = t0.z0 + rnd() * TILE, nr = nearRoad(x, z), d = nr ? nr.d : 999;
-    if (d < 11) continue;
-    const sd = nearSide(x, z); if (sd && sd.d < 4) continue;
-    if (chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 170)) continue;
-    const forest = fbm(x / 140 + 3, z / 140 + 7, 3);
-    if (real) {            // trees where the map says there is woodland, and never on a building
-      if (!real.wood(x, z) || built.has(cellKey(x, z))) continue;
-    } else if (!(forest > 0.53 || (d < 55 && rnd() < (XMAS ? 0.42 : 0.1)))) continue;
-    const y = meshH(x, z);
-    if (!real && y > 240) continue;
-    spots.push([x, y, z]);
-  }
-  // near the road the woods are filled thicker (that is where they are seen), and where a wood meets open land a fringe of
-  // bushes and young trees grows along its edge, as it does at most German forest edges
-  if (real) {
-    let extra = 0;
-    // the woods by the road as a closed stand: a tree about every 7 m out to 130 m (that is what you see of a wood), thinner
-    // further out; and the fringe of bushes where a wood meets open land
-    const cand = [];
-    for (let i = 0; i < N; i += 5) for (const sd of [-1, 1]) for (let off = 11; off < 420; off += off < 130 ? 7 : 16) cand.push([i, sd, off]);
-    for (let c = 0; c < cand.length && extra < 50000; c++) {
-      const [i, sd, off0] = cand[c], off = off0 + (rnd() - 0.5) * 5, x = P[i].x + R[i].x * sd * off + (rnd() - 0.5) * 7, z = P[i].z + R[i].z * sd * off + (rnd() - 0.5) * 7;
-      const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
-      const sdr = nearSide(x, z); if (sdr && sdr.d < 4) continue;
-      if (built.has(cellKey(x, z))) continue;
-      if (real.wood(x, z)) { spots.push([x, meshH(x, z), z]); extra++; continue; }
-      if (off < 250 && [[6, 0], [-6, 0], [0, 6], [0, -6]].some(([a, b]) => real.wood(x + a, z + b))) for (let b = 0; b < 2; b++) { const bx = x + (rnd() - 0.5) * 6, bz = z + (rnd() - 0.5) * 6; spots.push([bx, meshH(bx, bz), bz, rnd() < 0.6 ? 0.38 + rnd() * 0.2 : 0.6 + rnd() * 0.3]); extra++; }
-    }
-  }
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
   const fh2 = (x, z) => { const v = Math.sin(Math.floor(x) * 12.9898 + Math.floor(z) * 78.233) * 43758.5453; return v - Math.floor(v); };     // the same tree for the same spot, every time
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
-  const TB = 600, groups = new Map(), fols = [];
-  for (const sp of spots) { if (real && real.onPaved(sp[0], sp[2])) continue; const k = Math.floor(sp[0] / TB) + ',' + Math.floor(sp[2] / TB); (groups.get(k) || groups.set(k, []).get(k)).push(sp); }
-  let off = 0;
+  const fols = []; let off = 0;
   // Kinds of tree on a German course: 0 a round broadleaf (beech, lime, maple), 1 a spruce, 2 a narrow one (birch, poplar,
   // alder), 3 a broad low one (oak in the open, fruit trees). Which, by where it stands: woods are mixed with spruce,
   // orchards are fruit trees, gardens and streets a mixture.
@@ -2099,7 +2057,85 @@ if (XMAS) {
     return h < 0.12 ? 1 : h < 0.32 ? 2 : h < 0.45 ? 3 : 0;
   };
   const birchMat = new THREE.MeshStandardMaterial({ color: 0xcfc9bd, roughness: 0.9 });
-  for (const [key, list0] of groups) {
+  function spotsFor(t) {
+    const spots = [], inT = (x, z) => x >= t.x0 && x < t.x0 + TILE && z >= t.z0 && z < t.z0 + TILE, key = tkey(t.i, t.j), path = pathB.get(key) || [];
+    if (real) {
+      for (const [x, z] of treesB.get(key) || []) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
+      // orchards (Streuobstwiesen) and scrub as the map draws them: fruit trees in loose rows about 10 m apart, low bushes
+      if (real.lu) for (let z = t.z0 + 5; z < t.z0 + TILE; z += 10) for (let x = t.x0 + 5; x < t.x0 + TILE; x += 10) {
+        const u = real.landuse(x, z); if (u !== 4 && u !== 7) continue;
+        const jx = x + (rnd() - 0.5) * 4, jz = z + (rnd() - 0.5) * 4, nr = nearRoad(jx, jz), close = nr && nr.d < 60;
+        if ((nr && nr.d < 8) || built.has(cellKey(jx, jz))) continue;
+        const sd = nearSide(jx, jz); if (sd && sd.d < 3) continue;
+        if (u === 4) { if (rnd() < 0.15) continue; spots.push([jx, meshH(jx, jz), jz, 0.55]); }
+        else {                       // scrub: mostly low bushes with open grass between, now and then a young tree
+          for (let k = 0; k < (close ? 2 : 1); k++) { if (rnd() < 0.35) continue; const bx = jx + (rnd() - 0.5) * 10, bz = jz + (rnd() - 0.5) * 10; spots.push([bx, meshH(bx, bz), bz, rnd() < 0.08 ? 0.7 + rnd() * 0.35 : 0.3 + rnd() * 0.22]); }
+        }
+      }
+      // right beside the road, finer than the 10 m grid above: thickets on the banks and trees in the gardens and parks
+      for (const i of path) if (i % 3 === 0) for (const sd of [-1, 1]) for (let off2 = 6; off2 < 45; off2 += 3) {
+        const x = P[i].x + R[i].x * sd * off2 + (rnd() - 0.5) * 2.5, z = P[i].z + R[i].z * sd * off2 + (rnd() - 0.5) * 2.5;
+        if (!inT(x, z)) continue;
+        const u = real.landuse(x, z); if (u !== 7 && u !== 6) continue;
+        const nr = nearRoad(x, z); if (!nr || nr.d < 5.5 || built.has(cellKey(x, z))) continue;
+        const sdr = nearSide(x, z); if (sdr && sdr.d < 3) continue;
+        if (u === 7) { if (rnd() < 0.3) spots.push([x, meshH(x, z), z, rnd() < 0.08 ? 0.7 + rnd() * 0.4 : 0.3 + rnd() * 0.22]); }
+        else if (rnd() < 0.035) spots.push([x, meshH(x, z), z, 0.55 + rnd() * 0.45]);
+      }
+      // gardens: beside and behind the houses of the villages a fruit tree, a birch or a big shrub here and there. Invented,
+      // as the map seldom has them, but only next to houses it does have, never on a house, a road, a path or a car park.
+      for (const [x, z, w, d, , , , kind] of houseB.get(key) || []) {
+        if (kind === 3 || kind === 5 || w * d > 450 || w * d < 40) continue;
+        const nr0 = nearRoad(x, z); if (!nr0 || nr0.d > 220) continue;
+        const k = rnd() < 0.45 ? 0 : rnd() < 0.7 ? 1 : 2;
+        for (let j = 0; j < k; j++) {
+          const a = rnd() * Math.PI * 2, r = Math.max(w, d) / 2 + 3 + rnd() * 6, gx = x + Math.cos(a) * r, gz = z + Math.sin(a) * r;
+          if (!okG(gx, gz) || (real.onPaved && real.onPaved(gx, gz))) continue;
+          const nr = nearRoad(gx, gz); if (nr && nr.d < halfW(nr.i) + 4.5) continue;
+          const sdr = nearSide(gx, gz); if (sdr && sdr.d < 3.5) continue;
+          const u = real.landuse(gx, gz); if (u === 2 || u === 5) continue;
+          spots.push([gx, meshH(gx, gz), gz, rnd() < 0.4 ? 0.32 + rnd() * 0.15 : 0.5 + rnd() * 0.3]);
+        }
+      }
+      // the banks of streams: alders, willows and bushes, with gaps
+      for (const [x, z, dx, dz, w] of bankB.get(key) || []) for (const sd of [1, -1]) {
+        if (rnd() < 0.6) continue;
+        const off2 = w / 2 + 1 + rnd() * 3, bx = x + sd * -dz * off2 + (rnd() - 0.5) * 3, bz = z + sd * dx * off2 + (rnd() - 0.5) * 3;
+        const nr = nearRoad(bx, bz); if ((nr && nr.d < 7) || built.has(cellKey(bx, bz))) continue;
+        const sdr = nearSide(bx, bz); if (sdr && sdr.d < 3) continue;
+        spots.push([bx, meshH(bx, bz), bz, rnd() < 0.6 ? 0.32 + rnd() * 0.2 : 0.65 + rnd() * 0.45]);
+      }
+      // the woods by the road as a closed stand: a tree about every 7 m out to 130 m (that is what you see of a wood), thinner
+      // further out; and the fringe of bushes where a wood meets open land
+      for (const i of path) if (i % 5 === 0) for (const sd of [-1, 1]) for (let off0 = 11; off0 < 420; off0 += off0 < 130 ? 7 : 16) {
+        const off2 = off0 + (rnd() - 0.5) * 5, x = P[i].x + R[i].x * sd * off2 + (rnd() - 0.5) * 7, z = P[i].z + R[i].z * sd * off2 + (rnd() - 0.5) * 7;
+        if (!inT(x, z)) continue;
+        const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
+        const sdr = nearSide(x, z); if (sdr && sdr.d < 4) continue;
+        if (built.has(cellKey(x, z))) continue;
+        if (real.wood(x, z)) { spots.push([x, meshH(x, z), z]); continue; }
+        if (off2 < 250 && [[6, 0], [-6, 0], [0, 6], [0, -6]].some(([a, b]) => real.wood(x + a, z + b))) for (let b = 0; b < 2; b++) { const bx = x + (rnd() - 0.5) * 6, bz = z + (rnd() - 0.5) * 6; spots.push([bx, meshH(bx, bz), bz, 0.3 + rnd() * 0.35]); }
+      }
+    }
+    // the woods further out (and the valley's own woods): trees where there is woodland, never on a building
+    for (let n = 0; n < (real ? 1800 : 2600); n++) {
+      const x = t.x0 + rnd() * TILE, z = t.z0 + rnd() * TILE, nr = nearRoad(x, z), d = nr ? nr.d : 999;
+      if (d < 11) continue;
+      const sd = nearSide(x, z); if (sd && sd.d < 4) continue;
+      if (chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 170)) continue;
+      const forest = fbm(x / 140 + 3, z / 140 + 7, 3);
+      if (real) { if (!real.wood(x, z) || built.has(cellKey(x, z))) continue; }
+      else if (!(forest > 0.53 || (d < 55 && rnd() < (XMAS ? 0.42 : 0.1)))) continue;
+      const y = meshH(x, z);
+      if (!real && y > 240) continue;
+      spots.push([x, y, z]);
+    }
+    return spots.filter(sp => !(real && real.onPaved(sp[0], sp[2])));
+  }
+  treesFor = t => {
+    if (t.trees) return;
+    const keep = seed; seed = (Math.imul(t.i + 991, 73856093) ^ Math.imul(t.j + 577, 19349663)) >>> 0;
+    const list0 = spotsFor(t), meshes = [], mine = [];
   for (const kind of [0, 1, 2, 3]) {
   const list = list0.filter(sp => kindAt(sp[0], sp[2], sp[3]) === kind); if (!list.length) continue;
   const birch = kind === 2 && fh2(list[0][0] + 7, list[0][2]) < 0.5;
@@ -2127,14 +2163,23 @@ if (XMAS) {
     else col.setRGB(0.66 + rnd() * 0.36, 0.72 + rnd() * 0.3, 0.55 + rnd() * 0.35);
     fol.setColorAt(i, col);
   });
-  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }     // drawn only when in view
-  const [a, b] = key.split(',').map(Number);
-  treeCells.push({ cx: (a + 0.5) * TB, cz: (b + 0.5) * TB, meshes: [fol, trunk] });
-  if (fol.instanceColor && kind !== 1) fols.push({ fol, base: fol.instanceColor.array.slice(), off });     // spruce stays green in autumn and winter
+  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); meshes.push(m); }     // drawn only when in view
+  if (fol.instanceColor && kind !== 1) { const e = { fol, base: fol.instanceColor.array.slice(), off }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); }     // spruce stays green in autumn and winter
   off += list.length;
   }
-  }
-  if (fols.length) Object.assign(seasonal, { fols, folMat, pines: !real || real.alpine });   // (a course may have no trees at all)
+    t.trees = { cell: { cx: t.x0 + TILE / 2, cz: t.z0 + TILE / 2, meshes }, fols: mine };
+    treeCells.push(t.trees.cell);
+    seed = keep;
+  };
+  treesDrop = t => {
+    if (!t.trees) return;
+    for (const m of t.trees.cell.meshes) { scene.remove(m); m.dispose(); }
+    treeCells.splice(treeCells.indexOf(t.trees.cell), 1);
+    for (const e of t.trees.fols) fols.splice(fols.indexOf(e), 1);
+    t.trees = null;
+  };
+  Object.assign(seasonal, { fols, folMat, pines: !real || real.alpine });
+  if (EAGER) tileList.forEach(treesFor);
 }
 
 if (xl.p.length) {         // every Christmas light is one glowing point; bright enough to bloom
@@ -2158,7 +2203,28 @@ if (xl.p.length) {         // every Christmas light is one glowing point; bright
 }
 
 /* ---------- buildings, hedges and walls (real courses) ---------- */
-let houseStream = null;           // builds the squares of land the rider can see (set below for real courses)
+let houseStream = null;
+// The ground tiles (and their trees) round the rider: built within 3 km, ahead first; taken down beyond 4.5 km. One tile at
+// a time, a few times a second, so the ride never stutters; at the start everything within 1.5 km at once.
+let tileStream = null;
+if (!EAGER) {
+  const sp = mkPose(); let lastT = 0, lastS = -1e9;
+  tileStream = all => {
+    if (Math.abs(st.s - lastS) > 150) all = true;       // a jump (restart, a click in the profile): what is close at once
+    lastS = st.s;
+    const now = performance.now(); if (!all && now - lastT < 250) return; lastT = now;
+    at(st.s, sp);
+    const px = sp.p.x, pz = sp.p.z, tl = Math.hypot(sp.t.x, sp.t.z) || 1, tx = sp.t.x / tl, tz = sp.t.z / tl;
+    const todo = [];
+    for (const t of tileList) {
+      const cx = t.x0 + TILE / 2, cz = t.z0 + TILE / 2, d = Math.hypot(cx - px, cz - pz), ahead = (cx - px) * tx + (cz - pz) * tz;
+      if (!t.chunk && d < 3000) todo.push([d - Math.max(0, ahead) * 0.4, t, d]);
+      else if (t.chunk && d > 4500) { tileMesh.drop(t); treesDrop(t); }
+    }
+    todo.sort((a, b) => a[0] - b[0]);
+    for (const [, t, d] of todo) { tileMesh.build(t); treesFor(t); if (!all || d > 1500) break; }
+  };
+}           // builds the squares of land the rider can see (set below for real courses)
 if (real && real.osm.buildings.length) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
@@ -3504,7 +3570,13 @@ function setSeason(name) {
   shoulderMat.color.setRGB(...S.verge);
   if (seasonal.hedge) seasonal.hedge.material.color.setRGB(...S.hedge);
   if (seasonal.fols) uThin.value = pines ? 0 : S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
-  for (const { fol, base, off } of seasonal.fols || []) {
+  seasonal.apply = e => tintTrees(e, SEASONS[season] || SEASONS.summer, seasonal.pines);     // trees built later, as the rider comes near
+  for (const e of seasonal.fols || []) tintTrees(e, S, pines);
+  season = name in SEASONS ? name : 'summer';
+  $('season').textContent = 'Season: ' + SEASONS[season].label;
+  try { localStorage.setItem(SEASON_KEY, season); } catch {}
+}
+function tintTrees({ fol, base, off }, S, pines) {
     const a = fol.instanceColor.array;
     for (let i = 0; i < a.length / 3; i++) {
       const gi = i + off, h = ((gi * 2654435761) >>> 0) / 4294967296, v = 0.85 + ((gi * 40503) % 97) / 97 * 0.3;   // fixed per tree
@@ -3514,10 +3586,7 @@ function setSeason(name) {
       else { const L = S.leaf || [1, 1, 1]; a.set([base[i * 3] * L[0], base[i * 3 + 1] * (S.blossom ? 1.05 : L[1]), base[i * 3 + 2] * L[2]], i * 3); }
     }
     fol.instanceColor.needsUpdate = true;
-  }
-  season = name in SEASONS ? name : 'summer';
-  $('season').textContent = 'Season: ' + SEASONS[season].label;
-  try { localStorage.setItem(SEASON_KEY, season); } catch {}
+
 }
 let season = 'summer';
 choiceMenu($('season'), () => Object.entries(SEASONS).map(([id, v]) => ({ id, label: v.label, on: id === season })), setSeason);
@@ -3565,7 +3634,7 @@ if (real && real.origin && !COURSE_INFO.vintage) (async () => {
     for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
       const x = -SPAN / 2 + i * STEP, z = -SPAN / 2 + j * STEP, k = j * G + i;
       let h = dem(x, z); if (h === null) h = 0;
-      if (tileIn(x, z)) h = meshCoarse(x, z) - 40;                     // under the course's own ground: hidden
+      if (tileIn(x, z)) h = (real.demAt ? real.demAt(x, z) : demH(x, z)) - 15;     // under the course's own tiles: just below them (and in their place while a tile is not built)
       else {                                                              // near a tile: joined to its edge
         let best = 1e9, bx = 0, bz = 0; const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE);
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const t = tiles.get(tkey(ti + a, tj + b)); if (!t) continue;
@@ -3704,6 +3773,7 @@ function tick() {
   // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   if (houseStream) houseStream(st.s, first);
+  if (tileStream) tileStream(first);
   if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
     at(st.s, pose);
     for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < QL.trees; for (const m of c.meshes) m.visible = v; }
