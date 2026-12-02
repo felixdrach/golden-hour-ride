@@ -45,18 +45,21 @@ export async function togglePlanner({ current }) {
     <div class="row"><button id="pl-add">+ Add a place</button><label style="margin-left:auto"><input type="checkbox" id="pl-loop"> back to the start</label></div>
     <div class="row"><input type="text" id="pl-name" placeholder="Name (optional)"></div>
     <div class="row"><label><input type="checkbox" id="pl-wait"> wait for the full detail before riding (a few minutes longer, with progress)</label></div>
+    <div class="row"><span class="muted">Roads:</span><label><input type="radio" name="pl-how" value="bike"> road bike (quiet, paved)</label><label><input type="radio" name="pl-how" value="car"> main roads</label></div>
     <div class="row"><button class="go" id="pl-build">Build the course</button><span class="muted">Germany, Austria, Switzerland, Italy, France · places or “lat, lon”</span></div>
     <div class="muted" style="font-size:11px">For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px">Your routes</h3>
     <div id="pl-list"></div>
-    <div class="row" style="margin-top:8px"><button id="pl-import">Open a route file…</button><input type="file" id="pl-file" accept=".json,application/json" style="display:none"></div>
+    <div class="row" style="margin-top:8px"><button id="pl-import" title="A GPX file from Komoot, Strava, Garmin Connect and the like, or a route saved here">Open a route or GPX file…</button><input type="file" id="pl-file" accept=".json,.gpx,application/json,application/gpx+xml" style="display:none"></div>
     <div class="muted" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
   const $ = id => panel.querySelector('#' + id);
   $('pl-close').onclick = () => togglePlanner({});
   const esc = e => { if (e.key === 'Escape') { removeEventListener('keydown', esc); if (panel) togglePlanner({}); } };
   addEventListener('keydown', esc);                                     // Esc closes it too
   $('pl-loop').checked = last.loop;
+  const how0 = last.how || 'bike'; panel.querySelectorAll('input[name=pl-how]').forEach(r => { r.checked = r.value === how0; });
+  const how = () => (panel.querySelector('input[name=pl-how]:checked') || {}).value || 'bike';
   const places = $('pl-places');
   const addPlace = (v = '') => {
     const row = document.createElement('div'); row.className = 'row';
@@ -81,11 +84,11 @@ export async function togglePlanner({ current }) {
   $('pl-build').onclick = async () => {
     const names = [...places.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);
     if (names.length < 2) { logBox.textContent = 'Give at least two places: a start and somewhere to ride to.'; return; }
-    localStorage.setItem('golden-hour-ride-plan', JSON.stringify({ names, loop: $('pl-loop').checked }));
+    localStorage.setItem('golden-hour-ride-plan', JSON.stringify({ names, loop: $('pl-loop').checked, how: how() }));
     $('pl-build').disabled = true; logBox.textContent = '';
     try {
       const { buildCourse } = await import('./builder.js');
-      const { id, warnings, quality: built } = await buildCourse({ names, loop: $('pl-loop').checked, name: $('pl-name').value.trim(), quality: $('pl-wait').checked ? 'survey' : 'quick' }, log);
+      const { id, warnings, quality: built } = await buildCourse({ names, loop: $('pl-loop').checked, name: $('pl-name').value.trim(), quality: $('pl-wait').checked ? 'survey' : 'quick', routing: how() }, log);
       log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
       for (const w of warnings) { const s = document.createElement('div'); s.className = 'warn'; s.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(s); }
       await drawList();
@@ -123,7 +126,27 @@ export async function togglePlanner({ current }) {
   $('pl-import').onclick = () => $('pl-file').click();
   $('pl-file').onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try { const r = await store.importCourse(await f.text()); await drawList(); log('Opened: ' + r.info.name); }
+    const text = await f.text();
+    if (/\.gpx$/i.test(f.name) || /<gpx[\s>]/.test(text.slice(0, 2000))) {          // a GPX route: built along its own track
+      logBox.textContent = ''; $('pl-build').disabled = true;
+      try {
+        const { buildCourse, readGpx, placeAt } = await import('./builder.js');
+        const g = readGpx(text);
+        log(`GPX: ${g.ll.length} points${g.loop ? ', a round trip' : ''}`);
+        const a = await placeAt(...g.ll[0]), mid = await placeAt(...g.ll[Math.floor(g.ll.length / 2)]);
+        const places = g.loop ? [a, mid] : [a, mid, await placeAt(...g.ll[g.ll.length - 1])];
+        const { id, warnings, quality: built } = await buildCourse({ places, loop: g.loop, track: g.ll, name: $('pl-name').value.trim() || g.name || f.name.replace(/\.gpx$/i, ''),
+          quality: $('pl-wait').checked ? 'survey' : 'quick' }, log);
+        log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
+        for (const w of warnings) { const sp = document.createElement('div'); sp.className = 'warn'; sp.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(sp); }
+        await drawList();
+        const go = document.createElement('button'); go.className = 'go'; go.textContent = 'Ride it now'; go.style.marginTop = '8px';
+        go.onclick = () => ride(id); logBox.after(go);
+      } catch (err) { log('Could not build that route: ' + err.message); }
+      $('pl-build').disabled = false;
+      return;
+    }
+    try { const r = await store.importCourse(text); await drawList(); log('Opened: ' + r.info.name); }
     catch (err) { log('Could not open that file: ' + err.message); }
   };
   store.keepStorage();

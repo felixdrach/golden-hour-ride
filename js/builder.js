@@ -21,6 +21,28 @@ export async function findPlace(q) {
   return { lat: +r[0].lat, lon: +r[0].lon, cc: (r[0].address && r[0].address.country_code) || '', label: r[0].display_name.split(',').slice(0, 3).join(',') };
 }
 
+// a place's name for a point (the start of a GPX route): the village or town it lies in, and its country
+export async function placeAt(lat, lon) {
+  try {
+    const r = await getJSON(`${NOMINATIM.replace(/search$/, 'reverse')}?format=jsonv2&zoom=14&addressdetails=1&accept-language=de&lat=${lat}&lon=${lon}`);
+    const a = r.address || {};
+    return { lat, lon, cc: a.country_code || '', name: a.village || a.town || a.city || a.suburb || a.hamlet || r.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}` };
+  } catch { return { lat, lon, cc: '', name: `${lat.toFixed(4)}, ${lon.toFixed(4)}` }; }
+}
+// A route from a GPX file (Komoot, Strava, Garmin and the like): its track (or route) points, its name, and whether it
+// comes back to where it starts
+export function readGpx(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('that is not a GPX file');
+  let pts = [...doc.querySelectorAll('trkpt')]; if (pts.length < 2) pts = [...doc.querySelectorAll('rtept')];
+  const ll = pts.map(p => [+p.getAttribute('lat'), +p.getAttribute('lon')]).filter(([a, b]) => isFinite(a) && isFinite(b));
+  if (ll.length < 2) throw new Error('the file has no track in it');
+  const out = [ll[0]];                                  // drop points closer than 2 m (recorded tracks repeat them standing still)
+  for (const p of ll) if (haversine(out[out.length - 1], p) > 2) out.push(p);
+  const nm = (doc.querySelector('trk > name') || doc.querySelector('metadata > name') || doc.querySelector('rte > name') || {}).textContent || '';
+  return { ll: out, name: nm.trim(), loop: haversine(out[0], out[out.length - 1]) < 250 };
+}
+
 /* ---------- route ---------- */
 function cutSpurs(pts) {          // the router likes to dip into a village centre and back out: cut those out-and-back stretches
   const cum = [0];
@@ -39,8 +61,22 @@ function cutSpurs(pts) {          // the router likes to dip into a village cent
   return out;
 }
 
-async function route(places, loop) {
+// Routing: BRouter's road-bike profile ('fastbike': asphalt, quiet roads, no unpaved tracks, no roads closed to
+// bicycles) by default; the car router of routing.openstreetmap.de if asked for, or if BRouter does not answer.
+const BROUTER = 'https://brouter.de/brouter';
+async function routeBike(wps) {
+  const url = `${BROUTER}?lonlats=${wps.map(p => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join('|')}&profile=fastbike&alternativeidx=0&format=geojson`;
+  const j = await getJSON(url);
+  const f = j.features && j.features[0];
+  if (!f || !f.geometry || !f.geometry.coordinates.length) throw new Error('no road-bike route found between those places');
+  return { pts: f.geometry.coordinates.map(([lon, lat]) => [lat, lon]), distance: +(f.properties && f.properties['track-length']) || 0 };
+}
+async function route(places, loop, how = 'bike', log = () => {}) {
   const wps = loop ? [...places, places[0]] : places;
+  if (how === 'bike') {
+    try { return await routeBike(wps); }
+    catch (err) { log(`  road-bike routing failed (${err.message}), taking the car router`); }
+  }
   const url = OSRM + wps.map(p => `${p.lon},${p.lat}`).join(';') + '?overview=full&geometries=geojson&continue_straight=true';
   const r = await getJSON(url);
   if (!r.routes || !r.routes.length) throw new Error('no route found between those places');
@@ -211,7 +247,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 18;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike' }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -228,8 +264,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   // server is down does a rebuild fall back on the line smoothed through its stored road.
   let ll = track;
   if (!ll) {
-    log('Routing along the roads…');
-    try { ll = cutSpurs((await route(places, loop)).pts); }
+    log(routing === 'bike' ? 'Routing for a road bike (BRouter)…' : 'Routing along the roads…');
+    try { ll = cutSpurs((await route(places, loop, routing, log)).pts); }
     catch (err) { if (!fallback) throw err; log(`  routing failed (${err.message}), keeping the stored line`); ll = fallback; }
   }
   const COUNTRY = countryOf(places[0].lat, places[0].lon, places[0].cc);

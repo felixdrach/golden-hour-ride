@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8791
 ALLOWED = {'www.hessenschau.de', 'www.tagesschau.de', 'feeds.bbci.co.uk', 'overpass-api.de', 'overpass.private.coffee', 'overpass.kumi.systems', 'maps.mail.ru',
-           'api.hoehendaten.de', 'data.geo.admin.ch', 'nominatim.openstreetmap.org', 'routing.openstreetmap.de'}
+           'api.hoehendaten.de', 'data.geo.admin.ch', 'nominatim.openstreetmap.org', 'routing.openstreetmap.de', 'brouter.de'}
 
 
 # Strava: "Connect with Strava" and uploading rides. The app's id and secret come from the environment (on Render:

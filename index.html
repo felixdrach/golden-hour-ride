@@ -123,7 +123,7 @@
   <button id="sound" title="Sound mixer: wind and tyres, rain, traffic and radio">Sound</button>
   <button id="voice" title="Say: rain, mist, overcast, sunny, skip, back, hide or show. For a smart trainer: easier or gear down, harder or gear up, flat, full">Voice: off</button>
   <select id="course" title="Choose a course: the invented valley or a real road built from survey data" aria-label="Course"></select>
-  <button id="plan" title="Plan your own route: from one place, by others, and back. Germany only">Routes</button>
+  <button id="plan" title="Plan your own route (road-bike routing), or open a GPX file from Komoot, Strava or Garmin">Routes</button>
   <button id="season" title="Season: spring blossom, summer, autumn colours, or winter snow. Point at it to choose; a click goes to the next">Season: Summer</button>
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 54 · 02.12. 18:55';
+  const BUILD = 'build 55 · 02.12. 19:23';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
