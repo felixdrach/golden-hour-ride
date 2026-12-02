@@ -333,7 +333,13 @@ scene.add(hemi);
 // and routes planned in this browser with the route planner (js/planner.js) are kept in IndexedDB (js/store.js)
 let SAVED = [];
 try { SAVED = (await Promise.race([(await import('./js/store.js')).listCourses(), new Promise((_, no) => setTimeout(() => no(new Error('the browser database did not answer (another tab with the ride open?)')), 6000))])).map(c => ({ ...c, mine: true })); } catch (err) { console.warn('saved routes:', err); }
-const BUNDLED = window.RIDE_COURSE_LIST || [{ id: 'leckhampton', name: 'Leckhampton Hill loop', short: 'Leckhampton', start: 850, vintage: true }];
+// A course that ships with the ride is brought up to the newest map data in the browser, in the background (see below):
+// once that copy is finished it takes the shipped course's place
+const MAP_NOW = (await import('./js/builder.js')).MAP_VERSION;
+const upgraded = id => SAVED.find(c => c.id === id && c.bundled && c.quality === 'survey' && (c.mapVersion || 1) >= MAP_NOW);
+const BUNDLED = (window.RIDE_COURSE_LIST || [{ id: 'leckhampton', name: 'Leckhampton Hill loop', short: 'Leckhampton', start: 850, vintage: true }])
+  .map(b => upgraded(b.id) ? { ...upgraded(b.id), default: b.default } : b);
+SAVED = SAVED.filter(c => !BUNDLED.some(b => b.id === c.id));
 // the start course is the bundled one marked "default" (Weissach - Prevorst), then the favourites; the invented valley is just one more choice
 const COURSES = [...BUNDLED.filter(c => c.default), ...SAVED.filter(c => c.fav), { id: 'valley', name: 'Valley (invented)', short: 'Alps' },
   ...BUNDLED.filter(c => !c.default),
@@ -347,7 +353,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 62 · 02.12. 20:25';
+  const BUILD = 'build 63 · 03.12. 00:21';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -363,6 +369,21 @@ if (COURSE !== 'valley') {
   }
   real = window.RIDE_COURSES[COURSE];
   real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
+  // a shipped course in 1 km tiles laid out by an older builder: a copy goes into the browser and is built again with
+  // the newest map data and the 1 m survey while you ride; from the next ride on that copy is used
+  if (!COURSE_INFO.mine && real.tiles && real.origin && real.road && !COURSE_INFO.vintage && (COURSE_INFO.mapVersion || 1) < MAP_NOW) {
+    try {
+      const S = await import('./js/store.js'), have = await S.getCourse(COURSE);
+      if (!have) {
+        const { utmToLl } = await import('./js/geo.js'), at = p => { const [lat, lon] = utmToLl(p[0] + real.origin[0], real.origin[1] - p[2], real.zone); return { lat, lon, cc: 'de' }; };
+        const { osm, ...course } = real;
+        await S.putCourse({ id: COURSE, info: { id: COURSE, name: COURSE_INFO.name, short: COURSE_INFO.short || COURSE_INFO.name, km: COURSE_INFO.km, climb: COURSE_INFO.climb, start: 0, drive: 'right', quality: 'survey', mapVersion: COURSE_INFO.mapVersion || 1, bundled: true },
+          places: [COURSE_INFO.short || COURSE_INFO.name, 'via'], resolved: [{ ...at(real.road[0]), name: COURSE_INFO.short || COURSE_INFO.name }, { ...at(real.road[real.road.length >> 1]), name: 'via' }],
+          loop: real.loop !== false, bundled: true, fav: false, created: 0, course, osm });
+      }
+      if (!have || have.info.quality !== 'survey' || (have.info.mapVersion || 1) < MAP_NOW) { COURSE_INFO.upgrade = true; COURSE_INFO.quality = 'nomap'; }
+    } catch (err) { console.warn('course upgrade:', err.message); }
+  }
   if (real.tiles) {             // built in 1 km tiles along the route (map data 19 on): heights, land use and woods per tile
     const TV = 101, b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), td = new Map(), tk = (i, j) => (i + 4096) * 8192 + j + 4096;
     let ext = 0;
@@ -3736,8 +3757,10 @@ $('restart').addEventListener('click', () => { st.s = 0; });
 // Only map details missing (an older builder laid it out, or the map server failed last time): that goes on quietly
 // and the next ride has them; nothing to restart for. After a failed try it waits half an hour before asking again.
 const MAP_TRIED = 'golden-hour-ride-maptried-' + COURSE, mapOnly = COURSE_INFO.quality === 'nomap';
-if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part' || (mapOnly && Date.now() - (+localStorage.getItem(MAP_TRIED) || 0) > 30 * 60e3))) {
-  const what = COURSE_INFO.quality === 'quick' ? 'Survey heights' : COURSE_INFO.quality === 'part' ? 'Survey heights, rest of the route' : 'Map details';
+if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part' || (mapOnly && Date.now() - (+localStorage.getItem(MAP_TRIED) || 0) > 30 * 60e3))) {
+  // a route started in a hurry first gets its houses and map for the next km (no survey heights yet), then the survey
+  const mapStep = COURSE_INFO.quality === 'quick' && !(real.osm.buildings || []).length;
+  const what = mapStep ? 'Houses and map' : COURSE_INFO.quality === 'quick' ? 'Survey heights' : COURSE_INFO.quality === 'part' ? 'Survey heights, rest of the route' : 'Map details';
   const chip = document.createElement('div'); chip.id = 'refine'; chip.classList.toggle('quiet', mapOnly); document.body.append(chip);
   const failed = () => { if (mapOnly) { localStorage.setItem(MAP_TRIED, Date.now()); setTimeout(() => chip.remove(), 8000); } };
   chip.textContent = what + ': starting…';
@@ -3747,7 +3770,7 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality 
   w.onmessage = e => {
     const m = e.data;
     if (m.total) { pct = Math.round(m.tile / m.total * 60); chip.textContent = `${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`; }
-    else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(60 + (mapDone[0] + mapDone[1]) * 20); chip.textContent = `${what}: ${pct} % (map area ${a} of ${t})`; }
+    else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(mapStep ? (mapDone[0] + mapDone[1]) * 50 : 60 + (mapDone[0] + mapDone[1]) * 20); chip.textContent = `${what}: ${pct} % (map area ${a} of ${t})`; }
     else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) chip.textContent = `${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…';
     else if (m.error) { chip.textContent = what + ' failed: ' + m.error + ' (tried again later)'; failed(); }
     else if (m.done) {

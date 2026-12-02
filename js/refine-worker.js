@@ -22,7 +22,8 @@ onmessage = async e => {
       if (now?.osm?.buildings?.length) return postMessage({ done: true, warnings: r.warnings, quality: 'quickmap' });
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
     }
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback, focus, near: rec.info.quality === 'quick' ? 3000 : 0 },
+    // a shipped course is built again along its own road, not routed afresh
+    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? 3000 : 0 },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });
   } catch (err) { postMessage({ error: err.message }); }

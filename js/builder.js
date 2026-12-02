@@ -183,7 +183,8 @@ async function overpass(query, log, wait = 150000, rounds = 1) {
     if (/error/i.test(j.remark || '')) throw new Error(j.remark);
     return j.elements || [];
   };
-  const STAGGER = Math.min(10000, wait / 3);
+  // in a hurry (the quick start's 15 s) the servers are asked almost at once: there is no time to wait for a slow one
+  const STAGGER = wait < 30000 ? 1500 : Math.min(10000, wait / 3);
   for (let round = 0; round < rounds; round++) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
     try {
@@ -966,8 +967,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const km = +(line.length * STEP / 1000).toFixed(1);
   if (old) course.name = old.info.name;
   const saved = part ? 'part' : quality === 'survey' && !mapOk ? 'nomap' : quality;      // 'nomap': survey heights, but the map server failed; fetched again next time
-  await store.putCourse({ id, info: { id, name: old ? old.info.name : title, short: old ? old.info.short : title, km, climb: Math.round(climb), start: 0, drive: 'right', quality: saved, mapVersion: MAP_VERSION },
-    places: names, resolved: places, loop, track: ll.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]), fav: old ? old.fav : false, created: old ? old.created : Date.now(), course, osm });
+  await store.putCourse({ id, info: { id, name: old ? old.info.name : title, short: old ? old.info.short : title, km, climb: Math.round(climb), start: 0, drive: 'right', quality: saved, mapVersion: MAP_VERSION, ...(old && old.info.bundled ? { bundled: true } : {}) },
+    places: names, resolved: places, loop, track: ll.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]), fav: old ? old.fav : false, created: old ? old.created : Date.now(), ...(old && old.bundled ? { bundled: true } : {}), course, osm });
   log(`Done in ${Math.round((performance.now() - t0) / 1000)} s: ${km} km, ${Math.round(climb)} m of climbing.`);
   return { id, warnings, quality: saved };
 }
