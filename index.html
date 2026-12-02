@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 42 · 02.12. 13:05';
+  const BUILD = 'build 43 · 02.12. 13:30';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -335,6 +335,7 @@ if (COURSE !== 'valley') {
     const d = Math.hypot(x - cx, z - cz); if (d > r - w / 2 - 0.5 && d < r + w / 2 + 0.5) real.pavedSet.add(pk(x, z));
   }
   real.alpine = ['at', 'ch', 'li', 'it', 'fr', 'si'].includes(real.country);       // the Alps: chalets, conifers, rock and snow up high
+  real.rturn = dec(real.osm.rturn);
   real.rwide = dec(real.osm.rwide); real.rspeed = dec(real.osm.rspeed); real.rpath = dec(real.osm.rpath);   // width in 10 cm, limit in 10 km/h, paths alongside in 25 cm
   { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
   real.landuse = (x, z) => {                         // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
@@ -1003,6 +1004,77 @@ if (paint.length) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   m.receiveShadow = true; scene.add(m);
+}
+// arrows in the rider's lane where the map gives its lanes' directions, painted mini roundabouts, and the kerbed
+// splitter islands where the route meets a roundabout
+{
+  const tri = [], add = (k, pts) => {          // pts: [lateral, along] in the road's frame at point k; a fan of triangles
+    const t = T[k], tl = Math.hypot(t.x, t.z) || 1, ux = t.x / tl, uz = t.z / tl;
+    const w = pts.map(([la, al]) => [P[k].x + ux * al + R[k].x * la, P[k].y + t.y / tl * al + 0.03, P[k].z + uz * al + R[k].z * la]);
+    for (let n = 1; n + 1 < w.length; n++) tri.push(...w[0], ...w[n], ...w[n + 1]);
+  };
+  const quadA = (k, lat, a0, a1, wd, ang = 0) => {     // a bar from along a0 to a1 (turned by ang toward the right)
+    const c = Math.cos(ang), s = Math.sin(ang), p = (l, a) => [lat + l * c + a * s, a * c - l * s];
+    add(k, [p(-wd / 2, a0), p(wd / 2, a0), p(wd / 2, a1), p(-wd / 2, a1)]);
+  };
+  const head = (k, lat, a, ang) => { const c = Math.cos(ang), s = Math.sin(ang), p = (l, al) => [lat + l * c + al * s, a + al * c - l * s]; add(k, [p(-0.36, 0), p(0.36, 0), p(0, 1.3)]); };
+  const arrow = (k, kind) => {
+    const lat = halfW(k) / 2;                              // the middle of the rider's lane
+    if (kind === 1 || kind === 4 || kind === 5) { quadA(k, lat, -2.6, 0.5, 0.16); head(k, lat, 0.5, 0); }
+    for (const [want, sg] of [[3, 1], [4, 1], [2, -1], [5, -1]]) if (kind === want) {
+      quadA(k, lat, -2.6, -0.4, 0.16);
+      const a = sg * 0.7, ex = lat + Math.sin(a) * 0.9, ea = -0.4 + Math.cos(a) * 0.9;
+      quadA(k, lat, -0.4, -0.4 + 0.9, 0.16, a); head(k, ex, ea, a);
+    }
+  };
+  if (real && real.rturn) {
+    const RT = real.rturn, idx = r => Math.round(r / (RT.length - 1) * (N - 1));
+    for (let r = 0; r < RT.length; r++) {
+      if (!RT[r] || RT[r + 1] === RT[r]) continue;          // the end of a stretch with arrows: they come before the junction
+      let st = r; while (st > 0 && RT[st - 1] === RT[r]) st--;
+      const end = idx(r), len = (end - idx(st)) * LEN / N;
+      for (const back of [20, 50]) { if (back > len + 15) break; const k = end - Math.round(back / (LEN / N)); if (k > 0 && !onBridge[k]) arrow(k, RT[r]); }
+    }
+  }
+  if (real) for (const [x, z, kind] of real.signs || []) if (kind === 8) {       // a mini roundabout: a white disc, slightly domed
+    const r = nearRoad(x, z); if (!r) continue;
+    const pts = []; for (let a = 0; a < 24; a++) pts.push([Math.cos(a / 24 * 6.283) * 2.1, Math.sin(a / 24 * 6.283) * 2.1]);
+    add(r.i, pts);
+  }
+  if (tri.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    m.receiveShadow = true; scene.add(m);
+  }
+  // splitter islands: on the road's middle where the route goes into and out of a roundabout, 12 m long, up to 1 m wide
+  if (real && PAVE) {
+    const top = [], wall = [];
+    for (const [cx, cz, r, w] of real.osm.rounds || []) {
+      const out = r + w / 2 + 0.5, dist = i => Math.hypot(P[i].x - cx, P[i].z - cz);
+      for (let i = 0; i + 1 < N; i++) {
+        const inn = dist(i) > out && dist(i + 1) <= out, outw = dist(i) <= out && dist(i + 1) > out;
+        if (!inn && !outw) continue;
+        const ks = []; for (let n = 0; n <= 8; n++) { const k = inn ? i - n : i + 1 + n; if (k >= 0 && k < N) ks.push(k); }
+        const pts = ks.map((k, n) => { const hw = 0.5 * (1 - n / 8) + 0.05; return [k, hw]; });
+        for (let n = 0; n + 1 < pts.length; n++) {
+          const [k0, h0] = pts[n], [k1, h1] = pts[n + 1], y0 = P[k0].y + 0.15, y1 = P[k1].y + 0.15;
+          const l0 = [P[k0].x - R[k0].x * h0, P[k0].z - R[k0].z * h0], r0 = [P[k0].x + R[k0].x * h0, P[k0].z + R[k0].z * h0];
+          const l1 = [P[k1].x - R[k1].x * h1, P[k1].z - R[k1].z * h1], r1 = [P[k1].x + R[k1].x * h1, P[k1].z + R[k1].z * h1];
+          top.push(l0[0], y0, l0[1], r0[0], y0, r0[1], r1[0], y1, r1[1], l0[0], y0, l0[1], r1[0], y1, r1[1], l1[0], y1, l1[1]);
+          for (const [a, b, ya, yb] of [[l0, l1, y0, y1], [r0, r1, y0, y1]]) wall.push(a[0], ya, a[1], b[0], yb, b[1], b[0], yb - 0.2, b[1], a[0], ya, a[1], b[0], yb - 0.2, b[1], a[0], ya - 0.2, a[1]);
+        }
+        const [k0, h0] = pts[0], y0 = P[k0].y + 0.15;                 // the blunt end at the ring
+        wall.push(P[k0].x - R[k0].x * h0, y0, P[k0].z - R[k0].z * h0, P[k0].x + R[k0].x * h0, y0, P[k0].z + R[k0].z * h0, P[k0].x + R[k0].x * h0, y0 - 0.2, P[k0].z + R[k0].z * h0,
+                  P[k0].x - R[k0].x * h0, y0, P[k0].z - R[k0].z * h0, P[k0].x + R[k0].x * h0, y0 - 0.2, P[k0].z + R[k0].z * h0, P[k0].x - R[k0].x * h0, y0 - 0.2, P[k0].z - R[k0].z * h0);
+      }
+    }
+    for (const [arr, mat] of [[top, PAVE.paveMat], [wall, PAVE.kerbMat]]) if (arr.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      const uvs = []; for (let n = 0; n < arr.length / 3; n++) uvs.push(arr[n * 3] / 3, arr[n * 3 + 2] / 3);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat.clone()); m.material.side = THREE.DoubleSide; m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    }
+  }
 }
 if (cornerWalks.length && PAVE) {
   const pv = { pos: [], uv: [], idx: [] }, kb = { pos: [], uv: [], idx: [] };
@@ -2021,7 +2093,7 @@ if (real && real.osm.buildings.length) {
     const ns = c.signs.length, stops = im(octGeo, stopMat, ns), yields = im(triGeo, yieldMat, ns), housings = im(box, housingMat, ns), bulbs = im(bulbGeo, bulbMat, ns * 3);
     for (const [x, z, kind, text, at] of c.signs) {
       const r = at !== undefined ? { i: at } : nearRoad(x, z); if (!r) continue;
-      if (kind === 7) continue;                                       // a crossing at lights: its paint is on the road, its lights are mapped apart
+      if (kind === 7 || kind === 8) continue;                         // a crossing at lights, a mini roundabout: its paint is on the road, its lights are mapped apart
       if (kind === 6) {                                               // a zebra: the blue crossing sign on each side, facing the traffic
         for (const sd of [1, -1]) {
           const k = r.i, o = sd * (halfW(k) + (meta(k) & (sd > 0 ? 4 : 2) ? 2.6 : 0.9)), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = meshH(ex, ez);
