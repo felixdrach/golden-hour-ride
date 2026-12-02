@@ -341,7 +341,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 51 · 02.12. 18:26';
+  const BUILD = 'build 52 · 02.12. 18:36';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -1410,6 +1410,51 @@ if (cornerWalks.length && PAVE) {
   }
 }
 
+/* ---------- front yards of the houses along the route: a few plain rules for what lies between pavement and house ----------
+   OpenStreetMap says "residential" and little more, so the yard in front of each house is laid out by rule:
+   - a drive, 3 m wide, from the street to the side of the house (to its garage, if the map has one close by);
+   - a path from the street to the front door;
+   - the rest by the kind of house: town houses and the old village core mostly paved to the wall; a farmhouse a paved
+     yard; an ordinary house a lawn behind a low wall or a hedge (or open), unless the strip is too shallow for a lawn;
+   - behind the houses stays garden (lawn, the trees set out below). The same house always gets the same yard. */
+real && (real.lots = []);
+if (real && (real.osm.buildings || []).length) {
+  const B = real.osm.buildings, hs = (a, b, k) => { const v = Math.sin(a * 12.9898 + b * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
+  const key = (x, z) => (Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768;
+  const garages = B.filter(b => b[7] === 2 && b[2] * b[3] < 60);
+  const church = B.filter(b => b[7] === 3);
+  for (const b of B) {
+    const [x, z, w, d, ang, , , kind] = b;
+    if (!(kind === 0 || kind === 1 || kind === 4) || w * d > 900) continue;
+    const nr = nearRoad(x, z); if (!nr || nr.d > 45 || onBridge[nr.i]) continue;
+    const i = nr.i; if (!(meta(i) & 8) && kind !== 4 && nr.d > 30) continue;
+    const tl = Math.hypot(T[i].x, T[i].z) || 1, tx = T[i].x / tl, tz = T[i].z / tl, rx = R[i].x, rz = R[i].z;
+    const lat = (x - P[i].x) * rx + (z - P[i].z) * rz, sd = lat > 0 ? 1 : -1, along = (x - P[i].x) * tx + (z - P[i].z) * tz;
+    const c = Math.cos(ang), sn = Math.sin(ang);
+    const eN = Math.abs(w / 2 * (c * rx + sn * rz)) + Math.abs(d / 2 * (-sn * rx + c * rz)), eT = Math.abs(w / 2 * (c * tx + sn * tz)) + Math.abs(d / 2 * (-sn * tx + c * tz));
+    const edge = halfW(i) + (meta(i) & (sd > 0 ? 4 : 2) ? 2.3 : 0.7), front = Math.abs(lat) - eN, Y = front - edge;
+    if (Y < 0.8) continue;                                          // the house stands right on the street
+    const h1 = hs(x, z, 1), h2 = hs(x, z, 2), h3 = hs(x, z, 3);
+    const core = church.some(cb => Math.hypot(cb[0] - x, cb[1] - z) < 220);
+    // what the front is: 'paved' (to the wall), 'yard' (a farmyard), or 'garden' (a lawn, with 'wall', 'hedge' or open)
+    let type = kind === 4 ? 'yard' : (kind === 1 || core) && h1 < 0.75 ? 'paved' : Y < 3.5 && h1 < 0.7 ? 'paved' : 'garden';
+    const border = type !== 'garden' ? 'none' : h2 < 0.38 ? 'wall' : h2 < 0.72 ? 'hedge' : 'none';
+    // the drive: to a garage on the map within 15 m, else beside the house on one side
+    let dside = h3 < 0.5 ? -1 : 1, dAlong = along + dside * (eT + 1.7);
+    for (const g of garages) { const ga = (g[0] - P[i].x) * tx + (g[1] - P[i].z) * tz, gl = (g[0] - P[i].x) * rx + (g[1] - P[i].z) * rz; if (Math.sign(gl) === sd && Math.abs(ga - along) < 15 && Math.abs(gl) - Math.abs(lat) < 14) { dAlong = ga; dside = Math.sign(ga - along) || 1; break; } }
+    const asphalt = kind === 4 || hs(x, z, 4) < 0.4;                // asphalt or paving stones
+    const cell = (a, l, set) => { const px = P[i].x + tx * a + rx * sd * l, pz = P[i].z + tz * a + rz * sd * l; const sv = nearSide(px, pz); if (sv && sv.d < 0.5) return; set.add(key(px, pz)); };
+    const rect = (a0, a1, l0, l1, set) => { for (let a = a0; a <= a1; a += 1) for (let l = l0; l <= l1; l += 1) cell(a, l, set); };
+    const lot0 = along - eT - 3, lot1 = along + eT + 3;
+    if (type === 'paved' || type === 'yard') rect(lot0, lot1, edge + 0.2, front + 0.5, type === 'yard' || asphalt ? real.pavedSet : real.sqSet);
+    else {
+      rect(dAlong - 1.5, dAlong + 1.5, edge + 0.2, front + (Math.abs(dAlong - along) > eT ? 7 : 0.5), asphalt ? real.pavedSet : real.sqSet);   // the drive
+      rect(along - 0.6, along + 0.6, edge + 0.2, front + 0.5, real.sqSet);                                                                      // the path to the door
+    }
+    real.lots.push({ i, sd, tx, tz, edge, lot0, lot1, type, border, gaps: type === 'garden' ? [[dAlong - 1.7, dAlong + 1.7], [along - 0.8, along + 0.8]] : [] });
+  }
+}
+
 /* ---------- car parks and the rest of roundabout rings: asphalt laid over the ground, 2 m squares ---------- */
 if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] of [[real.pavedSet, false], [real.sqSet, true]]) {
   if (!cells.size) continue;
@@ -1574,8 +1619,10 @@ if (real && COURSE_INFO.vintage) {
   const data = new Float32Array(TW * TW * 4), mix = tGeo.attributes.aMix.array;
   for (let k = 0; k < TW * TW; k++) {             // per terrain vertex: height, distance to road, rock/snow, dryness
     const nr = nearRoad(tPos[k * 3], tPos[k * 3 + 2]), sd = nearSide(tPos[k * 3], tPos[k * 3 + 2]);
-    data.set([H[k], real && real.onPaved(tPos[k * 3], tPos[k * 3 + 2]) ? 0 : Math.min(nr ? nr.d : 100, sd ? Math.max(0, sd.d + 3.5) : 100, 100), Math.max(mix[k * 2], mix[k * 2 + 1]), smooth(0.3, 0.7, fbm(tPos[k * 3] / 45, tPos[k * 3 + 2] / 45, 3))], k * 4);
+    data.set([real ? meshH(tPos[k * 3], tPos[k * 3 + 2]) : H[k], real && real.onPaved(tPos[k * 3], tPos[k * 3 + 2]) ? 0 : Math.min(nr ? nr.d : 100, sd ? Math.max(0, sd.d + 3.5) : 100, 100), Math.max(mix[k * 2], mix[k * 2 + 1]), smooth(0.3, 0.7, fbm(tPos[k * 3] / 45, tPos[k * 3 + 2] / 45, 3))], k * 4);
   }
+  // gardens and the residential streets: mown lawn, not a meadow
+  if (real && real.lu) for (let k = 0; k < TW * TW; k++) if (real.landuse(tPos[k * 3], tPos[k * 3 + 2]) === 6) data[k * 4 + 2] = Math.max(data[k * 4 + 2], 0.7);
   for (const s of stamps) {            // grazed pasture and stubble: shorter grass, or none
     const i0 = Math.round((s.x + TS / 2) / TC), j0 = Math.round((s.z + TS / 2) / TC), n = Math.ceil(s.r / TC);
     for (let j = j0 - n; j <= j0 + n; j++) for (let i = i0 - n; i <= i0 + n; i++) {
@@ -2454,34 +2501,28 @@ if (real && real.osm.buildings.length) {
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
   const hedgeMat = new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), stoneWallMat = new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 });
   seasonal.hedge = { material: hedgeMat };
-  // front gardens: on about one house in three by the road a low hedge along the pavement, with a gap for the path and
-  // the drive (invented, beside houses the map has)
+  // the front gardens' borders along the street, as the yards above were laid out: a low wall or a hedge, with gaps for
+  // the drive and the path to the door
   {
-    const hm = new THREE.InstancedMesh(box, hedgeMat, 1200); hm.count = 0;
+    const hm = new THREE.InstancedMesh(box, hedgeMat, 1500), wm = new THREE.InstancedMesh(box, stoneWallMat, 1500); hm.count = wm.count = 0;
     const m4h = new THREE.Matrix4(), qh = new THREE.Quaternion(), sh = new V3(), ph = new V3();
-    for (const [x, z, w, d, , , , kind] of B) {
-      if (hm.count >= 1190 || (kind !== 0 && kind !== 4) || w * d > 320 || rnd() > 0.35) continue;
-      const nr = nearRoad(x, z); if (!nr || nr.d > 30) continue;
-      const i = nr.i, sd = ((x - P[i].x) * R[i].x + (z - P[i].z) * R[i].z) > 0 ? 1 : -1;
-      if (onBridge[i] || !(meta(i) & 8)) continue;                                // only in the villages
-      const edge = halfW(i) + (meta(i) & (sd > 0 ? 4 : 2) ? 2.4 : 1.1) + 0.45;
-      if (nr.d - Math.min(w, d) / 2 - edge < 2.6) continue;                       // no room between the pavement and the house
-      const tl = Math.hypot(T[i].x, T[i].z) || 1, tx = T[i].x / tl, tz = T[i].z / tl, along = (x - P[i].x) * tx + (z - P[i].z) * tz;
-      for (const half of [-1, 1]) {
-        if (rnd() < 0.25) continue;
-        const L = 2.5 + rnd() * 3.5, sft = along + half * (L / 2 + 1.6);
-        const hx = P[i].x + R[i].x * sd * edge + tx * sft, hz = P[i].z + R[i].z * sd * edge + tz * sft;
-        let clear = true;
-        for (const f of [-0.5, 0, 0.5]) {
-          const ex = hx + tx * L * f, ez = hz + tz * L * f, sdd = nearSide(ex, ez), rr = nearRoad(ex, ez);
-          if ((sdd && sdd.d < 7) || (real.onPaved && real.onPaved(ex, ez)) || (rr && rr.d < halfW(rr.i) + 1.2)) clear = false;     // well clear of corners and side roads
-        }
-        if (!clear) continue;
-        qh.setFromAxisAngle(up, Math.atan2(tx, tz));
-        hm.setMatrixAt(hm.count++, m4h.compose(ph.set(hx, meshH(hx, hz) - 0.15, hz), qh, sh.set(0.6 + rnd() * 0.2, 0.95 + rnd() * 0.45, L)));
+    for (const L of real.lots || []) {
+      if (L.border === 'none') continue;
+      const m = L.border === 'wall' ? wm : hm; if (m.count >= 1490) continue;
+      // the stretch of frontage, less the gaps, in pieces
+      let runs = [[L.lot0, L.lot1]];
+      for (const [g0, g1] of L.gaps) runs = runs.flatMap(([a, b]) => g1 <= a || g0 >= b ? [[a, b]] : [[a, g0], [g1, b]].filter(([p, q]) => q - p > 0.8));
+      for (const [a, b] of runs) {
+        const mid = (a + b) / 2, len = b - a, l = L.edge + 0.35, i = L.i;
+        const x = P[i].x + L.tx * mid + R[i].x * L.sd * l, z = P[i].z + L.tz * mid + R[i].z * L.sd * l;
+        const sv = nearSide(x, z), rr = nearRoad(x, z);
+        if ((sv && sv.d < 4) || (rr && rr.d < halfW(rr.i) + 0.4)) continue;
+        qh.setFromAxisAngle(up, Math.atan2(L.tx, L.tz));
+        const wall = m === wm, hgt = wall ? 0.55 + rnd() * 0.3 : 0.95 + rnd() * 0.45;
+        m.setMatrixAt(m.count++, m4h.compose(ph.set(x, meshH(x, z) - 0.1, z), qh, sh.set(wall ? 0.28 : 0.65, hgt, len)));
       }
     }
-    hm.castShadow = hm.receiveShadow = true; hm.frustumCulled = false; scene.add(hm);
+    for (const m of [hm, wm]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 }), postMat = new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.5 });
   const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
