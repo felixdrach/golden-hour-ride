@@ -337,7 +337,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 46 · 02.12. 14:54';
+  const BUILD = 'build 47 · 02.12. 15:09';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -715,7 +715,7 @@ scene.add(terrain);
 
 /* ---------- road ---------- */
 const TILES = Math.round(LEN / 12);
-// the road is as wide as the map says (4.2 to 7.5 m; 7 m where it says nothing): everything built from the edge outwards
+// the road is as wide as the map says (4.2 to 11 m; 7 to 8.5 m for main roads where it says nothing): everything built from the edge outwards
 // (kerbs, pavements, verges) moves with it
 const RW = (typeof real !== 'undefined' && real && real.rwide) || null;
 const at01 = (a, i) => a[Math.max(0, Math.min(a.length - 1, Math.round(i / N * (a.length - 1))))];
@@ -967,6 +967,136 @@ if (bridgeRuns.length) {
     m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
   }
   st0.bridges = bridgeRuns.map(r => Math.round(r.length * LEN / N));
+}
+
+/* ---------- railways, the bridges that carry railways and roads over the route, and tunnels on the route ---------- */
+// Track: a ballast bed with sleepers and two rails, on the ground as the survey has it, overhead masts where the line is
+// electrified. A bridge (a railway's or another road's) is a concrete deck from one end to the other, at least 5 m above
+// the route where it crosses, on abutments and piers. In a tunnel the road runs through a concrete tube.
+if (real && ((real.osm.rail || []).length || (real.osm.over || []).length || (real.tunnels || []).length)) {
+  const pave = (x, z) => real.pavedSet.add((Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768);
+  const conc = [], steel = [], dark = [], lamps = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3();
+  const box = (list, x, y, z, ang, w, h, l) => { q.setFromAxisAngle(up, ang); list.push(m4.compose(ps.set(x, y, z), q, sc.set(w, h, l)).clone()); };   // centred
+  const clearance = (x, z) => { const nr = nearRoad(x, z); return nr && nr.d < halfW(nr.i) + 3 ? nr.y + 5.3 : -1e9; };
+  // heights of a piece: on the ground, or for a bridge a straight deck between its ends, lifted to clear the route
+  const heights = (c, bridge, lift) => {
+    const n = c.length / 2, g = []; for (let k = 0; k < n; k++) g.push(meshH(c[k * 2], c[k * 2 + 1]));
+    if (!bridge) return g;
+    const a = g[0] + lift, b = g[n - 1] + lift; let need = -1e9;
+    for (let k = 0; k < n; k++) need = Math.max(need, clearance(c[k * 2], c[k * 2 + 1]));
+    return g.map((_, k) => Math.max(a + (b - a) * k / Math.max(1, n - 1), need));
+  };
+  const fine = c => {                                  // points every 3 m or closer
+    const o = [c[0], c[1]];
+    for (let k = 2; k < c.length; k += 2) { const n = Math.max(1, Math.ceil(Math.hypot(c[k] - c[k - 2], c[k + 1] - c[k - 1]) / 3)); for (let m = 1; m <= n; m++) o.push(c[k - 2] + (c[k] - c[k - 2]) * m / n, c[k - 1] + (c[k + 1] - c[k - 1]) * m / n); }
+    return o;
+  };
+  const deck = (c, ys, w, thick) => {                  // deck, parapets, abutments at the ends, piers where it stands high
+    const n = c.length / 2; let walled = false;
+    for (let k = 0; k + 1 < n; k++) {
+      const x1 = c[k * 2], z1 = c[k * 2 + 1], x2 = c[k * 2 + 2], z2 = c[k * 2 + 3], L = Math.hypot(x2 - x1, z2 - z1); if (L < 0.1) continue;
+      const ang = Math.atan2(x2 - x1, z2 - z1), mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, y = (ys[k] + ys[k + 1]) / 2, nx = (z2 - z1) / L, nz = -(x2 - x1) / L;
+      box(conc, mx, y - thick / 2, mz, ang, w, thick, L + 0.05);
+      for (const o of [-1, 1]) box(conc, mx + nx * o * (w / 2 - 0.2), y + 0.45, mz + nz * o * (w / 2 - 0.2), ang, 0.35, 0.9, L + 0.05);
+      const g = meshH(mx, mz), nr = nearRoad(mx, mz), over = nr && nr.d < halfW(nr.i) + 1.5;
+      if (k % 6 === 3 && !over && y - thick - g > 1.5) box(conc, mx, (y - thick + g - 1) / 2, mz, ang, w * 0.8, y - thick - g + 1, 1.4);       // a pier
+      if (over && !walled) {                            // abutment walls each side of the route, as under most such bridges
+        for (const sd of [-1, 1]) {
+          const ex = P[nr.i].x + R[nr.i].x * sd * (halfW(nr.i) + 2.2), ez = P[nr.i].z + R[nr.i].z * sd * (halfW(nr.i) + 2.2), gy = Math.min(meshH(ex, ez), P[nr.i].y);
+          box(conc, ex, (y - thick + gy - 0.5) / 2, ez, Math.atan2(T[nr.i].x, T[nr.i].z), 1.2, y - thick - gy + 0.5, w + 1.5);
+        }
+        walled = true;
+      }
+    }
+    for (const k of [0, n - 1]) { const x = c[k * 2], z = c[k * 2 + 1], g = meshH(x, z); if (ys[k] - g > 0.3) box(conc, x, (ys[k] + g - 3) / 2, z, Math.atan2(c[2] - c[0], c[3] - c[1]), w + 0.6, ys[k] - g + 3, 2.5); }
+  };
+  // ---- track
+  const bal = { pos: [], uv: [], idx: [] }, rails = { pos: [], idx: [] };
+  for (let [fl, ...c] of real.osm.rail || []) {
+    if (fl & 1) c = fine(c);
+    const n = c.length / 2, bridge = fl & 1, ys = heights(c, bridge, 0.4).map(v => v + (bridge ? 0 : 0.05));
+    if (!bridge) for (let k = 0; k < n; k++) { const nr = nearRoad(c[k * 2], c[k * 2 + 1]); if (nr && nr.d < halfW(nr.i) + 1) ys[k] = nr.y - 0.4; }   // a level crossing: the rails flush with the asphalt
+    if (bridge) deck(c, ys, 6.4, 1.3);
+    let run = 0; const base = bal.pos.length / 3, rb = rails.pos.length / 3;
+    for (let k = 0; k < n; k++) {
+      const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1);
+      let tx = c[b * 2] - c[a * 2], tz = c[b * 2 + 1] - c[a * 2 + 1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      if (k) run += Math.hypot(c[k * 2] - c[k * 2 - 2], c[k * 2 + 1] - c[k * 2 - 1]);
+      const x = c[k * 2], z = c[k * 2 + 1], y = ys[k], nx = tz, nz = -tx;
+      // the bed: sloping sides down into the ground, a flat top 2.9 m wide
+      for (const [o, dy, u] of [[-2.3, -0.45, -0.25], [-1.45, 0.25, 0], [1.45, 0.25, 1], [2.3, -0.45, 1.25]]) { bal.pos.push(x + nx * o, y + dy, z + nz * o); bal.uv.push(u, run / 0.62); }
+      for (const o of [-0.75, 0.75]) for (const [oo, dy] of [[-0.04, 0.42], [0.04, 0.42]]) rails.pos.push(x + nx * (o + oo), y + dy, z + nz * (o + oo));
+      if (!bridge) for (let o = -3; o <= 3; o += 1.5) pave(x + nx * o, z + nz * o);
+      if (fl & 4 && k % 10 === 5) {                     // overhead line: a mast beside the track, its arm over it, the wire
+        const mx = x + nx * 3.1, mz = z + nz * 3.1, ang = Math.atan2(tx, tz);
+        box(steel, mx, y + 3.6, mz, ang, 0.28, 7.6, 0.28);
+        box(steel, x + nx * 1.6, y + 6.9, z + nz * 1.6, ang + Math.PI / 2, 3.3, 0.1, 0.1);
+      }
+      if (k) {
+        const i = base + k * 4; for (let j = 0; j < 3; j++) bal.idx.push(i - 4 + j, i + j, i - 3 + j, i - 3 + j, i + j, i + 1 + j);
+        const r = rb + k * 4; for (const j of [0, 2]) rails.idx.push(r - 4 + j, r + j, r - 3 + j, r - 3 + j, r + j, r + 1 + j);
+      }
+    }
+    if (fl & 4) for (let k = 5; k + 10 < n; k += 10) {    // the contact wire, mast to mast
+      const x1 = c[k * 2], z1 = c[k * 2 + 1], x2 = c[k * 2 + 20], z2 = c[k * 2 + 21], L = Math.hypot(x2 - x1, z2 - z1);
+      box(steel, (x1 + x2) / 2, (ys[k] + ys[k + 10]) / 2 + 6.0, (z1 + z2) / 2, Math.atan2(x2 - x1, z2 - z1), 0.03, 0.03, L);
+    }
+  }
+  if (bal.idx.length) {
+    const [cv, g] = canvas2d(128, 64);                  // gravel, a sleeper across it
+    g.fillStyle = '#7d766c'; g.fillRect(0, 0, 128, 64);
+    for (let i = 0; i < 900; i++) { const l = 90 + rnd() * 70 | 0; g.fillStyle = `rgb(${l},${l - 6},${l - 14})`; g.fillRect(rnd() * 128, rnd() * 64, 2, 2); }
+    g.fillStyle = '#4e4438'; g.fillRect(6, 22, 116, 18); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(6, 38, 116, 2);
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+    const gb = new THREE.BufferGeometry(); gb.setAttribute('position', new THREE.Float32BufferAttribute(bal.pos, 3)); gb.setAttribute('uv', new THREE.Float32BufferAttribute(bal.uv, 2)); gb.setIndex(bal.idx); gb.computeVertexNormals();
+    const mb = new THREE.Mesh(gb, new THREE.MeshStandardMaterial({ map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 })); mb.receiveShadow = true; scene.add(mb);
+    const gr = new THREE.BufferGeometry(); gr.setAttribute('position', new THREE.Float32BufferAttribute(rails.pos, 3)); gr.setIndex(rails.idx); gr.computeVertexNormals();
+    const mr = new THREE.Mesh(gr, new THREE.MeshStandardMaterial({ color: 0x9a948c, metalness: 0.85, roughness: 0.35 })); mr.castShadow = true; scene.add(mr);
+  }
+  // ---- other roads' bridges over the route
+  for (let [w, ...c] of real.osm.over || []) {
+    c = fine(c);
+    const ys = heights(c, true, 0.8);
+    deck(c, ys, w + 1, 1.2);
+    const n = c.length / 2;
+    for (let k = 0; k + 1 < n; k++) {                   // the asphalt on top
+      const x1 = c[k * 2], z1 = c[k * 2 + 1], x2 = c[k * 2 + 2], z2 = c[k * 2 + 3], L = Math.hypot(x2 - x1, z2 - z1); if (L < 0.1) continue;
+      box(dark, (x1 + x2) / 2, (ys[k] + ys[k + 1]) / 2 + 0.02, (z1 + z2) / 2, Math.atan2(x2 - x1, z2 - z1), w - 0.6, 0.06, L + 0.05);
+    }
+  }
+  // ---- tunnels on the route: a tube over the road and a portal at each end
+  const tube = { pos: [], idx: [] };
+  for (const [r0, r1] of real.tunnels || []) {
+    const i0 = Math.max(0, Math.round(r0 / real.road.length * N)), i1 = Math.min(N - 1, Math.round(r1 / real.road.length * N));
+    const base = tube.pos.length / 3, SEG = 12;
+    for (let i = i0; i <= i1; i++) {
+      const rad = halfW(i) + 1.6;
+      for (let s2 = 0; s2 <= SEG; s2++) { const a = Math.PI * s2 / SEG, o = Math.cos(a) * rad; tube.pos.push(P[i].x + R[i].x * o, P[i].y - 0.3 + Math.sin(a) * Math.min(rad, 6.2), P[i].z + R[i].z * o); }
+      for (let o = -rad - 2; o <= rad + 2; o += 1.5) pave(P[i].x + R[i].x * o, P[i].z + R[i].z * o);
+      if ((i - i0) % 14 === 7) box(lamps, P[i].x + R[i].x * rad * 0.35, P[i].y - 0.3 + Math.min(rad, 6.2) * 0.93, P[i].z + R[i].z * rad * 0.35, Math.atan2(T[i].x, T[i].z), 0.25, 0.1, 1.4);   // lights along the roof
+      if (i > i0) { const b = base + (i - i0) * (SEG + 1); for (let j = 0; j < SEG; j++) tube.idx.push(b - SEG - 1 + j, b + j, b - SEG + j, b - SEG + j, b + j, b + 1 + j); }
+    }
+    for (const i of [i0, i1]) {                          // portals: a concrete face over and round the arch
+      const rad = halfW(i) + 1.6, ang = Math.atan2(T[i].x, T[i].z);
+      box(conc, P[i].x, P[i].y + Math.min(rad, 6.2) + 1.5, P[i].z, ang, rad * 2 + 6, 3.2, 1.2);
+      for (const sd of [-1, 1]) box(conc, P[i].x + R[i].x * sd * (rad + 1.6), P[i].y + 2.5, P[i].z + R[i].z * sd * (rad + 1.6), ang, 3.2, 7.5, 1.2);
+    }
+  }
+  if (tube.idx.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(tube.pos, 3)); g.setIndex(tube.idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x4a4844, roughness: 0.95, side: THREE.DoubleSide })); m.castShadow = m.receiveShadow = true; scene.add(m);
+  }
+  const bx = new THREE.BoxGeometry(1, 1, 1);
+  for (const [list, mat] of [[conc, new THREE.MeshStandardMaterial({ map: speckleTex(256, 128, 46, 2600), color: 0xb9b4aa, roughness: 0.95 })],
+                             [steel, new THREE.MeshStandardMaterial({ color: 0x6d7176, roughness: 0.5, metalness: 0.6 })],
+                             [dark, new THREE.MeshStandardMaterial({ color: 0x3d3d3f, roughness: 0.9 })],
+                             [lamps, new THREE.MeshStandardMaterial({ color: 0xfff1d0, emissive: 0xffd9a0, emissiveIntensity: 3 })]]) {
+    if (!list.length) continue;
+    const m = new THREE.InstancedMesh(bx, mat, list.length);
+    list.forEach((mm, i) => m.setMatrixAt(i, mm));
+    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+  }
+  st0.rail = (real.osm.rail || []).length; st0.over = (real.osm.over || []).length; st0.tunnels = (real.tunnels || []).length;
 }
 
 /* ---------- paint at junctions and crossings: stop lines, zebras, the give-way line across side roads ---------- */
