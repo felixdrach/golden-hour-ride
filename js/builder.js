@@ -347,28 +347,31 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
       });
     };
-    const chunked = async (boxes, mk, what) => {
+    // until: a time limit (the quick build); what has come by then is kept, the rest comes with the survey build
+    const chunked = async (boxes, mk, what, until = Infinity) => {
       const got = new Map(); let next = 0, done = 0, failed = 0;
       const run = async () => {
-        while (next < boxes.length) {
-          const box = boxes[next++];
-          try { for (const e of await overpass(mk(box), () => {}, 90000, 2)) got.set(e.type + e.id, e); } catch { failed++; }
+        while (next < boxes.length && Date.now() < until - 3000) {
+          const box = boxes[next++], left = until - Date.now();
+          try { for (const e of await overpass(mk(box), () => {}, Math.min(90000, left), until === Infinity ? 2 : 1)) got.set(e.type + e.id, e); } catch { failed++; }
           log(`Map: ${what}, area ${++done} of ${boxes.length}…`);
         }
       };
       await Promise.all([run(), run()]);
-      if (failed === boxes.length) throw new Error('OpenStreetMap (Overpass) did not answer; try again in a few minutes');
+      if (next < boxes.length) partial = true;
+      if (failed && failed === done) throw new Error('OpenStreetMap (Overpass) did not answer; try again in a few minutes');
       if (failed) partial = true;
       return [...got.values()];
     };
     const big = size > 3000;
     // the quick build gets the map too, area by area from where the ride starts: the roads all along (they are light),
     // houses, woods and the rest for the first few areas, so the start has its town at once; the survey build adds the rest
-    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800).slice(0, big ? 4 : 99), mkMap, 'houses and woods')])
+    const until = Date.now() + 75000;
+    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800).slice(0, 4), mkMap, 'houses and woods', until)])
       : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
-      [ways, els] = quick ? await Promise.race([both, sleep(60000).then(() => { throw new Error('the map server is slow'); })]) : await both;
+      [ways, els] = await both;
       mapOk = !partial || quick;
       if (partial) warnings.push('part of the map did not load: it is fetched again on the next ride');
     } catch (err) {
