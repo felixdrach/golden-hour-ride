@@ -209,7 +209,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 13;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts
+export const MAP_VERSION = 14;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -508,7 +508,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       for (const step of [-1, 1]) {
         if (m + step < 0 || m + step >= pts.length || d[m + step][0] <= 3.5) continue;
         const arm = [m]; let run = 0, qq = m + step;
-        while (qq >= 0 && qq < pts.length && run < 150 && d[qq][0] > 3.5) { run += 3; arm.push(qq); qq += step; }
+        while (qq >= 0 && qq < pts.length && run < 450 && d[qq][0] > 3.5) { run += 3; arm.push(qq); qq += step; }
         if (d[arm[arm.length - 1]][0] < 12 || arm.length < 4) continue;
         const hj = H[d[m][1]];
         let ys = arm.map((a, n) => { const h = terrain.at(pts[a][0], pts[a][1]); let f = Math.min(1, n * 3 / 25); f = f * f * (3 - 2 * f); return hj * (1 - f) + (h === null ? hj : h) * f; });
