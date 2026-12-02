@@ -15,8 +15,8 @@ onmessage = async e => {
     // a quick course that came without its map (the map servers were slow when it was planned): first the map on the
     // quick heights, which takes a minute or two, so the houses are there long before the survey heights are
     if (rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
-      postMessage({ log: 'Map: houses and woods first, survey heights after…' });
-      const r = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'quick', track: rec.track, fallback, focus, hurry: false },
+      postMessage({ log: 'Map: houses and woods for the next 4 km first, survey heights after…' });
+      const r = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'quick', track: rec.track, fallback, focus, near: 4000, hurry: false },
         msg => postMessage({ log: msg }), () => {});
       const now = await getCourse(id);
       if (now?.osm?.buildings?.length) return postMessage({ done: true, warnings: r.warnings, quality: 'quickmap' });

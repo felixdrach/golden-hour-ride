@@ -382,7 +382,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
           for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
       }
-      return [...best.entries()].filter(e => !part || e[1] < near * 1.5).sort((p, q) => p[1] - q[1]).map(([key]) => {
+      return [...best.entries()].filter(e => !(part || (quick && near)) || e[1] < near * 1.5).sort((p, q) => p[1] - q[1]).map(([key]) => {
         const [a, b] = key.split('_').map(Number);
         const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
         return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
@@ -405,15 +405,17 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       return [...got.values()];
     };
     const big = size > 3000;
-    // the quick build gets the map too, area by area from where the ride starts: the roads all along (they are light),
-    // houses, woods and the rest for the first few areas, so the start has its town at once; the survey build adds the rest
-    const until = hurry ? Date.now() + 75000 : Infinity;
-    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(hurry ? areas(800).slice(0, 4) : areas(800), mkMap, 'houses and woods', until)])
+    // The first, quick build (the planner's) only waits 15 s, for the roads of the first few kilometres (bridges, widths):
+    // you set off on the ground and the road, and the map follows while you ride, the part ahead of you first (the
+    // background build is asked for the next 4 km, then the next 3 km at survey detail, then all of it)
+    const until = hurry ? Date.now() + 15000 : Infinity;
+    const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 3), mkRoads, 'roads', until), Promise.resolve([])])
+      : quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
       : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
       [ways, els] = await both;
-      mapOk = !partial || quick;
+      mapOk = (!partial || quick) && !(quick && hurry);
       if (partial) warnings.push('part of the map did not load: it is fetched again on the next ride');
     } catch (err) {
       both.catch(() => {});
