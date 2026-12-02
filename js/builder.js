@@ -211,7 +211,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log) {
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 11;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0 }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -366,8 +366,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const big = size > 3000;
     // the quick build gets the map too, area by area from where the ride starts: the roads all along (they are light),
     // houses, woods and the rest for the first few areas, so the start has its town at once; the survey build adds the rest
-    const until = Date.now() + 75000;
-    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800).slice(0, 4), mkMap, 'houses and woods', until)])
+    const until = hurry ? Date.now() + 75000 : Infinity;
+    const both = quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(hurry ? areas(800).slice(0, 4) : areas(800), mkMap, 'houses and woods', until)])
       : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {

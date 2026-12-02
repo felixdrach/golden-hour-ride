@@ -12,6 +12,16 @@ onmessage = async e => {
     // the routed line it was built on (stored since map version 3); older routes are routed again, and only if the
     // routing server is down rebuilt along a curve smoothed through the stored road (every 15 m)
     const c = rec.course, fallback = c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
+    // a quick course that came without its map (the map servers were slow when it was planned): first the map on the
+    // quick heights, which takes a minute or two, so the houses are there long before the survey heights are
+    if (rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
+      postMessage({ log: 'Map: houses and woods first, survey heights after…' });
+      const r = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'quick', track: rec.track, fallback, focus, hurry: false },
+        msg => postMessage({ log: msg }), () => {});
+      const now = await getCourse(id);
+      if (now?.osm?.buildings?.length) return postMessage({ done: true, warnings: r.warnings, quality: 'quickmap' });
+      postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
+    }
     const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track, fallback, focus, near: rec.info.quality === 'quick' ? 3000 : 0 },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });

@@ -292,7 +292,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 40 · 02.12. 10:47';
+  const BUILD = 'build 41 · 02.12. 10:50';
   let MAPV = null;
   const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -2862,7 +2862,7 @@ if (COURSE_INFO.mine && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality 
       w.terminate();
       if (m.already) { chip.remove(); return; }
       if (m.quality !== 'nomap') localStorage.removeItem(MAP_TRIED);
-      const parts = m.quality === 'part' ? ['survey heights and map for the next 3 km'] : [(COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part') && 'survey heights', m.quality !== 'nomap' && 'map details'].filter(Boolean);
+      const parts = m.quality === 'quickmap' ? ['houses and map'] : m.quality === 'part' ? ['survey heights and map for the next 3 km'] : [(COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part') && 'survey heights', m.quality !== 'nomap' && 'map details'].filter(Boolean);
       if (!parts.length) { chip.textContent = 'Map details: the map server is busy, tried again later'; failed(); setTimeout(() => chip.remove(), 12000); return; }
       chip.innerHTML = mapOnly ? '<span>Map details saved: the next ride shows them</span><button class="go">Switch now</button><button>OK</button>'
         : `<span>${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready${m.quality === 'nomap' ? ' (map details next ride)' : ''}</span><button class="go">Switch now</button><button>Later</button>`;
