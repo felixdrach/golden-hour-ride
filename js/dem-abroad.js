@@ -159,7 +159,7 @@ export async function fetchAbroadTile(zone, i, j, log) {
   if (have) return have;
   const [lat, lon] = utmToLl(i * 1000 + 500, j * 1000 + 500, zone);
   const srcs = [];
-  if (inBZ(lat, lon)) srcs.push(['South Tyrol DTM 2.5 m © Provinz Bozen (CC0)', fromBZ]);
+  if (inBZ(lat, lon)) srcs.push(['DTM 2.5 m © Autonome Provinz Bozen – Südtirol', fromBZ]);
   if (inAT(lat, lon)) srcs.push(['ALS-DGM © BEV (CC BY 4.0)', fromBEV]);
   if (inFR(lat, lon)) srcs.push(['RGE ALTI® © IGN (Licence Ouverte)', fromIGN]);
   let data = null; const credits = [];
