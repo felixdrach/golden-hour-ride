@@ -372,7 +372,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 67 · 06.12. 14:21';
+  const BUILD = 'build 68 · 06.12. 14:41';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -753,7 +753,8 @@ const HMAX = EAGER ? Math.max(...tileList.map(t => Math.max(...ensureH(t)))) : M
 const groundColour = (() => {
   const col = new THREE.Color();
   const LU_SOIL = new THREE.Color(1.1, 0.8, 0.55), LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
-  const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1);
+  const gA = new THREE.Color(0.8, 0.95, 0.7), gB = new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), ALP_TURF = new THREE.Color(1.35, 1.12, 0.62);
+  let rkAlt = 0;
   return (x, z, h, ny, out) => {          // out: [r, g, b, rock, snow]
     // bare rock on steep slopes and snow on the tops belong to the invented alpine valley; a real German hill is green to its top
     const AL = real && real.alpine, rk = AL ? Math.min(1, smooth(0.8, 0.6, ny) * smooth(1300, 1800, h) + smooth(2200, 2600, h) * 0.7) : real ? 0 : smooth(0.86, 0.66, ny),
@@ -769,9 +770,16 @@ const groundColour = (() => {
       else if (u === 6) col.lerp(LU_LAWN, 0.4);
       else if (u === 7) col.lerp(LU_SCRUB, 0.5);
     }
-    col.lerp(white, rk);   // tint the grass, leave rock alone
+    // up in the Alps the meadows turn to short, tawny alpine turf (above about 1500 m), and above 2300 m to scree and grey
+    // rock between thin patches of grass, as the passes look in summer
+    if (AL && h > 1300) {
+      const up = smooth(1500, 2300, h), p2 = fbm(x / 60 + 3, z / 60 - 5, 3);
+      col.lerp(ALP_TURF, up * (0.35 + 0.35 * p2));
+      rkAlt = Math.min(1, smooth(2250, 2700, h) * smooth(0.35, 0.65, p2) * 0.85);
+    } else rkAlt = 0;
+    col.lerp(white, Math.max(rk, rkAlt));   // tint the grass, leave rock alone
     if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
-    out[0] = col.r; out[1] = col.g; out[2] = col.b; out[3] = rk; out[4] = sn; return out;
+    out[0] = col.r; out[1] = col.g; out[2] = col.b; out[3] = Math.max(rk, rkAlt); out[4] = sn; return out;
   };
 })();
 // a tile's ground: positions, normals, colours, rock and snow, and the baked shade
@@ -986,9 +994,9 @@ function asphaltTex(paint = true) {
   }
   if (paint) {
     g.fillStyle = 'rgba(224,220,206,0.92)';              // paint
-    const xs = paint === 'centre' ? [505] : [36, 972, 505];
+    const xs = paint === 'centre' ? [505] : paint === 'edges' ? [36, 972] : [36, 972, 505];
     if (paint !== 'centre') { g.fillRect(36, 0, 16, Hh); g.fillRect(972, 0, 16, Hh); }
-    g.fillRect(505, 0, 14, Hh / 3);
+    if (paint !== 'edges') g.fillRect(505, 0, 14, Hh / 3);
     for (let i = 0; i < (paint === 'centre' ? 2000 : 6000); i++) {                     // worn paint
       const s = 1 + rnd() * 3;
       g.fillStyle = 'rgba(72,72,76,0.7)'; g.fillRect(xs[i % xs.length] + rnd() * 16, rnd() * Hh, s, s * (1 + rnd() * 3));
@@ -1041,23 +1049,25 @@ const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
   // the lines as German roads have them: out of town edge lines and a dashed middle line, in town the middle line only,
   // none on side streets, tracks and roads too narrow for two lanes
   const np = new Float32Array((N + 1) * 2);          // 0 all lines, 1 the middle line only, 2 none
-  for (let i = 0; i <= N; i++) { const m = meta(i % N), v = m & 1 ? 2 : m & 8 ? 1 : 0; np[i * 2] = np[i * 2 + 1] = v; }
+  const ne = new Float32Array((N + 1) * 2);          // 1: the edge lines only (a narrow mountain road abroad)
+  for (let i = 0; i <= N; i++) { const m = meta(i % N), v = m & 1 ? 2 : m & 8 ? 1 : 0; np[i * 2] = np[i * 2 + 1] = v; ne[i * 2] = ne[i * 2 + 1] = v === 0 && m & 16 ? 1 : 0; }
   roadGeo.setAttribute('aPlain', new THREE.BufferAttribute(np, 1));
+  roadGeo.setAttribute('aEdges', new THREE.BufferAttribute(ne, 1));
 }
 {
   const m = new Float32Array((N + 1) * 4);
   for (let i = 0; i <= N; i++) { const j = i % N; m.set([mouth[j * 2], mouth[j * 2 + 1], mouth[j * 2], mouth[j * 2 + 1]], i * 4); }
   roadGeo.setAttribute('aMouth', new THREE.BufferAttribute(m, 2));
 }
-const asphaltPlain = asphaltTex(false), asphaltCentre = asphaltTex('centre');
+const asphaltPlain = asphaltTex(false), asphaltCentre = asphaltTex('centre'), asphaltEdges = asphaltTex('edges');
 const road = new THREE.Mesh(roadGeo,
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
 road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
-  s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uPlain = { value: asphaltPlain }; s.uniforms.uCentre = { value: asphaltCentre };
-  s.vertexShader = 'attribute vec2 aMouth; attribute float aPlain; varying float vPlain; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth;');
-  s.fragmentShader = `uniform float uTime, uRain; uniform sampler2D uPlain, uCentre; varying float vPlain; varying vec3 vWp; varying vec2 vMouth;
+  s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uPlain = { value: asphaltPlain }; s.uniforms.uCentre = { value: asphaltCentre }; s.uniforms.uEdges = { value: asphaltEdges };
+  s.vertexShader = 'attribute vec2 aMouth; attribute float aPlain; attribute float aEdges; varying float vPlain; varying float vEdges; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vEdges = aEdges; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth;');
+  s.fragmentShader = `uniform float uTime, uRain; uniform sampler2D uPlain, uCentre, uEdges; varying float vPlain; varying float vEdges; varying vec3 vWp; varying vec2 vMouth;
     vec2 rip(vec2 p, float t){
       vec2 i = floor(p), f = fract(p) - 0.5;
       float h1 = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h1 * 57.31 + 0.37);
@@ -1069,7 +1079,7 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     vec2 mUv = vMapUv;                       // across a junction's mouth, take plain asphalt from beside the edge line instead
     if (vMouth.x > 0.5 && mUv.x < 0.075) mUv.x += 0.11;
     if (vMouth.y > 0.5 && mUv.x > 0.925) mUv.x -= 0.11;
-    diffuseColor *= mix(mix(texture2D(map, mUv), texture2D(uCentre, mUv), clamp(vPlain, 0., 1.)), texture2D(uPlain, mUv), clamp(vPlain - 1., 0., 1.));`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    diffuseColor *= mix(mix(mix(texture2D(map, mUv), texture2D(uEdges, mUv), clamp(vEdges, 0., 1.)), texture2D(uCentre, mUv), clamp(vPlain, 0., 1.)), texture2D(uPlain, mUv), clamp(vPlain - 1., 0., 1.));`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     if (uRain > 0.01) {
       vec2 rp = rip(vWp.xz * 3.2, uTime) + rip(vWp.xz * 2.1 + 13.7, uTime * 0.9 + 3.);
       normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
@@ -1780,7 +1790,9 @@ const frameHooks = [];            // called every frame (add-ons, and things tha
       for (const st of stamps) short = Math.max(short, st.amt * smooth(st.r, st.r * 0.55, Math.hypot(x - st.x, z - st.z)));   // grazed pasture and stubble
       data[k * 4] = real ? meshH(x, z) : meshCoarse(x, z);
       data[k * 4 + 1] = real && real.onPaved(x, z) ? 0 : Math.min(nr ? nr.d : 100, sd ? Math.max(0, sd.d + 3.5) : 100, 100);
-      data[k * 4 + 2] = short; data[k * 4 + 3] = smooth(0.3, 0.7, fbm(x / 45, z / 45, 3));
+      // the Alps: the grass shorter and drier the higher it grows (alpine turf above about 1700 m)
+      const hAlp = real && real.alpine ? data[k * 4] : 0, alp = smooth(1600, 2300, hAlp);
+      data[k * 4 + 2] = Math.max(short, alp * 0.8); data[k * 4 + 3] = Math.max(smooth(0.3, 0.7, fbm(x / 45, z / 45, 3)), smooth(1400, 2100, hAlp) * 0.85);
     }
     fieldO.value.set(ox, oz); field.needsUpdate = true;
   };
@@ -2270,7 +2282,7 @@ if (!EAGER) {
     for (const [, t, d] of todo) { tileMesh.build(t); treesFor(t); if (!all || d > 1500) break; }
   };
 }           // builds the squares of land the rider can see (set below for real courses)
-if (real && real.osm.buildings.length) {
+if (real && real.osm) {                 // (also with no houses yet: walls, rails, posts and signs along the road)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
   // Wall textures, each one bay of wall (3.4 m wide, one storey high) with one window; repeated across each wall so
@@ -2687,6 +2699,31 @@ if (real && real.osm.buildings.length) {
     }
   }
 
+  // what keeps you on a mountain road, read from the ground beside it (OpenStreetMap seldom maps it): where the land
+  // falls away steeply on one side, a guard rail (Germany, Austria, Switzerland) or a row of stone blocks (Italy, France
+  // and the south); where the slope rises steeply on the other, a dry stone retaining wall. Out of town only, not on
+  // bridges or across side roads, and only in runs of 18 m or more.
+  if (real) {
+    const cc = real.country || 'de', blocks = !['de', 'at', 'ch', 'li'].includes(cc), step = Math.max(1, Math.round(3 / (LEN / N)));
+    for (const sd of [-1, 1]) {
+      let run = [], kindNow = -1;
+      const flush = () => { if (run.length * step * LEN / N >= 18) for (const l of run) cellOf((l[0] + l[2]) / 2, (l[1] + l[3]) / 2).L.push(l); run = []; };
+      for (let i = 0; i + step < N; i += step) {
+        const m = meta(i), j = i + step, hw = halfW(i);
+        if (m & 8 || onBridge[i] || onBridge[j] || mouth[i * 2 + (sd > 0 ? 1 : 0)]) { flush(); kindNow = -1; continue; }
+        const y = P[i].y, gx = (o) => meshH(P[i].x + R[i].x * sd * o, P[i].z + R[i].z * sd * o);
+        const drop = y - gx(hw + 10), rise = gx(hw + 6) - y;
+        const kind = drop > 5 ? (blocks ? 5 : 2) : rise > 3.5 ? 6 : -1;
+        if (kind !== kindNow) { flush(); kindNow = kind; }
+        if (kind < 0) continue;
+        const o = sd * (hw + (kind === 6 ? 0.9 : 0.6));
+        run.push([P[i].x + R[i].x * o, P[i].z + R[i].z * o, P[j].x + R[j].x * o, P[j].z + R[j].z * o, kind, +Math.min(2.2, Math.max(1, rise * 0.6)).toFixed(1), +y.toFixed(2)]);
+      }
+      flush();
+    }
+    window.__barriers = [...cells.values()].reduce((a, c) => { for (const l of c.L) if (l.length > 5) a[l[4]] = (a[l[4]] || 0) + 1; return a; }, {});
+  }
+
   // the materials are shared by all squares
   const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 500; i++) { const l = 30 + rnd() * 50 | 0; hg.fillStyle = `rgb(${l * 0.7 | 0},${l + 20},${l * 0.4 | 0})`; hg.fillRect(rnd() * 64, rnd() * 64, 2 + rnd() * 3, 2 + rnd() * 3); }
@@ -2696,6 +2733,13 @@ if (real && real.osm.buildings.length) {
   speck(sg, 128, 128, 150, 90, 900);
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; };
   const hedgeMat = new THREE.MeshStandardMaterial({ map: tex(hc), roughness: 1 }), stoneWallMat = new THREE.MeshStandardMaterial({ map: tex(sc2), roughness: 1 });
+  // the Alps: grey granite, laid dry in rough courses; and the stone blocks along a pass road, pale and weathered
+  const [gc2, gg] = canvas2d(128, 128); gg.fillStyle = '#4a4946'; gg.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 16) for (let x = -rnd() * 20; x < 128; x += 18 + rnd() * 16) { const l = rnd() * 50 | 0, w = 14 + rnd() * 16; gg.fillStyle = `rgb(${150 + l},${148 + l},${140 + l})`; gg.fillRect(x + 1.5, y + 1.5, w, 12 + rnd() * 2); }
+  speck(gg, 128, 128, 90, 60, 1200);
+  const graniteWallMat = new THREE.MeshStandardMaterial({ map: tex(gc2), roughness: 1 });
+  const [bc2, bg2] = canvas2d(32, 32); bg2.fillStyle = '#7f7b73'; bg2.fillRect(0, 0, 32, 32); speck(bg2, 32, 32, 95, 70, 220);
+  const guardStoneMat = new THREE.MeshStandardMaterial({ map: tex(bc2), roughness: 0.95 });
   seasonal.hedge = { material: hedgeMat };
   // the front gardens' borders along the street, as the yards above were laid out: a low wall or a hedge, with gaps for
   // the drive and the path to the door
@@ -2763,12 +2807,15 @@ if (real && real.osm.buildings.length) {
     const im = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, n)); m.count = 0; meshes.push(m); return m; };
     const put = (m, x, y, z, a, sx, sy, sz, colour) => { q.setFromAxisAngle(up, a); m.setMatrixAt(m.count, m4.compose(ps.set(x, y, z), q, sc.set(sx, sy, sz))); if (colour !== undefined) m.setColorAt(m.count, col.set(colour)); m.count++; };
     const n = c.L.length, hedges = im(box, hedgeMat, n), walls = im(box, stoneWallMat, n), rails = im(box, steel, n), posts = im(box, postMat, n), fences = im(fenceGeo, fenceMat, n);
-    for (const [x1, z1, x2, z2, kind] of c.L) {
-      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), y = meshH(mx, mz);
+    const guards = im(box, guardStoneMat, n), retain = im(box, real.alpine ? graniteWallMat : stoneWallMat, n);
+    for (const [x1, z1, x2, z2, kind, hgt, ry0] of c.L) {
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), ry = ry0 ?? meshH(mx, mz), y = ry0 ?? meshH(mx, mz);
       if (kind === 0) put(hedges, mx, y - 0.5, mz, a, len + 0.5, 2.1 + rnd() * 0.3, 1.3 + rnd() * 0.3);
       else if (kind === 1) put(walls, mx, y - 0.5, mz, a, len + 0.3, 1.6, 0.55);
-      else if (kind === 2) { put(rails, mx, y + 0.5, mz, a, len + 0.05, 0.3, 0.07); put(posts, x1, meshH(x1, z1) - 0.05, z1, a, 0.1, 0.85, 0.1); }   // only what OpenStreetMap maps
+      else if (kind === 2) { put(rails, mx, y + 0.5, mz, a, len + 0.05, 0.3, 0.07); put(posts, x1, (ry0 ?? meshH(x1, z1)) - 0.05, z1, a, 0.1, 0.85, 0.1); }   // as mapped, or where the land falls away
       else if (kind === 4) put(fences, mx, y, mz, a, len, 1.2, 1);
+      else if (kind === 5) put(guards, mx, ry - 0.2, mz, a, 0.7, 0.7, 0.4);                          // a stone block every 3 m
+      else if (kind === 6) put(retain, mx, ry - 0.3, mz, a, len + 0.08, hgt + 0.3, 0.6);                 // the wall up to the slope
     }
     // street lamps: a grey pole with an arm and a lamp head reaching over the road
     const poles = im(box, poleMat, c.lamps.length * 3 + c.signs.length * 2 + 2);     // (lamps: pole, arm, head; zebras: a post each side)
@@ -3827,6 +3874,12 @@ $('restart').addEventListener('click', () => { st.s = 0; });
     });
     tabs.append(t);
   }
+  // a tap on the picture (the road, the sky) closes whatever is open: the topic panel, the route planner, the ride log, any pop-up
+  $('c').addEventListener('pointerdown', async () => {
+    if (document.getElementById('planner')) (await import('./js/planner.js')).togglePlanner({});
+    if ($('log') && !$('log').hidden) $('log').hidden = true;
+    for (const el of document.querySelectorAll('.hpop, #radiopop, #trafficpop')) if (!el.classList.contains('inline')) el.hidden = true;
+  });
   // a tap anywhere else (the road, the map) closes the open panel
   document.addEventListener('pointerdown', e => { if (openTab && !e.target.closest('.tpanel, #tabs, .hpop, #radiopop, #trafficpop')) close(); });
   addEventListener('resize', () => { const p = panels.find(p => !p.hidden); if (p) place(p); });

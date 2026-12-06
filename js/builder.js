@@ -253,7 +253,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 19;   // 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
+export const MAP_VERSION = 20;   // 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike' }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -924,6 +924,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         if (w < 5 && !(f & 1)) f |= 1;                // too narrow for lines
         // a country road (Kreisstraße, small road) mapped with neither lanes nor width is mostly 5.5 to 6 m without a centre line
         if ((cls === 'tertiary' || cls === 'unclassified') && !t.lanes && !t.width && t.lane_markings !== 'yes') f |= 1;
+        // a mountain road south and west of the Alps' German-speaking side (Italy, France, Slovenia…): where it climbs
+        // steadily and no width is mapped, mostly about 6 m with the edge lines only, no middle line (Stelvio, Gavia, Galibier)
+        const kk = Math.min(H.length - 1, k + 30), k0 = Math.max(0, k - 30), steep = Math.abs(H[kk] - H[k0]) / ((kk - k0) * STEP) > 0.05;
+        if (!(f & 1) && !['de', 'at', 'ch'].includes(COUNTRY) && ['secondary', 'tertiary', 'unclassified'].includes(cls) && !t.width && t.lane_markings !== 'yes' && steep) { f |= 16; w = Math.min(w, 6); }
         rawW.push(Math.max(4.2, Math.min(11, w)));
         const ms = parseInt(t.maxspeed); rawV.push(ms > 0 ? Math.min(25, Math.round(ms / 10)) : 0);
         // the arrows painted in the rider's lane: the right-hand lane of turn:lanes in his direction
@@ -959,7 +963,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     }
     for (let r = 0; r < raw.length; r++) {                // no flicker: the majority of five neighbours, bit by bit
       let f = 0;
-      for (const bit of [1, 2, 4, 8]) { let c = 0, n = 0; for (let q = Math.max(0, r - 2); q <= Math.min(raw.length - 1, r + 2); q++) { n++; if (raw[q] & bit) c++; } if (c * 2 > n) f |= bit; }
+      for (const bit of [1, 2, 4, 8, 16]) { let c = 0, n = 0; for (let q = Math.max(0, r - 2); q <= Math.min(raw.length - 1, r + 2); q++) { n++; if (raw[q] & bit) c++; } if (c * 2 > n) f |= bit; }
       rmeta[r] = f;
     }
     // width (in 10 cm), speed limit (in 10 km/h) and the distance of a separate path left and right (in 25 cm), smoothed
