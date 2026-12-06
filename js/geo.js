@@ -30,7 +30,7 @@ export function haversine(a, b) {
 }
 
 /* ---------- GeoTIFF: 32-bit float, uncompressed or LZW, with or without a predictor, in strips or tiles ---------- */
-function lzw(src, size) {
+export function lzw(src, size) {
   const out = new Uint8Array(size), prefix = new Int32Array(4096), suffix = new Uint8Array(4096), first = new Uint8Array(4096), len = new Int32Array(4096);
   for (let i = 0; i < 256; i++) { prefix[i] = -1; suffix[i] = i; first[i] = i; len[i] = 1; }
   let next = 258, bits = 9, buf = 0, nbits = 0, pos = 0, prev = -1, op = 0;
@@ -123,7 +123,9 @@ export function readGeoTiff(bytes, inflated = null) {
     const x0 = (b % across) * bw, y0 = Math.floor(b / across) * bh;
     for (let r = 0; r < rows && y0 + r < h; r++) out.set(vals.subarray(r * bw, r * bw + Math.min(bw, w - x0)), (y0 + r) * w + x0);
   }
-  const scale = tags[33550], tie = tags[33922], res = scale ? scale[0] : 1;
+  const scale = tags[33550], tie = tags[33922], mt = tags[34264];
+  if (!tie && mt) return { w, h, data: out, west: mt[3], north: mt[7], res: mt[0] };       // a model transformation instead (GeoServer)
+  const res = scale ? scale[0] : 1;
   return { w, h, data: out, west: tie ? tie[3] - tie[0] * res : 0, north: tie ? tie[4] + tie[1] * res : 0, res };
 }
 

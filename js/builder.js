@@ -1,6 +1,7 @@
 // Builds a ride course in the browser, from place names to a finished course, the same way
 // tools/build_course_de.py does it: OpenStreetMap routing, the German 1 m terrain survey (DGM1) from
 // hoehendaten.de, and buildings, woods, bridges and side roads from OpenStreetMap.
+import { fetchAbroadTile } from './dem-abroad.js';
 import { llToUtm, utmToLl, haversine, readGeoTiff, readGeoTiffAny, llToLv95, halve, Terrain, b64ToBytes, bytesToB64 } from './geo.js';
 import * as store from './store.js';
 import { get, getJSON, sleep } from './net.js';
@@ -342,7 +343,9 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const [tla, tlo] = utmToLl(i * 1000 + 500, j * 1000 + 500, zone);
     let t = inCH(tla, tlo) ? await fetchSwissTile(zone, i, j, log).catch(err => { log(`  swissALTI3D: ${err.message}`); return { empty: true }; }) : { empty: true };
     if (t.empty && COUNTRY === 'de') t = await fetchTile(zone, i, j, log);
-    if (t.fresh) {
+    if (t.empty && COUNTRY !== 'de') t = await fetchAbroadTile(zone, i, j, log).catch(err => { log(`  survey abroad: ${err.message}`); return { empty: true }; });
+    if (t.fresh && t.quick) { fresh++; log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)`, true); }
+    else if (t.fresh) {
       fresh++;
       log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)${keys.length - n > 1 ? ` (about ${Math.ceil((keys.length - n - 1) * 3.4 / 60)} min left)` : ''}`, true);
       if (n < keys.length - 1) await sleep(3100);          // the service allows about 20 tiles a minute
@@ -353,7 +356,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   if (!quick) log(`  ${keys.length - fresh} tiles were already saved, ${fresh} downloaded`);
   // squares without a survey (abroad): the open terrain tiles fill them
   let filled = false;
-  if (!quick && !part && terrain.tiles.size < keys.length) {
+  if (!quick && !part && (terrain.tiles.size < keys.length || COUNTRY !== 'de')) {      // (abroad a survey may cover only part of a square)
     rough = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
     filled = true;
@@ -498,12 +501,21 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   // ~30 m cells put a road cut into a steep slope (a pass's hairpins) half up the slope, and the profile jumps by 20-35 %
   // over a few metres. There: a median over 200 m and two passes of a 300 m moving average, which keeps the climb and
   // its real changes of gradient over a few hundred metres. Bridges and tunnels were made straight before.
+  const smooth01 = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const median = (a, R) => a.map((_, k) => { const w = a.slice(Math.max(0, k - R), k + R + 1).sort((x, y) => x - y); return w[w.length >> 1]; });
   const mean = (a, R) => { const c = new Float64Array(a.length + 1); for (let k = 0; k < a.length; k++) c[k + 1] = c[k] + a[k];
     return a.map((_, k) => { const i = Math.max(0, k - R), j = Math.min(a.length, k + R + 1); return (c[j] - c[i]) / (j - i); }); };
   let med = median(hts, 2);
   for (let pass = 0; pass < 2; pass++) med = mean(med, 3);
   const coarse = line.map(([E, N]) => fineAt(E, N) ? 0 : 1);
+  // abroad the route's line (from the router) may lie a few metres off a hairpin, half up its bank: where the survey
+  // profile leaves a 300 m smoothing by more than 3 m it is taken back towards it (a real ramp is not that short)
+  if (COUNTRY !== 'de' && !coarse.every(Boolean)) {
+    let wide = median(hts, Math.round(60 / STEP));
+    for (let pass = 0; pass < 2; pass++) wide = mean(wide, Math.round(150 / STEP));
+    const off = mean(med.map((v, k) => smooth01(3, 8, Math.abs(v - wide[k]))), Math.round(40 / STEP));
+    med = med.map((v, k) => v + (wide[k] - v) * Math.min(1, off[k] * 1.5));
+  }
   if (coarse.some(Boolean)) {
     const R = Math.round(150 / STEP);
     let wide = median(hts, Math.round(100 / STEP));
