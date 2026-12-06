@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 70 · 06.12. 16:04';
+  const BUILD = 'build 71 · 06.12. 16:07';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3694,7 +3694,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   const ctx = { scene, camera, P, T, R, N, LEN, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
-  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'parked']) {
+  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'parked', 'video']) {
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
@@ -3817,10 +3817,10 @@ $('restart').addEventListener('click', () => { st.s = 0; });
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts are set from it']]],
     ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
     ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''], ['houses', ''],
-      ['detail', 'Lower it if the picture stutters']]],
+      ['detail', 'Lower it if the picture stutters'], ['videobtn', 'A YouTube video of this road instead of the drawn one, kept in step with you']]],
     ['Sound', [['sound', 'Tap: all sound on or off · ▾ the volumes'], ['radio', 'Tap: on or off · ▾ the stations'], ['newsbtn', ''],
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
-  const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn']);                  // the row is the list
+  const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
   const PANEL = new Set(['plan', 'logbtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
@@ -4032,7 +4032,7 @@ function tick() {
     $('h-di').textContent = (st.dist / 1000).toFixed(2);
   }
 
-  composer.render();
+  if (!window.__rideVideo) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }
