@@ -56,9 +56,11 @@
   #refine.quiet button.go { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.4); }
   body.clean { cursor: none; }
   /* sources and licences: a small note in the corner that opens on a click */
-  #ver { position: fixed; right: 14px; bottom: 26px; font-size: 10px; letter-spacing: .04em; opacity: .5; z-index: 5; text-shadow: 0 1px 6px rgba(0,0,0,.7); pointer-events: none; }
+  /* one line at the very bottom right: the build, then the sources; the build is cut short first on a narrow screen */
+  #foot { position: fixed; right: 14px; bottom: 10px; max-width: calc(100vw - 28px); display: flex; gap: 12px; align-items: baseline; justify-content: flex-end; z-index: 5; font-size: 10px; }
+  #ver { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .04em; opacity: .5; text-shadow: 0 1px 6px rgba(0,0,0,.7); pointer-events: none; }
   body.clean #ver { display: none; }
-  #creditbox { position: fixed; right: 14px; bottom: 10px; font-size: 10px; letter-spacing: .04em; text-align: right; z-index: 5; }
+  #creditbox { position: relative; flex: none; white-space: nowrap; font-size: 10px; letter-spacing: .04em; text-align: right; }
   #creditbox:has(#credit:empty) { display: none; }
   #creditbox summary { list-style: none; cursor: pointer; opacity: .6; text-shadow: 0 1px 6px rgba(0,0,0,.7); user-select: none; }
   #creditbox summary::-webkit-details-marker { display: none; }
@@ -115,7 +117,7 @@
     #keys { display: none; }
     body.has-minimap #minimap { top: 110px !important; left: 10px !important; transform: scale(.72); transform-origin: top left; }
     #hud { left: 14px; bottom: 30px; gap: 14px; }
-    #creditbox { bottom: 8px; right: 10px; }
+    #foot { bottom: 6px; right: 10px; max-width: calc(100vw - 20px); }
     #hud b { font-size: 24px; } #hud div { min-width: 52px; } #hud span { font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
     #refine { left: 14px; bottom: 78px; }
     body.menuopen #refine { display: none; }
@@ -162,8 +164,8 @@
   <button id="logbtn" title="Distance you have ridden, kept in this browser">Log</button>
 </div>
 <div id="log" hidden></div>
-<div id="ver" title="Build of this page and the map data of this course"></div>
-<details id="creditbox"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details>
+<div id="foot"><div id="ver" title="Build of this page and the map data of this course"></div>
+<details id="creditbox"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details></div>
 <div id="loading">Starting…</div>
 <script>
 // if the ride never gets going, say why on the loading screen instead of waiting for ever
@@ -372,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 68 · 06.12. 14:41';
+  const BUILD = 'build 69 · 06.12. 14:44';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser

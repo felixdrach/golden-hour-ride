@@ -240,7 +240,8 @@ export function init(ctx) {
   });
   szlabel(); box.append(sz);
   // a click on the height profile jumps to that place on the course
-  const jump = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (y > MH) { st.s = Math.max(0, Math.min(0.9999, x / r.width)) * LEN; draw(); } };
+  // (on a phone the map is drawn scaled down: the tap is measured in the canvas's own pixels)
+  const jump = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = (e.clientY - r.top) * (MH + PH) / r.height; if (y > MH) { st.s = Math.max(0, Math.min(0.9999, x / r.width)) * LEN; draw(); } };
   cv.style.cursor = 'default'; box.style.cursor = 'default'; box.addEventListener('click', jump);
   cv.addEventListener('mousemove', e => { const r = cv.getBoundingClientRect(); cv.style.cursor = e.clientY - r.top > MH ? 'pointer' : 'default'; });
 
