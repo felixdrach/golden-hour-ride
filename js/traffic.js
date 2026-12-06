@@ -255,14 +255,14 @@ export function init(ctx) {
     placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(hideT); hideT = setTimeout(() => { if (!pop.matches(':hover') && !btn.matches(':hover')) pop.hidden = true; else hideSoon(400); }, ms); };
-  btn.addEventListener('mouseenter', () => btn.closest('#sheet') || show());
-  btn.addEventListener('mouseleave', () => btn.closest('#sheet') || hideSoon(500));
+  btn.addEventListener('mouseenter', () => btn.closest('.tpanel') || show());
+  btn.addEventListener('mouseleave', () => btn.closest('.tpanel') || hideSoon(500));
   pop.addEventListener('mouseenter', () => clearTimeout(hideT));
   pop.addEventListener('mouseleave', () => pop.classList.contains('inline') || hideSoon(500));
   import('./hovermenu.js').then(h => h.register(btn, pop, () => { clearTimeout(hideT); pop.hidden = false; range.value = step; say(); }, () => { pop.hidden = true; }));
   range.addEventListener('input', () => { step = +range.value; setCount(target()); say(); });
   range.addEventListener('change', () => { localStorage.setItem(DENS_KEY, step); clearTimeout(hideT); hideT = setTimeout(() => { pop.hidden = true; }, 1200); });   // set: off it goes
-  btn.addEventListener('click', () => { if (btn.closest('#sheet')) { if (!on) pop.hidden = true; return; } if (!on) pop.hidden = true; else show(); });
+  btn.addEventListener('click', () => { if (btn.closest('.tpanel')) { if (!on) pop.hidden = true; return; } if (!on) pop.hidden = true; else show(); });
   let lastS = null;
   const frame = dt => {
     if (!on) return;

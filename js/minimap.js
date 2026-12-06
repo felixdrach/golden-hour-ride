@@ -67,7 +67,7 @@ const CSS = `
   body.clean #minimap, body.clean #minimap-open { display: none; }
   /* folded away: only a round button with a map on it, big enough to hit while riding */
   #minimap.folded { display: none; }
-  #minimap-open { position: fixed; left: 14px; top: 64px; width: 52px; height: 52px; border-radius: 50%; z-index: 2; cursor: pointer; display: none;
+  #minimap-open { position: fixed; left: 12px; top: 110px; width: 52px; height: 52px; border-radius: 50%; z-index: 2; cursor: pointer; display: none;
     background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); backdrop-filter: blur(6px); color: #fff; font-size: 24px; line-height: 50px; text-align: center; padding: 0; }
   body.minimap-folded #minimap-open { display: block; }
   @media (min-width: 641px) { #minimap-open { top: 18px; left: 18px; } body.minimap-folded #ctl { left: 90px !important; } }

@@ -86,8 +86,8 @@ export function init(ctx) {
     placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(hideT); hideT = setTimeout(() => { if (!pop.matches(':hover') && !btn.matches(':hover')) pop.hidden = true; else hideSoon(400); }, ms); };
-  btn.addEventListener('mouseenter', () => btn.closest('#sheet') || show());
-  btn.addEventListener('mouseleave', () => btn.closest('#sheet') || hideSoon(500));
+  btn.addEventListener('mouseenter', () => btn.closest('.tpanel') || show());
+  btn.addEventListener('mouseleave', () => btn.closest('.tpanel') || hideSoon(500));
   pop.addEventListener('mouseenter', () => clearTimeout(hideT));
   pop.addEventListener('mouseleave', () => pop.classList.contains('inline') || hideSoon(500));
   import('./hovermenu.js').then(h => h.register(btn, pop, () => { clearTimeout(hideT); mark(); pop.hidden = false; }, () => { pop.hidden = true; }));

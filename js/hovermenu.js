@@ -21,7 +21,7 @@ function style() {
 // Every pop-up by its button: the menu (index.html) opens them in place, under their button, as a list to tap
 export const extras = new Map();
 export const register = (btn, pop, open, hide) => extras.set(btn, { pop, open, hide });
-const inMenu = btn => !!btn.closest('#sheet');          // in the menu they open on a tap, not while the pointer is over them
+const inMenu = btn => !!btn.closest('.tpanel');          // in the menu they open on a tap, not while the pointer is over them
 
 // Where a pop-up goes: under its button, or beside the drop-down panel when the button is in one.
 export function placePop(btn, pop) {
