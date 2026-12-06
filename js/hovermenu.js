@@ -13,12 +13,19 @@ function style() {
     .hpop > button:hover { background: rgba(255,255,255,.14); }
     .hpop > button.on { color: #ffcf8f; } .hpop > button.on::before { content: '✓ '; }
     .hpop hr { border: 0; border-top: 1px solid rgba(255,255,255,.18); margin: 3px 4px; }
-    body.clean .hpop { display: none; }`;
+    body.clean .hpop { display: none; }
+    .hpop.inline, #radiopop.inline, #trafficpop.inline { position: static !important; margin: 6px 0 2px; width: auto; min-width: 0; }`;
   document.head.append(css);
 }
 
+// Every pop-up by its button: the menu (index.html) opens them in place, under their button, as a list to tap
+export const extras = new Map();
+export const register = (btn, pop, open, hide) => extras.set(btn, { pop, open, hide });
+const inMenu = btn => !!btn.closest('#sheet');          // in the menu they open on a tap, not while the pointer is over them
+
 // Where a pop-up goes: under its button, or beside the drop-down panel when the button is in one.
 export function placePop(btn, pop) {
+  if (pop.classList.contains('inline')) return;
   const r = btn.getBoundingClientRect(), host = btn.closest('.gpanel');
   if (host && innerWidth > 640) {
     const pr = host.getBoundingClientRect();
@@ -44,10 +51,11 @@ export function hoverMenu(btn, fill, { cls = '' } = {}) {
     placePop(btn, pop);
   };
   const hideSoon = ms => { clearTimeout(t); t = setTimeout(() => { if (pop.matches(':hover') || btn.matches(':hover') || pop.contains(document.activeElement)) hideSoon(400); else pop.hidden = true; }, ms); };
-  btn.addEventListener('mouseenter', show);
-  btn.addEventListener('mouseleave', () => hideSoon(500));
+  btn.addEventListener('mouseenter', () => inMenu(btn) || show());
+  btn.addEventListener('mouseleave', () => inMenu(btn) || hideSoon(500));
   pop.addEventListener('mouseenter', () => clearTimeout(t));
-  pop.addEventListener('mouseleave', () => hideSoon(500));
+  pop.addEventListener('mouseleave', () => pop.classList.contains('inline') || hideSoon(500));
+  register(btn, pop, () => { clearTimeout(t); pop.replaceChildren(); fill(pop); pop.hidden = false; }, () => { clearTimeout(t); pop.hidden = true; });
   return { pop, hide: () => { clearTimeout(t); pop.hidden = true; }, refresh: () => { if (!pop.hidden) { pop.replaceChildren(); fill(pop); } } };
 }
 

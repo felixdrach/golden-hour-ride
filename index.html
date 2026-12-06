@@ -30,13 +30,6 @@
     border-radius: 999px; padding: 6px 12px; cursor: pointer; backdrop-filter: blur(6px); max-width: 230px; }
   #ctl select option { color: #000; }
   #ctl button.on { background: rgba(255,255,255,.3); border-color: #fff; }
-  .grp { position: relative; }
-  .gpanel { position: absolute; top: calc(100% + 8px); right: 0; display: none; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; min-width: 200px;
-    background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.25); border-radius: 14px; backdrop-filter: blur(10px); z-index: 7; }
-  .grp.open > .gpanel { display: flex; }
-  .grp.open > .gb { background: rgba(255,255,255,.3); border-color: #fff; }
-  .gpanel > button, .gpanel > select { text-align: left; }
-  .gpanel > input { width: auto; }
   #wt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff; }
   #wt input { width: 64px; }
   #hills { display: flex; gap: 4px; align-items: center; }
@@ -72,34 +65,55 @@
   #creditbox summary:hover, #creditbox[open] summary { opacity: .95; }
   #creditbox[open] #credit { position: absolute; right: 0; bottom: 18px; width: max-content; max-width: min(46vw, 520px); text-align: left; line-height: 1.5;
     padding: 10px 12px; border-radius: 10px; background: rgba(20,18,16,.82); backdrop-filter: blur(6px); }
-  /* phones: one slim bar (power + Menu); everything else opens from the Menu button */
-  #menu { display: none; }
+  /* the menu: a panel from the right (the whole width on a phone), sections of plain rows */
+  #ctl > #menu { order: 9; white-space: nowrap; font-size: 13px; padding: 8px 16px; }
+  #shade { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20; display: none; }
+  #sheet { position: fixed; top: 0; right: 0; bottom: 0; width: min(360px, 100vw); box-sizing: border-box; z-index: 21; overflow-y: auto; overscroll-behavior: contain;
+    padding: 0 16px max(20px, env(safe-area-inset-bottom)); background: rgba(18,15,12,.94); border-left: 1px solid rgba(255,255,255,.15);
+    backdrop-filter: blur(12px); color: #fff; font-size: 14px; letter-spacing: .02em; transform: translateX(105%); transition: transform .2s ease; visibility: hidden; }
+  body.menuopen #sheet { transform: none; visibility: visible; } body.menuopen #shade { display: block; }
+  #sheet .shead { display: flex; align-items: center; justify-content: space-between; padding: max(12px, env(safe-area-inset-top)) 0 8px; position: sticky; top: 0; background: rgb(22,19,16); z-index: 1; border-bottom: 1px solid rgba(255,255,255,.08); }
+  #sheet .shead b { font-size: 17px; font-weight: 500; }
+  #sheet .sx { font: inherit; font-size: 18px; color: #fff; background: rgba(255,255,255,.1); border: 0; border-radius: 50%; width: 40px; height: 40px; cursor: pointer; }
+  #sheet section { margin-top: 14px; }
+  #sheet h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #ffcf8f; }
+  #sheet .srow { padding: 4px 0 8px; border-top: 1px solid rgba(255,255,255,.08); }
+  #sheet .sline { display: flex; gap: 6px; align-items: center; min-height: 44px; }
+  #sheet .sline > button, #sheet .sline > select { flex: 1; min-width: 0; text-align: left; font: inherit; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16);
+    border-radius: 10px; padding: 10px 12px; cursor: pointer; backdrop-filter: none; letter-spacing: inherit; }
+  #sheet .sline > select { appearance: none; -webkit-appearance: none; max-width: none; }
+  #sheet .sline > select option { color: #000; }
+  #sheet .sline > button:hover, #sheet .sline > select:hover { background: rgba(255,255,255,.12); }
+  #sheet .sline > button.on { border-color: #ffcf8f; background: rgba(255,207,143,.14); }
+  #sheet .sline > button.choose::after { content: ' ▾'; opacity: .6; }
+  #sheet .sline > button.more { flex: 0 0 44px; text-align: center; padding: 10px 0; }
+  #sheet .sline > label { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 0 4px; }
+  #sheet .sline input[type=number] { font: inherit; width: 72px; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; }
+  #sheet #hills { display: flex; gap: 8px; align-items: center; flex: 1; }
+  #sheet #hills button { font: inherit; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); border-radius: 10px; width: 44px; height: 44px; cursor: pointer; }
+  #sheet #hval { flex: 1; text-align: center; }
+  #sheet small { display: block; margin: 4px 2px 0; font-size: 11.5px; line-height: 1.35; opacity: .6; }
+  #sheet .hpop.inline, #sheet #radiopop.inline, #sheet #trafficpop.inline { font-size: 13px; background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.12); backdrop-filter: none; }
+  #sheet .hpop.inline > button, #sheet #radiopop.inline button { padding: 10px 12px; }
+  #sheet #trafficpop.inline { flex-wrap: wrap; } #sheet #trafficpop.inline input { flex: 1; }
+  body.menuopen #planner, body.menuopen #log { display: none; }
+  #planner { z-index: 22 !important; }
   @media (max-width: 640px) {
     canvas#c { height: 100dvh; }
     #ctl { top: 10px !important; left: 10px !important; right: 10px; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; align-content: flex-start; }
     #ctl #pwr { flex: 1; min-width: 0; width: auto; }
-    #menu { display: inline-block; order: 5; white-space: nowrap; }
     #ctl > #keys { display: none !important; }
     /* the figures at the bottom: smaller, and on two rows if need be, never wider than the screen */
     #hud { left: 10px; right: 10px; bottom: 14px; gap: 6px 14px; flex-wrap: wrap; }
     #hud div { min-width: 0; } #hud b { font-size: 22px; } #hud span { font-size: 8px; letter-spacing: .1em; }
     #wo { min-width: 0 !important; width: calc(100vw - 40px); top: 56px !important; }
     #keys { display: none; }
-    #ctl > :where(:not(#menu, #pwl, #pwr, #keys)) { display: none !important; }
-    body.menuopen #ctl { flex-wrap: wrap; background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.25); border-radius: 14px; padding: 10px; backdrop-filter: blur(10px);
-      max-height: calc(100dvh - 20px); overflow: auto; justify-content: flex-start; z-index: 6; }
-    body.menuopen #ctl > #pwl { order: 0; } body.menuopen #ctl > #pwr { order: 1; flex: 1 1 120px; } body.menuopen #ctl > #menu { order: 2; }
-    body.menuopen #ctl > :where(:not(#menu, #pwl, #pwr, #keys)):not([hidden]) { display: inline-block !important; order: 3; }
-    body.menuopen #ctl > #hills { display: flex !important; }
     body.has-minimap #minimap { top: 62px !important; left: 10px !important; transform: scale(.72); transform-origin: top left; }
     #hud { left: 14px; bottom: 30px; gap: 14px; }
     #creditbox { bottom: 8px; right: 10px; }
     #hud b { font-size: 24px; } #hud div { min-width: 52px; } #hud span { font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
     #refine { left: 14px; bottom: 78px; }
     body.menuopen #refine { display: none; }
-    body.menuopen #ctl > .grp { flex: 1 1 45%; } .gb { width: 100%; }
-    body.menuopen #ctl > .grp.open { flex: 1 1 100%; }
-    .gpanel { position: static; margin-top: 6px; min-width: 0; }
     #log { right: 10px; left: 10px; width: auto; top: 62px; }
   }
 </style>
@@ -353,7 +367,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 63 · 03.12. 00:21';
+  const BUILD = 'build 64 · 06.12. 11:12';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -378,7 +392,7 @@ if (COURSE !== 'valley') {
         const { utmToLl } = await import('./js/geo.js'), at = p => { const [lat, lon] = utmToLl(p[0] + real.origin[0], real.origin[1] - p[2], real.zone); return { lat, lon, cc: 'de' }; };
         const { osm, ...course } = real;
         await S.putCourse({ id: COURSE, info: { id: COURSE, name: COURSE_INFO.name, short: COURSE_INFO.short || COURSE_INFO.name, km: COURSE_INFO.km, climb: COURSE_INFO.climb, start: 0, drive: 'right', quality: 'survey', mapVersion: COURSE_INFO.mapVersion || 1, bundled: true },
-          places: [COURSE_INFO.short || COURSE_INFO.name, 'via'], resolved: [{ ...at(real.road[0]), name: COURSE_INFO.short || COURSE_INFO.name }, { ...at(real.road[real.road.length >> 1]), name: 'via' }],
+          places: [COURSE_INFO.short || COURSE_INFO.name], resolved: [{ ...at(real.road[0]), name: COURSE_INFO.short || COURSE_INFO.name }, { ...at(real.road[real.road.length >> 1]), name: 'via' }],
           loop: real.loop !== false, bundled: true, fav: false, created: 0, course, osm });
       }
       if (!have || have.info.quality !== 'survey' || (have.info.mapVersion || 1) < MAP_NOW) { COURSE_INFO.upgrade = true; COURSE_INFO.quality = 'nomap'; }
@@ -473,7 +487,6 @@ for (const c of COURSES) {
 }
 (await import('./js/sound.js')).attachMixer($('sound'));      // the mixer opens on hover, a click mutes
 const { choiceMenu } = await import('./js/hovermenu.js');
-$('menu').addEventListener('click', () => document.body.classList.toggle('menuopen'));
 $('plan').addEventListener('click', async () => (await import('./js/planner.js')).togglePlanner({ current: COURSE }));
 $('course').addEventListener('change', e => {
   const q = new URLSearchParams(location.search); q.delete('course');
@@ -3737,20 +3750,74 @@ $('restart').addEventListener('click', () => { st.s = 0; });
   btn.addEventListener('click', () => pick({ low: 'medium', medium: 'high', high: 'low' }[QUALITY]));
 }
 
-/* ---------- the controls in groups: one drop-down each, opened by a click ---------- */
+/* ---------- the menu: one panel from the side, in plain sections; every setting is a row ---------- */
+// Rows that are a list of choices open that list under them on a tap; Sound, Radio and Traffic switch on a tap
+// and have a ▾ beside them for their settings. Anything that opens a panel of its own closes the menu first,
+// so two panels never lie on top of each other.
 {
-  const ctl = $('ctl'), GROUPS = [['Route', ['course', 'plan']], ['Look', ['season', 'houses', 'wx', 'wxlive', 'sunclock', 'detail']], ['Sound', ['sound', 'voice', 'radio', 'newsbtn', 'trafficbtn']],
-    ['Trainer', ['bt', 'hrbtn', 'wt', 'hills', 'wobtn', 'ftp']], ['Ride', ['skip', 'restart', 'ghostbtn', 'logbtn', 'stravabtn', 'clean']]];
-  const all = [];
-  for (const [name, ids] of GROUPS) {
-    const items = ids.map($).filter(Boolean); if (!items.length) continue;
-    const g = document.createElement('div'); g.className = 'grp';
-    const b = document.createElement('button'); b.className = 'gb'; b.textContent = name + ' ▾';
-    const p = document.createElement('div'); p.className = 'gpanel'; p.append(...items);
-    g.append(b, p); ctl.append(g); all.push(g);
-    b.addEventListener('click', e => { e.stopPropagation(); const was = g.classList.contains('open'); all.forEach(x => x.classList.remove('open')); g.classList.toggle('open', !was); });
+  const { extras } = await import('./js/hovermenu.js');
+  const SECTIONS = [
+    ['Ride', [['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
+      ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
+    ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
+      ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts are set from it']]],
+    ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
+    ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''], ['houses', ''],
+      ['detail', 'Lower it if the picture stutters']]],
+    ['Sound', [['sound', 'Tap: all sound on or off · ▾ the volumes'], ['radio', 'Tap: on or off · ▾ the stations'], ['newsbtn', ''],
+      ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
+  const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn']);                  // the row is the list
+  const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
+  const PANEL = new Set(['plan', 'logbtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
+  const sheet = document.createElement('div'); sheet.id = 'sheet'; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Menu');
+  const shade = document.createElement('div'); shade.id = 'shade';
+  sheet.innerHTML = '<div class="shead"><b>Menu</b><button class="sx" aria-label="Close the menu">✕</button></div>';
+  if ($('plan')) $('plan').textContent = 'Plan a route…';
+  if ($('logbtn')) $('logbtn').textContent = 'Ride log';
+  if ($('restart')) $('restart').textContent = 'Back to the start';
+  if ($('clean')) $('clean').textContent = 'Hide everything';
+  if ($('sound')) $('sound').textContent = $('sound').textContent;
+  const close = () => { document.body.classList.remove('menuopen'); for (const { pop, hide } of extras.values()) if (pop.classList.contains('inline')) { hide(); pop.classList.remove('inline'); document.body.append(pop); } };
+  const openList = (el, row) => {
+    const x = extras.get(el); if (!x) return false;
+    const was = !x.pop.hidden && x.pop.classList.contains('inline');
+    for (const o of extras.values()) if (o !== x && o.pop.classList.contains('inline')) o.hide();      // one list open at a time
+    if (was) { x.hide(); return true; }
+    x.pop.classList.add('inline'); row.append(x.pop); x.open();
+    return true;
+  };
+  for (const [name, items] of SECTIONS) {
+    const rows = items.filter(([id]) => $(id) && !$(id).hidden);
+    if (!rows.length) continue;
+    const sec = document.createElement('section'); sec.innerHTML = `<h4>${name}</h4>`;
+    for (const [id, hint] of rows) {
+      const el = $(id), row = document.createElement('div'); row.className = 'srow';
+      const line = document.createElement('div'); line.className = 'sline'; line.append(el); row.append(line);
+      if (CHOOSE.has(id)) el.classList.add('choose');
+      if (MORE.has(id)) {
+        const m = document.createElement('button'); m.className = 'more'; m.textContent = '▾'; m.setAttribute('aria-label', 'Settings');
+        m.addEventListener('click', e => { e.stopPropagation(); openList(el, row); });
+        line.append(m);
+      }
+      if (hint) { const h = document.createElement('small'); h.textContent = hint; row.append(h); }
+      sec.append(row);
+    }
+    sheet.append(sec);
   }
-  addEventListener('click', e => { if (!e.target.closest('.grp, .hpop, #radiopop, #trafficpop')) all.forEach(x => x.classList.remove('open')); });
+  document.body.append(shade, sheet);
+  // a tap on a list row opens its list instead of stepping on (Strava: only once it is connected)
+  sheet.addEventListener('click', e => {
+    const el = e.target.closest('#sheet .sline > *');
+    if (!el) return;
+    const row = el.closest('.srow');
+    if (CHOOSE.has(el.id) || (el.id === 'stravabtn' && !/^Connect/.test(el.textContent))) { e.stopImmediatePropagation(); e.preventDefault(); openList(el, row); return; }
+    if (PANEL.has(el.id)) setTimeout(close, 0);
+  }, true);
+  sheet.querySelector('.sx').addEventListener('click', close);
+  shade.addEventListener('click', close);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menuopen')) close(); });
+  $('menu').onclick = e => { e.stopPropagation(); if (document.body.classList.contains('menuopen')) close(); else document.body.classList.add('menuopen'); };
+  window.closeMenu = close;
 }
 
 /* ---------- a route planned in a hurry: its survey heights are built while you ride ---------- */
