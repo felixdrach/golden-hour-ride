@@ -359,7 +359,9 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     filled = true;
   }
   if (!terrain.tiles.size && !rough) throw new Error('no terrain data for this route');
-  if (part || filled) { const sv = terrain; terrain = { tiles: sv.tiles, at: (E, N) => { const h = sv.at(E, N); return h !== null ? h : rough.at(E, N); } }; }
+  // where the heights are only the open ~30 m terrain (abroad, or before the survey comes): the road's profile needs far more smoothing
+  let fineAt = () => !quick;
+  if (part || filled) { const sv = terrain; fineAt = (E, N) => sv.at(E, N) !== null; terrain = { tiles: sv.tiles, at: (E, N) => { const h = sv.at(E, N); return h !== null ? h : rough.at(E, N); } }; }
 
   // OpenStreetMap: buildings, woods, trees, hedges; and the roads, for bridges and junctions
   const [sLat, wLon] = utmToLl(cE - HALF, cN - HALF, zone), [nLat, eLon] = utmToLl(cE + HALF, cN + HALF, zone);
@@ -492,9 +494,23 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     for (let m = a; m <= b; m++) nearBridge[m] = 1;
     spans.push([k, j]); k = j;
   }
-  // smoothing: median of 5, then two passes of a 35 m moving average
-  let med = hts.map((_, k) => { const w = hts.slice(Math.max(0, k - 2), k + 3).sort((x, y) => x - y); return w[w.length >> 1]; });
-  for (let pass = 0; pass < 2; pass++) med = med.map((_, k) => { const w = med.slice(Math.max(0, k - 3), k + 4); return w.reduce((s, v) => s + v, 0) / w.length; });
+  // smoothing: median of 5, then two passes of a 35 m moving average. On the coarse open terrain that is not enough: its
+  // ~30 m cells put a road cut into a steep slope (a pass's hairpins) half up the slope, and the profile jumps by 20-35 %
+  // over a few metres. There: a median over 200 m and two passes of a 300 m moving average, which keeps the climb and
+  // its real changes of gradient over a few hundred metres. Bridges and tunnels were made straight before.
+  const median = (a, R) => a.map((_, k) => { const w = a.slice(Math.max(0, k - R), k + R + 1).sort((x, y) => x - y); return w[w.length >> 1]; });
+  const mean = (a, R) => { const c = new Float64Array(a.length + 1); for (let k = 0; k < a.length; k++) c[k + 1] = c[k] + a[k];
+    return a.map((_, k) => { const i = Math.max(0, k - R), j = Math.min(a.length, k + R + 1); return (c[j] - c[i]) / (j - i); }); };
+  let med = median(hts, 2);
+  for (let pass = 0; pass < 2; pass++) med = mean(med, 3);
+  const coarse = line.map(([E, N]) => fineAt(E, N) ? 0 : 1);
+  if (coarse.some(Boolean)) {
+    const R = Math.round(150 / STEP);
+    let wide = median(hts, Math.round(100 / STEP));
+    for (let pass = 0; pass < 2; pass++) wide = mean(wide, R);
+    const wgt = mean(coarse, Math.round(50 / STEP));          // blended over 100 m where survey and open terrain meet
+    med = med.map((v, k) => v + (wide[k] - v) * wgt[k]);
+  }
   const H = med;
   let climb = 0; for (let k = 1; k < H.length; k++) climb += Math.max(0, H[k] - H[k - 1]);
   log(`  climb ${Math.round(climb)} m${spans.length ? `, ${spans.length} bridge${spans.length > 1 ? 's' : ''}` : ''}`);
