@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 71 · 06.12. 16:07';
+  const BUILD = 'build 73 · 06.12. 22:43';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -1798,6 +1798,7 @@ const frameHooks = [];            // called every frame (add-ons, and things tha
     }
     fieldO.value.set(ox, oz); field.needsUpdate = true;
   };
+  if (/[?&]debug/.test(location.search)) window.__field = { data, fieldO, FW, fill };
   frameHooks.push(() => {                          // recentred once the grass has moved 250 m from the window's middle
     const cx = uMeadow.value.x, cz = uMeadow.value.y, o = fieldO.value;
     if (Math.abs(cx - (o.x + 480)) > 250 || Math.abs(cz - (o.y + 480)) > 250) fill(Math.round(cx / 10) * 10 - 480, Math.round(cz / 10) * 10 - 480);
@@ -3740,7 +3741,9 @@ if (real && real.origin && !COURSE_INFO.vintage) {
     for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
       const x = ox - SPAN / 2 + i * STEP, z = oz - SPAN / 2 + j * STEP, k = j * G + i;
       let h = dem(x, z); if (h === null) h = 0;
-      if (tileIn(x, z)) h = (real.demAt ? real.demAt(x, z) : demH(x, z)) - 15;     // under the course's own tiles: just below them (and in their place while a tile is not built)
+      // under the course's own tiles: below the lowest ground of the cells round the point, so that no 250 m triangle of it
+      // can cut through a valley and lie over the road (it stands in for a tile only while that is not built)
+      if (tileIn(x, z)) { const g = real.demAt || demH; let m = 1e9; for (let a = -STEP; a <= STEP; a += 50) for (let b = -STEP; b <= STEP; b += 50) { const v = g(x + a, z + b); if (v !== null && v !== undefined && v < m) m = v; } h = (m < 1e9 ? m : g(x, z)) - 15; }
       else {                                                              // near a tile: joined to its edge
         let best = 1e9, bx = 0, bz = 0; const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE);
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const t = tiles.get(tkey(ti + a, tj + b)); if (!t) continue;
@@ -4033,6 +4036,7 @@ function tick() {
   }
 
   if (!window.__rideVideo) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
+  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, st, at, mkPose, tiles, P };   // for looking into a glitch
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }
