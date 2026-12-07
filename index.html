@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 80 · 07.12. 18:51';
+  const BUILD = 'build 81 · 07.12. 19:00';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3988,12 +3988,12 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
 }
 
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  // The ride runs on real time even when the picture is slow: the physics takes steps of 50 ms at most, as many as the
+  // frame lasted (up to 3 s). Before, a frame over 50 ms counted only as 50 ms: at 10 frames a second you rode half the distance.
+  const realDt = Math.min(clock.getDelta(), 3), dt = Math.min(realDt, 0.05);
   uTime.value += dt;
   for (const f of frameHooks) f(dt);
 
-  // power -> speed: gravity, rolling resistance and air drag
-  st.power += (st.target - st.power) * Math.min(1, dt * 3);
   if (houseStream) houseStream(st.s, first);
   if (tileStream) tileStream(first);
   if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
@@ -4001,6 +4001,10 @@ function tick() {
     for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < QL.trees; for (const m of c.meshes) m.visible = v; }
     for (const c of tChunks) { const far = Math.hypot(c.x - pose.p.x, c.z - pose.p.z) > QL.fine; c.fine.visible = !far; c.coarse.visible = far; }
   }
+  for (let left = realDt; left > 1e-6; left -= 0.05) {
+  const dt = Math.min(left, 0.05);
+  // power -> speed: gravity, rolling resistance and air drag
+  st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
   const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
@@ -4014,6 +4018,7 @@ function tick() {
     if (scene_t >= SCENE_PLAN[scene_i][1]) { scene_t = 0; scene_i = (scene_i + 1) % SCENE_PLAN.length; setWeather(SCENE_PLAN[scene_i][0]); }
   }
   st.s = (st.s + st.v * dt) % LEN; st.dist += st.v * dt;
+  }
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 
   // camera: follow the lane, look down the road, lean into bends, rock with the pedals
