@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 81 · 07.12. 19:00';
+  const BUILD = 'build 82 · 07.12. 19:01';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3537,6 +3537,12 @@ btLabel();
 setHills(HILLS * 100);
 if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rejoin the trainer you had (works for one the browser already knows)
 
+// the screen stays on while the ride is open (as a video does): asked again whenever the page comes back into view
+if ('wakeLock' in navigator) {
+  let lock = null;
+  const keep = async () => { if (document.visibilityState !== 'visible' || (lock && !lock.released)) return; try { lock = await navigator.wakeLock.request('screen'); } catch {} };
+  keep(); document.addEventListener('visibilitychange', keep); addEventListener('pointerdown', keep);
+}
 // with the trainer's power coming in the power slider is no use: it goes (and comes back if the trainer is lost)
 setInterval(() => document.body.classList.toggle('has-trainer', !!st.trainer), 1000);
 { const c = document.createElement('style'); c.textContent = 'body.has-trainer #ctl > #pwl, body.has-trainer #ctl > #pwr, body.has-trainer #ctl > #keys { display: none !important; }'; document.head.append(c); }
