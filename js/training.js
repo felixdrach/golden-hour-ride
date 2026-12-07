@@ -311,6 +311,7 @@ export async function init(ctx) {
   }).catch(() => {});
   // the sign-in leaves the page: the ride is saved first and carries on when you come back
   const connect = async () => { try { if (st.flush) await st.flush(); if (st.keepResume) st.keepResume(); } catch {} location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
+  st.stravaConnect = () => connect(); st.stravaSignedIn = () => !!sv.tok;
   choiceMenu(svBtn, () => sv.tok ? [{ id: 'auto', label: 'Upload each ride by itself', on: auto }, { id: 'now', label: 'Upload this ride now' }, { sep: true }, { id: 'off', label: 'Disconnect Strava' }]
     : [{ id: 'connect', label: 'Connect with Strava' }], k => {
     if (k === 'connect') connect();

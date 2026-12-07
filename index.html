@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 87 · 07.12. 19:33';
+  const BUILD = 'build 88 · 07.12. 19:39';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3614,12 +3614,16 @@ if (!resume && SCENERY === null) {
     <p>You stand at the start. Pedal on the trainer to set off, or try it as a demo with a set power.</p>
     <button class="go" id="sc-bt">Connect the trainer</button>
     <button id="sc-hr">♥ Heart rate strap / cadence sensor</button>
+    <button id="sc-sv" style="background:#fc4c02;border-color:#fc4c02;color:#fff;font-weight:600" hidden>Sign in with Strava</button>
     <div class="demo"><input id="sc-w" type="number" min="50" max="600" step="10" value="${demoW}" aria-label="Demo power in watts"><button id="sc-demo">Demo ride (watts)</button></div>
     <div class="wait" id="sc-wait"></div>`;
   document.body.append(card); st.hold = true;
   const close = () => { card.remove(); clearInterval(watch); st.hold = false; };
   $('sc-bt').onclick = () => { $('sc-wait').textContent = 'Connecting… then just pedal off.'; $('bt').click(); };
   $('sc-hr').onclick = () => { if ($('hrbtn')) $('hrbtn').click(); };
+  // signed in with Strava: your rides go there (and, soon, your routes and settings follow you to any device)
+  $('sc-sv').onclick = () => st.stravaConnect && st.stravaConnect();
+  setTimeout(() => { if (st.stravaConnect && !st.stravaSignedIn()) $('sc-sv').hidden = false; }, 1500);
   $('sc-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('sc-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); close(); };
   // the trainer's power, the slider or the arrow keys set off as well
   if (navigator.bluetooth && !navigator.bluetooth.getDevices) $('sc-wait').innerHTML = '<small style="opacity:.75">To have Chrome find your trainer by itself next time: chrome://flags → “Use the new permissions backend for Web Bluetooth” → on.</small>';
