@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 86 · 07.12. 19:26';
+  const BUILD = 'build 87 · 07.12. 19:33';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3572,6 +3572,10 @@ if (!resume && SCENERY === null && navigator.bluetooth && navigator.bluetooth.ge
   }
   st.autoJoin = null;
 })();
+
+// for a page that leaves and comes back (the Strava sign-in): the ride carries on from the same spot
+st.keepResume = () => sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+  logT: st.logRide.t, secs: st.logRide.s }));
 
 // the screen stays on while the ride is open (as a video does): asked again whenever the page comes back into view
 if ('wakeLock' in navigator) {

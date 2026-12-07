@@ -309,12 +309,19 @@ export async function init(ctx) {
     else svLabel();
     setTimeout(sweep, 5000); setInterval(sweep, 60000);
   }).catch(() => {});
-  const connect = () => { location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
+  // the sign-in leaves the page: the ride is saved first and carries on when you come back
+  const connect = async () => { try { if (st.flush) await st.flush(); if (st.keepResume) st.keepResume(); } catch {} location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
   choiceMenu(svBtn, () => sv.tok ? [{ id: 'auto', label: 'Upload each ride by itself', on: auto }, { id: 'now', label: 'Upload this ride now' }, { sep: true }, { id: 'off', label: 'Disconnect Strava' }]
     : [{ id: 'connect', label: 'Connect with Strava' }], k => {
     if (k === 'connect') connect();
     if (k === 'auto') { auto = !auto; localStorage.setItem(AUTO_KEY, auto ? '1' : '0'); svLabel(); }
-    if (k === 'now') { if (ride.samples.t.length >= 30) st.stravaUpload(ride.id); else { svLabel('Strava: ride too short yet'); setTimeout(() => svLabel(), 5000); } }
+    if (k === 'now') {
+      if (ride.samples.t.length >= 30) st.stravaUpload(ride.id);
+      else (async () => {                                 // just started again (a new ride, a reload): the last ride before it
+        const prev = (await allRides().catch(() => [])).filter(r => r.id !== ride.id && r.samples.t.length >= 30 && !sv.done.has(r.id)).sort((a, b) => a.id < b.id ? 1 : -1)[0];
+        if (prev) st.stravaUpload(prev.id); else { svLabel('Strava: no ride to send yet'); setTimeout(() => svLabel(), 5000); }
+      })();
+    }
     if (k === 'off') { sv.tok = null; localStorage.removeItem(SK); svLabel(); }
   });
   svBtn.addEventListener('click', () => { if (!sv.tok) connect(); });
