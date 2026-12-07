@@ -373,7 +373,7 @@ export async function init(ctx) {
   css2.textContent = `#rbar { position: fixed; left: 18px; right: 18px; bottom: 14px; z-index: 3; display: flex; gap: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; -webkit-tap-highlight-color: transparent; }
     #rbar .lf { width: 140px; flex: none; padding: 10px 12px; border-radius: 14px; background: rgba(18,15,12,.34); backdrop-filter: blur(4px); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
     #rbar .lf b { font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; } #rbar .lf .sm b { font-size: 17px; }
-    #rbar .lf .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; } #rbar .lf .cd { text-align: right; } #rbar .lf .cd b { font-size: 20px; color: #9fd3ff; }
+    #rbar .lf .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; } #rbar .lf .cd { text-align: right; } #rbar .lf .cd b { font-size: 20px; color: #9fd3ff; } #rbar .lf .cd.up b { font-size: 17px; color: #fff; }
     #rbar .hrc { font: inherit; font-size: 12px; color: #fff; background: rgba(18,15,12,.62); border: 1px dashed rgba(255,120,120,.7); border-radius: 10px; padding: 7px 10px; cursor: pointer; }
     #rbar .lf span { display: block; font-size: 9.5px; letter-spacing: .13em; opacity: .85; margin-top: 3px; } #rbar .lf i { font-style: normal; font-size: 11px; opacity: .7; }
     #rbar .ch { position: relative; flex: 1; min-width: 0; height: 148px; border-radius: 14px; background: rgba(18,15,12,.24); backdrop-filter: blur(3px); overflow: hidden; }
@@ -395,7 +395,7 @@ export async function init(ctx) {
       #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
   document.head.append(css2);
   const rb = document.createElement('div'); rb.id = 'rbar';
-  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="sm"><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
+  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>M CLIMBED</span></div></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
     <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
     <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div></div>`;
   document.body.append(rb); document.body.classList.add('rbar');
@@ -410,11 +410,15 @@ export async function init(ctx) {
   const pill = (col, val, unit, z, zb, extra = '', top = '') => `<div class="pl">${top}<div class="pv"><b style="color:${col}">${val}</b><small>${unit}</small>${extra}<em style="background:${z.c}22;color:${z.c}">Z${z.k + 1}</em></div>${zb}</div>`;
   const pose2 = mkPose(), clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const smoothArr = (a, r) => a.map((_, i) => { let t = 0, n = 0; for (let j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) if (a[j] != null) { t += a[j]; n++; } return n ? t / n : null; });
+  let upI = 0, upRef = null, upSum = 0;
   function drawBar() {
     const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
     $('rb-v').textContent = (st.v * 3.6).toFixed(1);
     $('rb-d').innerHTML = (st.dist / 1000).toFixed(1) + (ctx.real ? ` <i>/ ${(ctx.LEN / 1000).toFixed(1)}</i>` : '');
     $('rb-t').textContent = clock(n);
+    // metres climbed so far: the rises of the ride's own heights, read on 2 m steps so small ups and downs don't add up
+    for (; upI < n; upI++) { const a = S.alt[upI]; if (a == null) continue; if (upRef == null) upRef = a; else if (a > upRef + 2) { upSum += a - upRef; upRef = a; } else if (a < upRef - 2) upRef = a; }
+    $('rb-up').textContent = Math.round(upSum);
     const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
     $('rb-tl').textContent = gapTxt ? 'TIME · GHOST ' + gapTxt : 'TIME';
     const pz = { k: zoneOf(st.power / FTP, PZ) }; pz.c = PZ.c[pz.k];
