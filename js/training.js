@@ -373,6 +373,8 @@ export async function init(ctx) {
   css2.textContent = `#rbar { position: fixed; left: 18px; right: 18px; bottom: 14px; z-index: 3; display: flex; gap: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; -webkit-tap-highlight-color: transparent; }
     #rbar .lf { width: 140px; flex: none; padding: 10px 12px; border-radius: 14px; background: rgba(18,15,12,.34); backdrop-filter: blur(4px); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
     #rbar .lf b { font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; } #rbar .lf .sm b { font-size: 17px; }
+    #rbar .lf .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; } #rbar .lf .cd { text-align: right; } #rbar .lf .cd b { font-size: 20px; color: #9fd3ff; }
+    #rbar .hrc { font: inherit; font-size: 12px; color: #fff; background: rgba(18,15,12,.62); border: 1px dashed rgba(255,120,120,.7); border-radius: 10px; padding: 7px 10px; cursor: pointer; }
     #rbar .lf span { display: block; font-size: 9.5px; letter-spacing: .13em; opacity: .85; margin-top: 3px; } #rbar .lf i { font-style: normal; font-size: 11px; opacity: .7; }
     #rbar .ch { position: relative; flex: 1; min-width: 0; height: 148px; border-radius: 14px; background: rgba(18,15,12,.24); backdrop-filter: blur(3px); overflow: hidden; }
     #rbar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -389,11 +391,11 @@ export async function init(ctx) {
     body.rbar #hud, body.rbar #wo { display: none !important; } body.rbar #refine { bottom: 176px; } #rbar .ch { min-height: 0; } #rbar:not(.fold) .ch { height: 162px; } body.rbar.rbfold #refine { bottom: 100px; }
     body.clean #rbar { display: none; }
     @media (max-width: 640px) { #rbar { left: 8px; right: 8px; bottom: 22px; flex-direction: column-reverse; gap: 6px; }
-      #rbar .lf { width: auto; flex-direction: row; justify-content: space-between; padding: 6px 12px; } #rbar .lf b { font-size: 20px; } #rbar .lf .sm b { font-size: 15px; } #rbar .lf span { font-size: 8px; }
+      #rbar .lf { width: auto; flex-direction: row; justify-content: space-between; padding: 6px 12px; } #rbar .lf .top { display: contents; } #rbar .lf .cd { order: 2; text-align: left; } #rbar .lf b { font-size: 20px; } #rbar .lf .sm b { font-size: 15px; } #rbar .lf span { font-size: 8px; }
       #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
   document.head.append(css2);
   const rb = document.createElement('div'); rb.id = 'rbar';
-  rb.innerHTML = `<div class="lf"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="sm"><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
+  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="sm"><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
     <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
     <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div></div>`;
   document.body.append(rb); document.body.classList.add('rbar');
@@ -417,9 +419,11 @@ export async function init(ctx) {
     $('rb-tl').textContent = gapTxt ? 'TIME · GHOST ' + gapTxt : 'TIME';
     const pz = { k: zoneOf(st.power / FTP, PZ) }; pz.c = PZ.c[pz.k];
     const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
-    const cad = sens.cad ? `<small style="opacity:.7">· ${sens.cad} rpm</small>` : '';
+    const cad = '';
+    $('rb-cd').hidden = sens.cad == null; if (sens.cad != null) $('rb-c').textContent = sens.cad;
     const target = wo.plan && st.erg ? `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(st.erg / FTP, PZ)]};font-size:17px">${st.erg}</b><small>W</small></div>` : '';
-    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '');
+    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '<button class="hrc" id="rb-hr">♥ Connect heart rate</button>');
+    const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
     const W = chEl.clientWidth, H = chEl.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
