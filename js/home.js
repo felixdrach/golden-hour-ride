@@ -87,8 +87,8 @@ export async function run() {
   #home .pill { all: unset; cursor: pointer; font-size: 13px; padding: 8px 12px; border-radius: 9px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
   #home .pill.ok { border-color: #53d17a; color: #9be7b0; }
   #home .wattin { all: unset; width: 56px; text-align: right; font-size: 16px; border-bottom: 1px solid rgba(255,255,255,.4); padding: 2px 4px; }
-  #home .startbtn { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: block; text-align: center; background: #ffcf8f; color: #1b140c; border-radius: 16px; padding: 18px; font-size: 20px; font-weight: 700; }
-  #home .startbtn small { display: block; font-size: 13px; font-weight: 500; opacity: .75; margin-top: 3px; }
+  #home .startbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; }
+  #home .startbar .info { opacity: .75; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #home .note { font-size: 12px; opacity: .6; }
   /* lists */
   #home .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
@@ -121,7 +121,7 @@ export async function run() {
     #home nav { display: none; } #home .mtop { display: flex; align-items: center; gap: 10px; }
     #home .plan, #home .detail { grid-template-columns: 1fr; }
     #home .hide-s { display: none; }
-    #home .startbtn { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 1; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+    #home .startbar { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 1; background: #221b15; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
     #home .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     #home .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; justify-content: space-around; padding: 8px 4px calc(10px + env(safe-area-inset-bottom));
       background: #14110e; border-top: 1px solid rgba(255,255,255,.12); z-index: 2; }
@@ -216,7 +216,7 @@ export async function run() {
           <div class="withrow"><span class="note">Heart rate / cadence</span><div id="s-hr" class="dev"></div></div>
         </div>
       </div>
-      <button class="startbtn" id="s-go">▶ Start<small>${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</small></button>
+      <div class="glass startbar"><span class="info">${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button></div>
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
     thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = mapSvg(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
     if (at) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
@@ -280,7 +280,7 @@ export async function run() {
           <div class="fact"><b>${c.last ? new Date(c.last).toLocaleDateString() : '–'}</b><span>last ridden here</span></div>
           <div class="fact"><b>${at != null && at > 0 ? 'km ' + (LAST.s / 1000).toFixed(1) : '–'}</b><span>where you stopped</span></div></div>
           ${c.away ? '<p class="note">Planned on another device. It is built here once (about a minute), then you can choose it.</p>' : ''}
-          <div class="acts">${chosen ? '<button class="b" data-tab="start">✓ Chosen · back to Start</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
+          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
           ${own(c) ? '<button class="b red" id="d-del">Delete</button>' : ''}</div><p class="note" id="d-msg"></p></div></div>`;
     thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = mapSvg(t, 560, 300, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
     if ($('d-pick')) $('d-pick').onclick = async () => {
@@ -328,7 +328,7 @@ export async function run() {
           <div class="fact"><b>${w.test ? '–' : Math.round(s.load)}</b><span>training load (TSS)</span></div>
           <div class="fact"><b>${w.test ? 'until you stop' : Math.round(Math.max(...expand(w).map(x => x[1])) * F) + ' W'}</b><span>${w.test ? 'ramp' : 'hardest step'}</span></div></div></div>
         <div class="glass sec"><h3>TIME IN EACH ZONE</h3>${s.zones.map(([n, t]) => `<div class="row"><span>${n}</span><span>${t ? clock(t) + ' h' : '–'}</span></div>`).join('')}
-          <div class="acts">${chosen ? '<button class="b" data-tab="start">✓ Chosen · back to Start</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
+          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
     if ($('w-pick')) $('w-pick').onclick = () => { sel.workout = w.id; keep(); show('start'); };
     if ($('w-un')) $('w-un').onclick = () => { sel.workout = null; keep(); show('train'); };
   }
