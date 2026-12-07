@@ -383,7 +383,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 94 · 07.12. 22:02';
+  const BUILD = 'build 95 · 07.12. 22:13';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3618,7 +3618,19 @@ setInterval(() => {
     body.clean #startcard { display: none; }`;
   document.head.append(css);
 }
-if (!resume && SCENERY === null && !(CHOICE && (CHOICE.demo || CHOICE.trainer))) {
+// set off from the start screen with the trainer: stand still until the trainer gives power, however long that takes
+if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
+  st.hold = st.holdTrainer = true; st.target = 0; $('pwr').value = 0;
+  const card = document.createElement('div'); card.id = 'startcard';
+  card.innerHTML = `<h3>Ready at the start</h3><p id="wt-msg">Waiting for the trainer…</p><button class="go" id="wt-bt">Connect the trainer</button>`;
+  document.body.append(card);
+  $('wt-bt').onclick = () => $('bt').click();
+  const w = setInterval(() => {
+    if (st.trainer) { $('wt-msg').textContent = 'Trainer connected: pedal to set off.'; $('wt-bt').hidden = true; }
+    else if (st.autoJoin) $('wt-msg').textContent = `Looking for ${st.autoJoin}… (wake it by pedalling)`;
+    if (st.trainer && st.power > 5) { card.remove(); clearInterval(w); st.hold = st.holdTrainer = false; }
+  }, 300);
+} else if (!resume && SCENERY === null && !CHOICE) {
   const card = document.createElement('div'); card.id = 'startcard';
   const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
   card.innerHTML = `<h3>${(COURSE_INFO.short || COURSE_INFO.name || 'Ready').replace(/</g, '&lt;')}</h3>
@@ -4093,7 +4105,7 @@ function tick() {
   // below 0.5 m/s the push is capped (as a real rider's is), not at 2 m/s: that stalled 220 W on 15 % climbs
   const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
-  if (st.hold && st.power < 5) st.v = 0;             // at the start line, feet on the ground, until you pedal off
+  if (st.hold && (st.holdTrainer ? !(st.trainer && st.power > 5) : st.power < 5)) st.v = 0;             // at the start line, feet on the ground, until you pedal off
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;

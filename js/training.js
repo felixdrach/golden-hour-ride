@@ -448,7 +448,7 @@ export async function init(ctx) {
   setInterval(() => {
     const now = performance.now(), dt = (now - woLast) / 1000; woLast = now;
     if (!wo.plan || document.hidden) return;
-    if (st.v > 0.3 || st.power > 5) wo.t += Math.min(dt, 2);
+    if (!st.hold && (st.v > 0.3 || st.power > 5)) wo.t += Math.min(dt, 2);   // (not while waiting at the start)
     draw();
   }, 500);
   ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
