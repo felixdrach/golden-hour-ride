@@ -280,7 +280,7 @@ export async function init(ctx) {
   // only rides really ridden go up by themselves: at least 80 % of the time with the power from the trainer (a demo ride
   // on the slider stays here; it can still be sent by hand from the ride log)
   const pedalled = rec => { const tr = rec.samples.tr; return !!tr && tr.length >= rec.samples.t.length * 0.9 && tr.reduce((a, v) => a + v, 0) >= tr.length * 0.8; };
-  const over = rec => pedalled(rec) && rec.samples.t.length >= 300 && Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3 && Date.now() - rec.samples.t[0] < 14 * 864e5;
+  const over = rec => pedalled(rec) && rec.samples.t.length >= 300 && (rec.finished || Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3) && Date.now() - rec.samples.t[0] < 14 * 864e5;
   const sweep = async () => {                              // any finished ride not up yet goes up
     if (!sv.tok || !auto || sv.busy) return;
     sv.busy = true;
@@ -318,6 +318,32 @@ export async function init(ctx) {
     if (k === 'off') { sv.tok = null; localStorage.removeItem(SK); svLabel(); }
   });
   svBtn.addEventListener('click', () => { if (!sv.tok) connect(); });
+
+  /* ----- finishing a ride: saved, sent to Strava, and a new ride starts where you are (ride on, or stop) ----- */
+  const finBtn = button('finbtn', 'Finish ride', 'End this ride here: it is saved and goes to Strava; riding on starts a new one');
+  const finCard = document.createElement('div'); finCard.id = 'fincard'; finCard.hidden = true; document.body.append(finCard);
+  finBtn.addEventListener('click', async () => {
+    const S = ride.samples, n = S.t.length;
+    if (n < 30) { finBtn.textContent = 'Nothing to finish yet'; setTimeout(() => finBtn.textContent = 'Finish ride', 3000); return; }
+    if (wo.plan) stop();
+    const done = ride, km = ((S.d[n - 1] - S.d[0]) / 1000).toFixed(1), mins = Math.round(n / 60);
+    done.finished = true; dirty = true; await save();
+    // a new ride from here: the same course and spot, a fresh recording
+    ride = { id: new Date().toISOString(), course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
+    if (st.logRide) { st.logRide.t = ride.id; st.logRide.s = 0; }
+    upI = 0; upRef = null; upSum = 0; st.dist = 0; lastDist = 0;
+    const toStrava = sv.tok && pedalled(done);
+    finCard.innerHTML = `<h3>Ride finished</h3><p>${km} km · ${mins} min${toStrava ? ' · going to Strava…' : sv.tok ? ' · a demo ride: not sent to Strava (Ride → Strava → Upload now does it)' : ''}</p>
+      <button class="go" id="fin-on">Ride on</button>`;
+    finCard.hidden = false;
+    $('fin-on').onclick = () => { finCard.hidden = true; };
+    setTimeout(() => { finCard.hidden = true; }, 15000);
+    if (toStrava) { sv.busy = false; await sweep(); const ok = sv.done.has(done.id); const p = finCard.querySelector('p'); if (p) p.textContent = `${km} km · ${mins} min · ${ok ? 'on Strava ✓' : 'Strava did not take it yet: tried again later'}`; }
+  });
+  { const c = document.createElement('style'); c.textContent = `#fincard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(320px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 16px;
+      background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
+    #fincard h3 { margin: 0 0 4px; font-weight: 500; } #fincard p { margin: 0 0 12px; font-size: 13px; opacity: .8; }
+    #fincard button { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }`; document.head.append(c); }
 
   /* ----- workouts ----- */
   const FTP_KEY = 'golden-hour-ride-ftp';

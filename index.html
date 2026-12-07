@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 85 · 07.12. 19:19';
+  const BUILD = 'build 86 · 07.12. 19:26';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3904,7 +3904,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
   const { extras } = await import('./js/hovermenu.js');
   const SECTIONS = [
     ['Ride', [['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
-      ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
+      ['finbtn', 'End the ride here: saved and sent to Strava; ride on and a new one starts'], ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
     ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
@@ -3914,7 +3914,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
   const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
-  const PANEL = new Set(['plan', 'logbtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
+  const PANEL = new Set(['plan', 'logbtn', 'finbtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
   if ($('logbtn')) $('logbtn').textContent = 'Ride log';
   if ($('restart')) $('restart').textContent = 'Back to the start';
