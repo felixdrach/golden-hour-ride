@@ -189,6 +189,9 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+// signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
+const CLOUD = await import('./js/cloud.js').catch(() => null);
+if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
 
 const V3 = THREE.Vector3;
 const $ = id => document.getElementById(id);
@@ -376,7 +379,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 89 · 07.12. 20:09';
+  const BUILD = 'build 90 · 07.12. 20:18';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3798,9 +3801,10 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
+  if (CLOUD) try { CLOUD.init({ st }); } catch (err) { console.warn('cloud:', err); }
   // the start screen, before the ride (and back from the Ride menu)
   if (SCENERY === null && !COURSE_INFO.vintage) try {
-    const h = await (await import('./js/home.js')).init({ st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN });
+    const h = await (await import('./js/home.js')).init({ st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN, CLOUD });
     if (!resume || sessionStorage.getItem('golden-hour-ride-home') === '1') h.open();
   } catch (err) { console.warn('start screen:', err); }
 }

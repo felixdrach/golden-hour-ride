@@ -6,7 +6,7 @@ services a web page can't read directly (hessenschau.de's news feed, BBC News, a
 
 Only the hosts listed in ALLOWED can be reached through /proxy?url=..., and only over https.
 """
-import json, os, subprocess, sys, urllib.parse
+import base64, hashlib, hmac, json, os, subprocess, sys, time, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +20,47 @@ ALLOWED = {'www.hessenschau.de', 'www.tagesschau.de', 'feeds.bbci.co.uk', 'overp
 # Environment, STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET), never from the code. The rider's tokens stay in his browser;
 # the server only swaps them with Strava and passes his uploads on, and keeps nothing.
 STRAVA_ID, STRAVA_SECRET = os.environ.get('STRAVA_CLIENT_ID', ''), os.environ.get('STRAVA_CLIENT_SECRET', '')
+
+
+# Across devices: who you are comes from Strava (the server asks Strava with your token, then sets a signed cookie);
+# your settings, the list of your rides and your planned routes are kept in a Postgres database at Neon, reached over its
+# HTTP SQL endpoint. Its address comes from the environment (on Render: DATABASE_URL), never from the code.
+DB = os.environ.get('DATABASE_URL', '')
+SIGN = hashlib.sha256(((os.environ.get('SESSION_SECRET') or STRAVA_SECRET or 'local') + ':golden-hour-ride').encode()).digest()
+_schema = False
+
+
+def sql(query, params=()):
+    global _schema
+    if not DB: raise RuntimeError('no database')
+    host = urllib.parse.urlsplit(DB).hostname
+    if not _schema:
+        _schema = True
+        for q in ('create table if not exists users (id bigint primary key, name text, created timestamptz default now(), seen timestamptz default now())',
+                  'create table if not exists settings (uid bigint primary key, data jsonb not null, at bigint not null)',
+                  'create table if not exists rides (uid bigint not null, id text not null, data jsonb not null, at bigint not null, primary key (uid, id))',
+                  'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))'):
+            sql(q)
+    body = json.dumps({'query': query, 'params': [p if p is None or isinstance(p, (int, float, str, bool)) else json.dumps(p) for p in params]}).encode()
+    err = None
+    for url in ([os.environ['NEON_SQL_URL']] if os.environ.get('NEON_SQL_URL') else (f'https://{host}/sql', 'https://' + host.replace(host.split('.')[0], 'api', 1) + '/sql')):   # (NEON_SQL_URL: a local stand-in for tests)
+        req = urllib.request.Request(url, body, {'Content-Type': 'application/json', 'Neon-Connection-String': DB})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r: return json.loads(r.read()).get('rows', [])
+        except urllib.error.HTTPError as e:
+            err = RuntimeError(f'database {e.code}: {e.read()[:300].decode("utf-8", "replace")}')
+            if e.code not in (404, 405): break
+    raise err
+
+
+def J(v):                      # the HTTP endpoint gives json columns back as text
+    if isinstance(v, str):
+        try: return json.loads(v)
+        except ValueError: return v
+    return v
+
+
+def signed(uid): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, str(uid).encode(), 'sha256').digest()[:18]).decode()
 
 
 def curl(args, data=None):
@@ -67,7 +108,76 @@ class Handler(SimpleHTTPRequestHandler):
         if code != 200 or 'access_token' not in j: return None
         a = j.get('athlete') or {}
         return {'access': j['access_token'], 'refresh': j['refresh_token'], 'expires': j['expires_at'],
-                'name': ' '.join(x for x in (a.get('firstname'), a.get('lastname')) if x)}
+                'name': ' '.join(x for x in (a.get('firstname'), a.get('lastname')) if x), 'athlete': a.get('id')}
+
+    # ---- signed in: the cookie carries the Strava athlete id, signed by the server ----
+    def _uid(self):
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == 'ghr' and v.count('.') == 1 and v.split('.')[0].isdigit() and hmac.compare_digest(v, signed(int(v.split('.')[0]))): return int(v.split('.')[0])
+        return None
+
+    def _cookie(self, uid):
+        secure = '; Secure' if self._base().startswith('https') else ''
+        return f'ghr={signed(uid) if uid else ""}; Path=/; Max-Age={31536000 if uid else 0}; HttpOnly; SameSite=Lax{secure}'
+
+    def _met(self, uid, name):
+        if DB:
+            try: sql('insert into users (id, name) values ($1, $2) on conflict (id) do update set name = coalesce(nullif($2, \'\'), users.name), seen = now()', (uid, name or ''))
+            except Exception as e: print('database:', e)
+
+    def _api(self, method, path, body):
+        if path == '/api/login' and method == 'POST':           # an access token from this browser's Strava sign-in: ask Strava whose it is
+            try: tok = json.loads(body).get('access', '')
+            except ValueError: tok = ''
+            code, out = curl(['-H', 'Authorization: Bearer ' + tok, 'https://www.strava.com/api/v3/athlete'])
+            try: a = json.loads(out)
+            except ValueError: a = {}
+            if code != 200 or not a.get('id'): return self._json(401, {'error': 'Strava did not know that token'})
+            name = ' '.join(x for x in (a.get('firstname'), a.get('lastname')) if x)
+            self._met(a['id'], name)
+            data = json.dumps({'id': a['id'], 'name': name, 'db': bool(DB)}).encode()
+            self.send_response(200); self.send_header('Set-Cookie', self._cookie(a['id'])); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path == '/api/logout':
+            self.send_response(204); self.send_header('Set-Cookie', self._cookie(None)); self.end_headers(); return
+        if path == '/api/health':                               # is the database reachable (and its tables there)? says nothing else
+            if not DB: return self._json(200, {'db': False})
+            try: sql('select 1 as one'); return self._json(200, {'db': True})
+            except Exception as e: return self._json(200, {'db': False, 'error': str(e)[:160].replace(DB, '…')})
+        uid = self._uid()
+        if not uid: return self._json(401, {'error': 'not signed in'})
+        if path == '/api/me': return self._json(200, {'id': uid, 'db': bool(DB)})
+        if not DB: return self._json(503, {'error': 'no database on this server'})
+        try:
+            if path == '/api/sync':                              # everything a device needs to know at the start
+                st = sql('select data, at from settings where uid = $1', (uid,))
+                rides = sql('select data from rides where uid = $1 order by id desc limit 300', (uid,))
+                routes = sql('select id, meta, at, gone from routes where uid = $1', (uid,))
+                name = sql('select name from users where id = $1', (uid,))
+                return self._json(200, {'id': uid, 'name': name[0]['name'] if name else '', 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
+                                        'rides': [J(r['data']) for r in rides], 'routes': [{'id': r['id'], 'meta': J(r['meta']), 'at': int(r['at']), 'gone': r['gone'] in (True, 't', 'true')} for r in routes]})
+            if len(body) > 1_500_000: return self._json(413, {'error': 'too big'})
+            j = json.loads(body or b'{}')
+            if path == '/api/settings' and method == 'POST':
+                at = int(j.get('at') or time.time() * 1000)
+                sql('insert into settings (uid, data, at) values ($1, $2::jsonb, $3) on conflict (uid) do update set data = excluded.data, at = excluded.at where settings.at <= excluded.at', (uid, j.get('data') or {}, at))
+                return self._json(200, {'ok': True})
+            if path == '/api/ride' and method == 'POST':
+                if not j.get('id'): return self._json(400, {'error': 'no id'})
+                sql('insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set data = excluded.data, at = excluded.at', (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
+                return self._json(200, {'ok': True})
+            if path == '/api/route' and method == 'POST':
+                if not j.get('id'): return self._json(400, {'error': 'no id'})
+                sql('insert into routes (uid, id, meta, track, at, gone) values ($1, $2, $3::jsonb, $4::jsonb, $5, $6) on conflict (uid, id) do update set meta = excluded.meta, track = coalesce(excluded.track, routes.track), at = excluded.at, gone = excluded.gone',
+                    (uid, str(j['id'])[:60], j.get('meta') or {}, j.get('track'), int(time.time() * 1000), bool(j.get('gone'))))
+                return self._json(200, {'ok': True})
+            if path.startswith('/api/route/'):
+                r = sql('select meta, track from routes where uid = $1 and id = $2', (uid, urllib.parse.unquote(path[11:])))
+                return self._json(200, {'meta': J(r[0]['meta']), 'track': J(r[0]['track'])}) if r else self._json(404, {'error': 'not found'})
+        except Exception as e:
+            print('database:', e); return self._json(502, {'error': 'database: ' + str(e)[:200]})
+        return self._json(404, {'error': 'not found'})
 
     def _strava_get(self, path, q):
         if path == '/strava/status': return self._json(200, {'configured': bool(STRAVA_ID and STRAVA_SECRET)})
@@ -82,10 +192,14 @@ class Handler(SimpleHTTPRequestHandler):
             back = (q.get('state') or ['/'])[0]
             if not back.startswith('/'): back = '/'
             tok = self._strava_token({'code': (q.get('code') or [''])[0], 'grant_type': 'authorization_code'}) if 'code' in q and 'activity:write' in (q.get('scope') or [''])[0] else None
+            if tok and tok.get('athlete'): self._met(tok['athlete'], tok['name'])
             page = ('<!doctype html><meta charset="utf-8"><title>Strava</title><script>'
                     + (f"localStorage.setItem('golden-hour-ride-strava', JSON.stringify({json.dumps(tok).replace('<', '\\u003c')}));" if tok else "sessionStorage.setItem('golden-hour-ride-strava-failed', '1');")
                     + f"location.replace({json.dumps(back)});</script>")
-            return self._send(200, page.encode(), 'text/html; charset=utf-8')
+            data = page.encode()
+            self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(data)))
+            if tok and tok.get('athlete'): self.send_header('Set-Cookie', self._cookie(tok['athlete']))
+            self.end_headers(); self.wfile.write(data); return
         if path.startswith('/strava/upload/'):
             up = path.rsplit('/', 1)[1]
             if not up.isdigit(): return self._json(400, {'error': 'bad id'})
@@ -115,6 +229,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith('/proxy'): return self._proxy()
+        if self.path.startswith('/api/'): return self._api('GET', urllib.parse.urlsplit(self.path).path, b'')
         if self.path.startswith('/strava/'):
             u = urllib.parse.urlsplit(self.path); return self._strava_get(u.path, urllib.parse.parse_qs(u.query))
         super().do_GET()
@@ -123,6 +238,7 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
         if self.path.startswith('/strava/'):
             u = urllib.parse.urlsplit(self.path); return self._strava_post(u.path, urllib.parse.parse_qs(u.query), body)
+        if self.path.startswith('/api/'): return self._api('POST', urllib.parse.urlsplit(self.path).path, body)
         if not self.path.startswith('/proxy'): return self._send(405, b'', 'text/plain')
         self._proxy(body)
 

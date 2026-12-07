@@ -20,7 +20,7 @@ async function tx(store, mode, fn) { const d = await db(); return req(fn(d.trans
 // courses: { id, info: {id, name, short, km, climb, start, drive}, places, fav, created, course, osm }
 export const getCourse = id => tx('courses', 'readonly', s => s.get(id));
 export const putCourse = rec => tx('courses', 'readwrite', s => s.put(rec));
-export const deleteCourse = id => tx('courses', 'readwrite', s => s.delete(id));
+export const deleteCourse = id => tx('courses', 'readwrite', s => s.delete(id)).then(r => { dispatchEvent(new CustomEvent('ghr-route', { detail: { id, gone: true } })); return r; });   // (js/cloud.js passes it on)
 const LAST = 'golden-hour-ride-lastride';
 const lastRides = () => { try { return JSON.parse(localStorage.getItem(LAST) || '{}'); } catch { return {}; } };
 export const touchCourse = id => { try { const m = lastRides(); m[id] = Date.now(); localStorage.setItem(LAST, JSON.stringify(m)); } catch {} };
@@ -38,7 +38,7 @@ export async function importCourse(text) {
   await putCourse(r); return r;
 }
 export async function setFavourite(id, fav) { const r = await getCourse(id); if (r) { r.fav = fav; await putCourse(r); } }
-export async function rename(id, name) { const r = await getCourse(id); if (r) { r.info.name = r.info.short = name; r.course.name = name; await putCourse(r); } }
+export async function rename(id, name) { const r = await getCourse(id); if (r) { r.info.name = r.info.short = name; r.course.name = name; await putCourse(r); dispatchEvent(new CustomEvent('ghr-route', { detail: { id } })); } }
 
 // terrain tiles at 2 m: { key: '32_446_5562', w, h, west, north, res, data: Float32Array, credit, empty }
 export const getTile = key => tx('tiles', 'readonly', s => s.get(key));

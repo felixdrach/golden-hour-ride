@@ -9,7 +9,8 @@ const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}` : `0:${String(m).padStart(2, '0')}`; };
 
 export async function init(ctx) {
-  const { st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN } = ctx;
+  const { st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN, CLOUD } = ctx;
+  const cloud = CLOUD ? CLOUD.cloud : { ok: false, rides: [], routes: [] };
   const OPEN_KEY = 'golden-hour-ride-home';
   const css = document.createElement('style');
   css.textContent = `
@@ -147,20 +148,31 @@ export async function init(ctx) {
     return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path d="${d}" fill="#ffcf8f" fill-opacity=".32" stroke="#ffcf8f" stroke-width="1.2"/></svg>`;
   }
   async function drawRoutes() {
-    const list = COURSES.filter(c => c.id !== 'valley' && !c.vintage), box = $('h-routes');
+    const gone = cloud.gone || new Set();
+    const list = [...COURSES.filter(c => c.id !== 'valley' && !c.vintage && !gone.has(c.id)),
+      ...cloud.routes.filter(r => !COURSES.some(c => c.id === r.id)).map(r => ({ id: r.id, name: r.meta.name, km: r.meta.km, climb: r.meta.climb, away: true }))], box = $('h-routes');
     const max = view === 'routes' ? 99 : 4;
     box.innerHTML = list.slice(0, max).map(c => `<button class="tile${c.id === COURSE ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"></div><div class="p"></div><b>${esc(c.name)}</b>
-      <span>${c.km ? c.km.toFixed(1) + ' km' : ''}${c.climb ? ' · ' + Math.round(c.climb) + ' m' : ''}</span></button>`).join('') +
+      <span>${c.km ? c.km.toFixed(1) + ' km' : ''}${c.climb ? ' · ' + Math.round(c.climb) + ' m' : ''}${c.away ? ' · ☁ from another device' : ''}</span></button>`).join('') +
       `<button class="tile new" id="h-plan"><div style="font-size:26px">＋</div>Plan a route<span style="opacity:.7;color:#fff">or open a GPX file</span></button>`;
     for (const el of box.querySelectorAll('[data-c]')) {
-      el.onclick = () => { if (el.dataset.c === COURSE) { show('start'); return; } try { sessionStorage.setItem(OPEN_KEY, '1'); } catch {} location.href = '?course=' + encodeURIComponent(el.dataset.c); };
-      thumb(el.dataset.c).then(t => { if (t) { el.querySelector('.m').innerHTML = mapSvg(t, 168, 80); el.querySelector('.p').innerHTML = profSvg(t, 168, 22); } });
+      const away = cloud.routes.some(r => r.id === el.dataset.c) && !COURSES.some(c => c.id === el.dataset.c);
+      el.onclick = async () => {
+        if (el.dataset.c === COURSE) { show('start'); return; }
+        if (away) {                       // planned on another device: built here first (about a minute)
+          if (el.dataset.busy) return; el.dataset.busy = '1'; const sp = el.querySelector('span');
+          try { await CLOUD.fetchRoute(el.dataset.c, t => { sp.textContent = String(t).slice(0, 60); }); }
+          catch (err) { sp.textContent = 'Could not build it: ' + err.message; delete el.dataset.busy; return; }
+        }
+        try { sessionStorage.setItem(OPEN_KEY, '1'); } catch {} location.href = '?course=' + encodeURIComponent(el.dataset.c);
+      };
+      if (!away) thumb(el.dataset.c).then(t => { if (t) { el.querySelector('.m').innerHTML = mapSvg(t, 168, 80); el.querySelector('.p').innerHTML = profSvg(t, 168, 22); } });
     }
     $('h-plan').onclick = async () => { const p = await import('./planner.js'); p.togglePlanner({}); };
   }
 
   /* ---- rides: from the ride log in this browser ---- */
-  const rideSum = r => {
+  const rideSumLocal = r => {
     const S = r.samples, n = S.t.length; if (!n) return null;
     let up = 0, ref = null, pw = 0, hr = 0, hn = 0;
     for (let i = 0; i < n; i++) { const a = S.alt[i]; if (a != null) { if (ref == null) ref = a; else if (a > ref + 2) { up += a - ref; ref = a; } else if (a < ref - 2) ref = a; }
@@ -169,14 +181,15 @@ export async function init(ctx) {
   };
   async function drawRides() {
     const all = st.allRides ? (await st.allRides().catch(() => [])) : [];
-    const list = all.filter(r => r.samples && r.samples.t.length >= 30).sort((a, b) => a.id < b.id ? 1 : -1);
-    const weekAgo = Date.now() - 7 * 864e5, wk = list.filter(r => new Date(r.id) > weekAgo).map(rideSum).filter(Boolean);
+    const local = all.filter(r => r.samples && r.samples.t.length >= 30).map(r => ({ ...rideSumLocal(r), id: r.id, course: r.course, name: r.name, strava: !!r.strava, here: true }));
+    const list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].sort((a, b) => a.id < b.id ? 1 : -1);
+    const weekAgo = Date.now() - 7 * 864e5, wk = list.filter(r => new Date(r.id) > weekAgo);
     $('h-week').textContent = wk.length ? `This week: ${wk.length} rides · ${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km · ${clock(wk.reduce((a, x) => a + x.secs, 0))} h · ${Math.round(wk.reduce((a, x) => a + x.up, 0))} m up` : '';
-    const rows = list.slice(0, view === 'rides' ? 60 : 5).map(r => { const x = rideSum(r); if (!x) return '';
+    const rows = list.slice(0, view === 'rides' ? 60 : 5).map(x => { const r = x; if (!x || !x.secs) return '';
       const name = (COURSES.find(c => c.id === r.course) || {}).name || r.name || r.course;
       return `<tr><td>${day(r.id)}</td><td class="m">${esc(name)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td><td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td>
         <td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td><td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td>
-        <td class="sv">${r.strava ? '✓ Strava' : st.stravaSignedIn && st.stravaSignedIn() ? `<button data-up="${esc(r.id)}">to Strava</button>` : ''}</td></tr>`; }).join('');
+        <td class="sv">${r.strava ? '✓ Strava' : !r.here ? '<span style="opacity:.6;color:#fff;font-weight:400">☁</span>' : st.stravaSignedIn && st.stravaSignedIn() ? `<button data-up="${esc(r.id)}">to Strava</button>` : ''}</td></tr>`; }).join('');
     $('h-rides').innerHTML = rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>';
     for (const b of $('h-rides').querySelectorAll('[data-up]')) b.onclick = async () => { b.textContent = '…'; await st.stravaUpload(b.dataset.up); drawRides(); };
   }
@@ -211,8 +224,8 @@ export async function init(ctx) {
     for (const b of $('h-dev').querySelectorAll('[data-dev]')) b.onclick = () => {
       if (b.dataset.dev === 'bt') bt.click(); else if (b.dataset.dev === 'hr') hr.click(); else if (st.stravaSignedIn && !st.stravaSignedIn()) st.stravaConnect(); else listUnder(sv, b.closest('.row'));
     };
-    const me = st.stravaSignedIn && st.stravaSignedIn() ? (sv.textContent.replace(/^Strava: /, '').replace(/ \(manual\)$/, '') || 'You') : null;
-    $('h-me').innerHTML = me ? `<div class="av">${esc(me[0])}</div><div>${esc(me)}<small>signed in with Strava</small></div>` : `<button class="sv" id="h-sv">Sign in with Strava</button>`;
+    const me = st.stravaSignedIn && st.stravaSignedIn() ? (sv.textContent.replace(/^Strava: /, '').replace(/ \(manual\)$/, '') || 'You') : cloud.ok ? (cloud.user.name || 'You') : null;
+    $('h-me').innerHTML = me ? `<div class="av">${esc(me[0])}</div><div>${esc(me)}<small>${cloud.ok ? 'signed in · on all your devices' : 'signed in with Strava'}</small></div>` : `<button class="sv" id="h-sv">Sign in with Strava</button>`;
     $('h-av').textContent = me ? me[0] : '?';
     if (!me && $('h-sv')) $('h-sv').onclick = () => st.stravaConnect && st.stravaConnect();
   }
@@ -231,6 +244,7 @@ export async function init(ctx) {
   }
   function refresh() { drawHero(); drawYou(); drawDevices(); drawView(); drawWorkouts(); }
   setInterval(() => { if (!home.hidden) { drawDevices(); } }, 2000);
+  addEventListener('ghr-cloud', () => { if (!home.hidden) { drawRoutes(); drawRides(); drawDevices(); } });
 
   // the ride menu gets its way back here
   const back = document.createElement('button'); back.id = 'homebtn'; back.textContent = '⌂ Start screen'; back.title = 'Routes, rides, workouts and settings';
