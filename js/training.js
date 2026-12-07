@@ -382,6 +382,11 @@ export async function init(ctx) {
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
+  // for the start screen
+  st.workouts = WORKOUTS.map(w => ({ id: w.id, name: w.name, mins: w.steps.reduce((a, s) => a + s[0], 0), steps: expand(w) }));
+  st.startWorkout = id => { const w = WORKOUTS.find(x => x.id === id); if (w) start(w); };
+  st.allRides = () => allRides();
+  st.ftpNow = () => FTP;
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   function draw() {
     if (!wo.plan) return;

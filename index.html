@@ -365,7 +365,9 @@ SAVED = SAVED.filter(c => !BUNDLED.some(b => b.id === c.id));
 const COURSES = [...BUNDLED.filter(c => c.default), ...SAVED.filter(c => c.fav), { id: 'valley', name: 'Valley (invented)', short: 'Alps' },
   ...BUNDLED.filter(c => !c.default),
   ...SAVED.filter(c => !c.fav)];
-const COURSE_INFO = COURSES.find(c => c.id === new URLSearchParams(location.search).get('course')) || COURSES[0];
+const LAST_KEY = 'golden-hour-ride-last';           // the course and spot of the last ride: the start screen offers to ride on from there
+let LAST = null; try { LAST = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); } catch {}
+const COURSE_INFO = COURSES.find(c => c.id === new URLSearchParams(location.search).get('course')) || (LAST && COURSES.find(c => c.id === LAST.course)) || COURSES[0];
 const COURSE = COURSE_INFO.id;
 // Scenery mode (?scenery): the ride drifts along on its own at a gentle pace with nothing on screen and the weather
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
@@ -374,7 +376,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 88 · 07.12. 19:39';
+  const BUILD = 'build 89 · 07.12. 20:09';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3796,7 +3798,14 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
+  // the start screen, before the ride (and back from the Ride menu)
+  if (SCENERY === null && !COURSE_INFO.vintage) try {
+    const h = await (await import('./js/home.js')).init({ st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN });
+    if (!resume || sessionStorage.getItem('golden-hour-ride-home') === '1') h.open();
+  } catch (err) { console.warn('start screen:', err); }
 }
+// where you are, kept now and then: the start screen offers to ride on from there next time
+setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), at: Date.now() })); } catch {} }, 10000);
 
 /* ---------- the horizon: the hills around the course out to about 25 km, from open terrain tiles (about 150 m detail),
    fetched after the start. Woods on the slopes and tops, fields on the flats; the haze of the weather over them. ---------- */
@@ -3911,7 +3920,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
 {
   const { extras } = await import('./js/hovermenu.js');
   const SECTIONS = [
-    ['Ride', [['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
+    ['Ride', [['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
       ['finbtn', 'End the ride here: saved and sent to Strava; ride on and a new one starts'], ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
@@ -3922,7 +3931,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
   const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
-  const PANEL = new Set(['plan', 'logbtn', 'finbtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
+  const PANEL = new Set(['plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
   if ($('logbtn')) $('logbtn').textContent = 'Ride log';
   if ($('restart')) $('restart').textContent = 'Back to the start';
