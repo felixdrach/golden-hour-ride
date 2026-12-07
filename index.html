@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 75 · 07.12. 13:46';
+  const BUILD = 'build 76 · 07.12. 13:58';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3724,7 +3724,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
 
 /* ---------- add-ons (js/): web radio, news boards, oncoming traffic ---------- */
 {
-  const ctx = { scene, camera, P, T, R, N, LEN, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
+  const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
   for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'parked', 'video']) {
@@ -3849,7 +3849,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
     ['Ride', [['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
       ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
-      ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts are set from it']]],
+      ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
     ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
     ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''], ['houses', ''],
       ['detail', 'Lower it if the picture stutters'], ['videobtn', 'A YouTube video of this road instead of the drawn one, kept in step with you']]],

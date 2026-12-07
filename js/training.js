@@ -316,7 +316,7 @@ export async function init(ctx) {
   ftpIn.addEventListener('keydown', e => e.stopPropagation());
   ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
   const stop = () => { wo.plan = null; st.erg = null; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -352,6 +352,151 @@ export async function init(ctx) {
   const WO_KEY = 'golden-hour-ride-workout-now';
   addEventListener('pagehide', () => { try { sessionStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, at: Date.now() } : null)); } catch {} });
   try { const w0 = JSON.parse(sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && Date.now() - w0.at < 120000) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; draw(); } } } catch {}
+
+  /* ----- the ride bar: everything in one strip at the bottom, round a line for "now" ----- */
+  // Riding a course: the last 3 km and the next 2 km. The ground ridden is coloured by the power zone you rode it in,
+  // the ground ahead by its gradient; your power (gold) and heart rate (in its zone colours) run up to "now", where their
+  // values stand, each with a thin bar of its zones and a mark for where in the zone you are. In a workout: the whole
+  // workout in time, the target as blocks, your power and heart rate over them. A tap folds it to the values alone.
+  const HRMAX_KEY = 'golden-hour-ride-hrmax';
+  let HRMAX = +localStorage.getItem(HRMAX_KEY) || 185;
+  const hrLabel = document.createElement('label'); hrLabel.id = 'maxhr'; hrLabel.title = 'Your highest heart rate: the heart rate zones are shares of it';
+  hrLabel.innerHTML = `Max HR <input type="number" min="120" max="230" step="1" inputmode="numeric" style="width:58px"> bpm`;
+  ctl.append(hrLabel);
+  const hrIn = hrLabel.querySelector('input'); hrIn.value = HRMAX;
+  hrIn.addEventListener('keydown', e => e.stopPropagation());
+  hrIn.addEventListener('change', () => { const v = Math.round(+hrIn.value); if (v >= 120 && v <= 230) { HRMAX = v; localStorage.setItem(HRMAX_KEY, v); } hrIn.value = HRMAX; });
+  const PZ = { e: [0, 0.55, 0.75, 0.9, 1.05, 1.2, 1.5, 9], c: ['#9aa3ad', '#5aa9ff', '#53d17a', '#ffd166', '#ffa24a', '#ff6b4a', '#ff3d6e'] };     // of FTP
+  const HZ = { e: [0, 0.6, 0.7, 0.8, 0.9, 9], c: ['#9aa3ad', '#5aa9ff', '#53d17a', '#ffa24a', '#ff4d5d'] };                                   // of max HR
+  const zoneOf = (v, Z) => { let k = 0; while (k < Z.c.length - 1 && v >= Z.e[k + 1]) k++; return k; };
+  const css2 = document.createElement('style');
+  css2.textContent = `#rbar { position: fixed; left: 18px; right: 18px; bottom: 14px; z-index: 3; display: flex; gap: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    #rbar .lf { width: 140px; flex: none; padding: 10px 12px; border-radius: 14px; background: rgba(18,15,12,.34); backdrop-filter: blur(4px); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+    #rbar .lf b { font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; } #rbar .lf .sm b { font-size: 17px; }
+    #rbar .lf span { display: block; font-size: 9.5px; letter-spacing: .13em; opacity: .85; margin-top: 3px; } #rbar .lf i { font-style: normal; font-size: 11px; opacity: .7; }
+    #rbar .ch { position: relative; flex: 1; min-width: 0; height: 148px; border-radius: 14px; background: rgba(18,15,12,.24); backdrop-filter: blur(3px); overflow: hidden; }
+    #rbar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #rbar .pls { position: absolute; top: 24px; display: flex; flex-direction: column; gap: 6px; }
+    #rbar .pl { background: rgba(18,15,12,.62); border-radius: 10px; padding: 5px 8px 4px; backdrop-filter: blur(6px); white-space: nowrap; }
+    #rbar .pv { display: flex; align-items: baseline; gap: 5px; } #rbar .pv b { font-size: 22px; font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
+    #rbar .pv small { font-size: 11px; opacity: .8; } #rbar .pv em { font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 5px; margin-left: auto; }
+    #rbar .zb { display: flex; gap: 3px; height: 16px; align-items: flex-end; position: relative; margin-top: 2px; min-width: 112px; }
+    #rbar .zb s { flex: 1; height: 3px; border-radius: 2px; opacity: .45; text-decoration: none; } #rbar .zb s.on { height: 5px; opacity: 1; margin-bottom: -1px; }
+    #rbar .zb u { position: absolute; top: 1px; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid #fff; transform: translateX(-4px); }
+    #rbar .ax { position: absolute; font-size: 9.5px; letter-spacing: .12em; opacity: .8; pointer-events: none; }
+    #rbar.fold .ch { height: auto; background: none; backdrop-filter: none; overflow: visible; } #rbar.fold canvas, #rbar.fold .ax { display: none; }
+    #rbar.fold .pls { position: static; flex-direction: row; align-self: flex-end; }
+    body.rbar #hud, body.rbar #wo { display: none !important; } body.rbar #refine { bottom: 176px; } #rbar .ch { min-height: 0; } #rbar:not(.fold) .ch { height: 162px; } body.rbar.rbfold #refine { bottom: 100px; }
+    body.clean #rbar { display: none; }
+    @media (max-width: 640px) { #rbar { left: 8px; right: 8px; bottom: 22px; flex-direction: column-reverse; gap: 6px; }
+      #rbar .lf { width: auto; flex-direction: row; justify-content: space-between; padding: 6px 12px; } #rbar .lf b { font-size: 20px; } #rbar .lf .sm b { font-size: 15px; } #rbar .lf span { font-size: 8px; }
+      #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
+  document.head.append(css2);
+  const rb = document.createElement('div'); rb.id = 'rbar';
+  rb.innerHTML = `<div class="lf"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="sm"><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
+    <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
+    <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div></div>`;
+  document.body.append(rb); document.body.classList.add('rbar');
+  const cv = rb.querySelector('canvas'), cx2 = cv.getContext('2d'), pls = rb.querySelector('.pls'), chEl = rb.querySelector('.ch');
+  const FOLD_KEY = 'golden-hour-ride-bar-fold';
+  let fold = localStorage.getItem(FOLD_KEY) === '1';
+  const setFold = f => { fold = f; rb.classList.toggle('fold', f); document.body.classList.toggle('rbfold', f); localStorage.setItem(FOLD_KEY, f ? '1' : '0'); drawBar(); };
+  rb.addEventListener('click', e => { e.stopPropagation(); setFold(!fold); });
+  addEventListener('keydown', e => { if ((e.key === 'g' || e.key === 'G') && !/input|select|textarea/i.test(e.target.tagName)) setFold(!fold); });
+  const zoneBar = (v, Z) => { const k = zoneOf(v, Z), n = Z.c.length, f = Math.max(0, Math.min(1, (v - Z.e[k]) / ((k < n - 1 ? Z.e[k + 1] : Z.e[k] * 1.25) - Z.e[k])));
+    return `<div class="zb">${Z.c.map((c, i) => `<s class="${i === k ? 'on' : ''}" style="background:${c}"></s>`).join('')}<u style="left:calc(${(k + f) / n * 100}% - ${(k + f) / n * 3}px + ${k * 3}px)"></u></div>`; };
+  const pill = (col, val, unit, z, zb, extra = '', top = '') => `<div class="pl">${top}<div class="pv"><b style="color:${col}">${val}</b><small>${unit}</small>${extra}<em style="background:${z.c}22;color:${z.c}">Z${z.k + 1}</em></div>${zb}</div>`;
+  const pose2 = mkPose(), clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  const smoothArr = (a, r) => a.map((_, i) => { let t = 0, n = 0; for (let j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) if (a[j] != null) { t += a[j]; n++; } return n ? t / n : null; });
+  function drawBar() {
+    const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
+    $('rb-v').textContent = (st.v * 3.6).toFixed(1);
+    $('rb-d').innerHTML = (st.dist / 1000).toFixed(1) + (ctx.real ? ` <i>/ ${(ctx.LEN / 1000).toFixed(1)}</i>` : '');
+    $('rb-t').textContent = clock(n);
+    const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
+    $('rb-tl').textContent = gapTxt ? 'TIME · GHOST ' + gapTxt : 'TIME';
+    const pz = { k: zoneOf(st.power / FTP, PZ) }; pz.c = PZ.c[pz.k];
+    const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
+    const cad = sens.cad ? `<small style="opacity:.7">· ${sens.cad} rpm</small>` : '';
+    const target = wo.plan && st.erg ? `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(st.erg / FTP, PZ)]};font-size:17px">${st.erg}</b><small>W</small></div>` : '';
+    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '');
+    if (fold) return;
+    const W = chEl.clientWidth, H = chEl.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cx2; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const narrow = W < 500, mx = Math.round(W * (narrow ? 0.5 : 0.62));
+    const pTop = 22, pBot = H * 0.42, hTop = H * 0.4, hBot = H * 0.72;
+    const pMax = Math.max(400, FTP * 1.6), py = p => pBot - Math.max(0, Math.min(1, p / pMax)) * (pBot - pTop);
+    const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
+    const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
+      for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
+      g.strokeStyle = col; g.stroke(); };
+    pls.style.left = (mx + 10 + 150 > W ? Math.max(4, mx - 160) : mx + 10) + 'px';
+    if (wo.plan) {
+      // the workout in time: target blocks, then your power and heart rate over them
+      const total = wo.steps.reduce((a, s) => a + s[0], 0), X = t => t / total * W, now = Math.min(total, wo.t), nx = X(now);
+      const by = f => H - 6 - Math.min(1.6, f) / 1.6 * (H - 34);
+      let t = 0;
+      for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; g.fillStyle = PZ.c[zoneOf(f, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(f), Math.max(1, X(d) - 2), H - 6 - by(f), 3); g.fill(); t += d; }
+      g.globalAlpha = 1;
+      const i0 = wo.i0 || 0, k = Math.max(0, n - i0), xs = [], ps = [], hs = [];
+      for (let i = 0; i < k; i++) { xs.push(X(Math.min(now, i * now / Math.max(1, k - 1)))); ps.push(S.p[i0 + i]); hs.push(S.hr[i0 + i]); }
+      const sp = smoothArr(ps, 2), wy = p => by(p / FTP);
+      line(xs, sp.map(v => v == null ? null : wy(v)), 'rgba(255,255,255,.95)', 1.8);
+      for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
+      g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
+      pls.style.left = (nx + 10 + 150 > W ? Math.max(4, nx - 160) : nx + 10) + 'px';
+      let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
+      const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
+      $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
+      $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} AT ${Math.round(FTP * nxt[1] / 5) * 5} W ›` : 'LAST STEP';
+      $('rb-a3').textContent = '0:00'; $('rb-a4').textContent = clock(total);
+      return;
+    }
+    // riding the course: 3 km behind, 2 km ahead
+    const back = narrow ? 2000 : 3000, ahead = 2000, mpx = Math.max(back / mx, ahead / (W - mx));
+    const loop = ctx.LOOP, L = ctx.LEN, cols = Math.ceil(W), el = new Float32Array(cols + 1);
+    let lo = 1e9, hi = -1e9;
+    for (let c = 0; c <= cols; c += 1) {
+      let s = st.s + (c - mx) * mpx; if (loop) s = ((s % L) + L) % L; else s = Math.max(0, Math.min(L, s));
+      at(s, pose2); el[c] = pose2.p.y; if (el[c] < lo) lo = el[c]; if (el[c] > hi) hi = el[c];
+    }
+    hi = Math.max(hi, lo + 30);
+    const ey = e => H - 4 - (e - lo) / (hi - lo) * (H * 0.46);
+    // power by column, for the colour of the ground ridden
+    const pc = new Array(cols + 1).fill(null), hc = new Array(cols + 1).fill(null), pn = new Array(cols + 1).fill(0), hn = new Array(cols + 1).fill(0);
+    for (let i = n - 1; i >= 0; i--) {
+      const c = Math.round(mx + (S.d[i] - st.dist) / mpx); if (c < 0) break; if (c > cols) continue;
+      pc[c] = (pc[c] || 0) + S.p[i]; pn[c]++; if (S.hr[i] != null) { hc[c] = (hc[c] || 0) + S.hr[i]; hn[c]++; }
+    }
+    for (let c = 0; c <= cols; c++) { if (pn[c]) pc[c] /= pn[c]; if (hn[c]) hc[c] /= hn[c]; }
+    let lastP = null;
+    for (let c = 0; c < cols; c++) {
+      let col, a;
+      if (c < mx) { if (pc[c] != null) lastP = pc[c]; if (lastP == null) { col = '#ffffff'; a = 0.2; } else { col = PZ.c[zoneOf(lastP / FTP, PZ)]; a = 0.55; } }
+      else { const gr = (el[Math.min(cols, c + 3)] - el[c]) / (3 * mpx) * 100; col = gr < 3 ? '#53d17a' : gr < 6 ? '#ffd166' : gr < 9 ? '#ff9f43' : '#ff5d5d'; a = 0.32; }
+      g.globalAlpha = a; g.fillStyle = col; g.beginPath(); g.moveTo(c, H); g.lineTo(c, ey(el[c])); g.lineTo(c + 1, ey(el[c + 1])); g.lineTo(c + 1, H); g.fill();
+    }
+    g.globalAlpha = 1;
+    g.setLineDash([3, 5]); g.strokeStyle = 'rgba(255,207,143,.4)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, py(FTP)); g.lineTo(mx, py(FTP)); g.stroke(); g.setLineDash([]);
+    const xs = [], ps = [], hs = [];
+    for (let c = 0; c <= Math.min(cols, mx); c++) if (pc[c] != null) { xs.push(c); ps.push(pc[c]); hs.push(hc[c]); }
+    const sp = smoothArr(ps, 2), sh = smoothArr(hs, 2);
+    line(xs, sp.map(v => v == null ? null : py(v)), '#ffcf8f', 2);
+    for (let i = 1; i < xs.length; i++) if (sh[i] != null && sh[i - 1] != null && xs[i] - xs[i - 1] < 12) { g.beginPath(); g.moveTo(xs[i - 1], hy(sh[i - 1])); g.lineTo(xs[i], hy(sh[i])); g.strokeStyle = HZ.c[zoneOf(sh[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
+    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx, H); g.stroke();
+    const dot = (y, c, r) => { g.fillStyle = c; g.beginPath(); g.arc(mx, y, r, 0, 7); g.fill(); };
+    dot(py(st.power), '#ffcf8f', 4); if (hrNow) dot(hy(hrNow), HZ.c[zoneOf(hrNow / HRMAX, HZ)], 4); dot(ey(el[mx]), '#fff', 5);
+    const gr = (el[Math.min(cols, mx + 8)] - el[Math.max(0, mx - 8)]) / (16 * mpx) * 100;
+    g.font = '500 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'right'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
+    g.fillText((gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %', mx - 8, ey(el[mx]) - 8); g.shadowBlur = 0; g.textAlign = 'left';
+    $('rb-a1').textContent = `LAST ${back / 1000} KM`; $('rb-a2').textContent = `NEXT ${ahead / 1000} KM ›`;
+    $('rb-a3').textContent = ((st.dist - back) / 1000 > 0 ? ((st.dist - back) / 1000).toFixed(1) + ' km' : '');
+    $('rb-a4').textContent = ((st.dist + ahead) / 1000).toFixed(1) + ' km';
+  }
+  st.rideSamples = () => ride.samples;              // (for checking)
+  setFold(fold);
+  setInterval(() => { if (!document.hidden && !document.body.classList.contains('clean')) drawBar(); }, 500);
 
   /* ----- ghost: your best earlier ride on this course, from the same start ----- */
   let ghost = null;
