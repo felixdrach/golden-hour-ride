@@ -331,8 +331,20 @@ export async function init(ctx) {
   const ftpIn = ftpLabel.querySelector('input'); ftpIn.value = FTP;
   ftpIn.addEventListener('keydown', e => e.stopPropagation());
   ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
+  // in a workout the power slider gives way to − and + : the whole workout harder or easier, 2 % a tap, from now on
+  const bias = document.createElement('div'); bias.id = 'wobias';
+  bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button>';
+  $('pwr').after(bias);
+  const biasLabel = () => { const v = Math.round((wo.bias || 1) * 100); bias.querySelector('b').textContent = v + ' %'; bias.querySelector('small').textContent = v === 100 ? 'WORKOUT' : `FTP ${Math.round(FTP * (wo.bias || 1))} W`; };
+  const nudge = d => { wo.bias = Math.max(0.5, Math.min(1.5, Math.round(((wo.bias || 1) + d) * 100) / 100)); biasLabel(); draw(); };
+  const [bMinus, bPlus] = bias.querySelectorAll('button');
+  bMinus.onclick = e => { e.stopPropagation(); nudge(-0.02); }; bPlus.onclick = e => { e.stopPropagation(); nudge(0.02); };
+  { const c = document.createElement('style'); c.textContent = `#wobias { display: none; align-items: center; gap: 8px; } body.in-workout #ctl > #wobias { display: flex; }
+      #wobias button { width: 52px; height: 44px; border-radius: 22px; font: inherit; font-size: 24px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
+      #wobias span { min-width: 76px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
+      @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { st.inWorkout = true; wo.bias = 1; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -341,7 +353,7 @@ export async function init(ctx) {
     if (!wo.plan) return;
     const total = wo.steps.reduce((a, s) => a + s[0], 0);
     let acc = 0, k = 0; while (k < wo.steps.length - 1 && acc + wo.steps[k][0] <= wo.t) acc += wo.steps[k++][0];
-    const [dur, f] = wo.steps[k], left = acc + dur - wo.t, target = Math.round(FTP * f / 5) * 5;
+    const [dur, f] = wo.steps[k], left = acc + dur - wo.t, target = Math.round(FTP * f * (wo.bias || 1) / 5) * 5;
     const next = wo.steps[k + 1];
     let x = 0; const bars = wo.steps.map(([d, ff], i) => {
       const w = d / total * 300, h = Math.min(1.3, ff) / 1.3 * 32, c = ff >= 1.05 ? '#ff8a6a' : ff >= 0.88 ? '#ffc46a' : ff >= 0.7 ? '#9fd88a' : '#8ab8e8';
@@ -349,7 +361,7 @@ export async function init(ctx) {
       x += w; return r;
     }).join('');
     box.innerHTML = `<button title="End the workout">✕</button><div class="t">${wo.name} · step ${k + 1} of ${wo.steps.length}${st.ergOn && st.ergOn() ? ' · ERG' : ''}</div>` +
-      `<div class="big">${target} W<small>${mmss(left)} left${next ? ` · then ${Math.round(FTP * next[1] / 5) * 5} W` : ''}</small></div>` +
+      `<div class="big">${target} W<small>${mmss(left)} left${next ? ` · then ${Math.round(FTP * next[1] * (wo.bias || 1) / 5) * 5} W` : ''}</small></div>` +
       `<svg viewBox="0 0 300 34" preserveAspectRatio="none">${bars}<rect x="${(wo.t / total * 300).toFixed(1)}" y="0" width="1.2" height="34" fill="#fff"/></svg>`;
     box.querySelector('button').onclick = stop;
     st.erg = target;
@@ -366,8 +378,8 @@ export async function init(ctx) {
   ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
   // a page reload in the middle (the map or the survey heights switched in) carries on with the same workout, same step
   const WO_KEY = 'golden-hour-ride-workout-now';
-  addEventListener('pagehide', () => { try { sessionStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, at: Date.now() } : null)); } catch {} });
-  try { const w0 = JSON.parse(sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && Date.now() - w0.at < 120000) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; draw(); } } } catch {}
+  addEventListener('pagehide', () => { try { sessionStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, bias: wo.bias || 1, at: Date.now() } : null)); } catch {} });
+  try { const w0 = JSON.parse(sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && Date.now() - w0.at < 120000) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; wo.bias = w0.bias || 1; biasLabel(); draw(); } } } catch {}
 
   /* ----- the ride bar: everything in one strip at the bottom, round a line for "now" ----- */
   // Riding a course: the last 3 km and the next 2 km. The ground ridden is coloured by the power zone you rode it in,
@@ -463,7 +475,7 @@ export async function init(ctx) {
       const total = wo.steps.reduce((a, s) => a + s[0], 0), X = t => t / total * W, now = Math.min(total, wo.t), nx = X(now);
       const by = f => H - 6 - Math.min(1.6, f) / 1.6 * (H - 34);
       let t = 0;
-      for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; g.fillStyle = PZ.c[zoneOf(f, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(f), Math.max(1, X(d) - 2), H - 6 - by(f), 3); g.fill(); t += d; }
+      for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; const fb = f * (wo.bias || 1); g.fillStyle = PZ.c[zoneOf(fb, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(fb), Math.max(1, X(d) - 2), H - 6 - by(fb), 3); g.fill(); t += d; }
       g.globalAlpha = 1;
       // each second ridden at its own time in the workout (it survives a reload; an earlier workout ends where its time ran back)
       const WT = S.wt || [], xs = [], ps = [], hs = [];
@@ -478,7 +490,7 @@ export async function init(ctx) {
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
-      $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} AT ${Math.round(FTP * nxt[1] / 5) * 5} W ›` : 'LAST STEP';
+      $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} AT ${Math.round(FTP * nxt[1] * (wo.bias || 1) / 5) * 5} W ›` : 'LAST STEP';
       $('rb-a3').textContent = '0:00'; $('rb-a4').textContent = clock(total);
       return;
     }
