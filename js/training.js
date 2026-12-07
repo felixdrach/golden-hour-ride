@@ -173,7 +173,7 @@ export async function init(ctx) {
 
   /* ----- recording: one sample per riding second ----- */
   const id = st.logRide ? st.logRide.t : new Date().toISOString();
-  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [] });
+  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [], tr: [] });   // tr: 1 where the power came from the trainer
   let ride = { id, course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
   const old = await getRide(id).catch(() => null);
   if (old && old.course === course) ride = old;
@@ -195,6 +195,7 @@ export async function init(ctx) {
     S.t.push(Date.now()); S.d.push(+st.dist.toFixed(1)); S.s.push(+st.s.toFixed(1)); S.v.push(+st.v.toFixed(2)); S.p.push(Math.round(st.power));
     S.hr.push(now - sens.hrAt < 5000 ? sens.hr : null); S.cad.push(sens.cad); S.alt.push(+pose.p.y.toFixed(1));
     S.lat.push(lat == null ? null : +lat.toFixed(6)); S.lon.push(lon == null ? null : +lon.toFixed(6));
+    (S.tr || (S.tr = [])).push(st.trainer ? 1 : 0);
     dirty = true;
   };
   let nextAt = performance.now() + 1000;                 // driven by the frames: a sample for every second ridden, even when frames are slow
@@ -260,7 +261,10 @@ export async function init(ctx) {
     }
     return false;
   };
-  const over = rec => rec.samples.t.length >= 300 && Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3 && Date.now() - rec.samples.t[0] < 14 * 864e5;
+  // only rides really ridden go up by themselves: at least 80 % of the time with the power from the trainer (a demo ride
+  // on the slider stays here; it can still be sent by hand from the ride log)
+  const pedalled = rec => { const tr = rec.samples.tr; return !!tr && tr.length >= rec.samples.t.length * 0.9 && tr.reduce((a, v) => a + v, 0) >= tr.length * 0.8; };
+  const over = rec => pedalled(rec) && rec.samples.t.length >= 300 && Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3 && Date.now() - rec.samples.t[0] < 14 * 864e5;
   const sweep = async () => {                              // any finished ride not up yet goes up
     if (!sv.tok || !auto || sv.busy) return;
     sv.busy = true;

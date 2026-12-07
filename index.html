@@ -143,7 +143,7 @@
 <div id="ctl">
   <button id="menu" aria-label="Menu">☰ Menu</button>
   <span id="pwl">POWER</span>
-  <input id="pwr" type="range" min="0" max="600" step="5" value="220" aria-label="Power in watts">
+  <input id="pwr" type="range" min="0" max="600" step="5" value="0" aria-label="Power in watts">
   <span id="keys">↑ ↓ keys</span>
   <button id="skip" title="Jump 250 m up the road (→ key; ← goes back)">Skip 250 m ›</button>
   <button id="restart" title="Back to the start of the route (you can also click anywhere on the height profile in the map)">Restart</button>
@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 73 · 06.12. 22:43';
+  const BUILD = 'build 74 · 07.12. 11:39';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3334,7 +3334,7 @@ addEventListener('resize', () => {
 
 /* ---------- input: keys, slider, smart trainer ---------- */
 const START = real ? COURSE_INFO.start || 0 : 0;     // Leckhampton: 850, on the lane about 150 m below where the hill steepens
-const st = { s: START, v: 6, power: 220, target: 220, dist: 0, trainer: false };
+const st = { s: START, v: 0, power: 0, target: 0, dist: 0, trainer: false };          // standing at the start until the trainer or a demo sets off
 // back from switching a planned route to its survey heights: carry on from the same spot, as the same ride
 const RESUME_KEY = 'golden-hour-ride-resume';
 let resume = null;
@@ -3536,6 +3536,38 @@ $('bt').addEventListener('click', async () => {
 btLabel();
 setHills(HILLS * 100);
 if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rejoin the trainer you had (works for one the browser already knows)
+
+/* ---------- the start: standing at the start line until the trainer's power comes in, or a demo ride is chosen ---------- */
+if (!resume && SCENERY === null) {
+  const css = document.createElement('style');
+  css.textContent = `#startcard { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; width: min(340px, calc(100vw - 32px)); box-sizing: border-box;
+      padding: 18px 18px 16px; border-radius: 16px; background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
+    #startcard h3 { margin: 0 0 4px; font-weight: 500; font-size: 17px; } #startcard p { margin: 0 0 14px; font-size: 12.5px; opacity: .7; line-height: 1.4; }
+    #startcard button { display: block; width: 100%; font: inherit; font-size: 15px; color: #fff; padding: 13px; margin-top: 8px; border-radius: 12px; cursor: pointer;
+      background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); }
+    #startcard button.go { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
+    #startcard .demo { display: flex; gap: 8px; align-items: center; margin-top: 8px; } #startcard .demo button { margin: 0; flex: 1; }
+    #startcard .demo input { width: 78px; font: inherit; font-size: 15px; padding: 12px 8px; border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; text-align: center; }
+    #startcard .wait { font-size: 12.5px; opacity: .8; margin-top: 10px; min-height: 1em; }
+    body.clean #startcard { display: none; }`;
+  document.head.append(css);
+  const card = document.createElement('div'); card.id = 'startcard';
+  const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
+  card.innerHTML = `<h3>${(COURSE_INFO.short || COURSE_INFO.name || 'Ready').replace(/</g, '&lt;')}</h3>
+    <p>You stand at the start. Pedal on the trainer to set off, or try it as a demo with a set power.</p>
+    <button class="go" id="sc-bt">Connect the trainer</button>
+    <div class="demo"><input id="sc-w" type="number" min="50" max="600" step="10" value="${demoW}" aria-label="Demo power in watts"><button id="sc-demo">Demo ride (watts)</button></div>
+    <div class="wait" id="sc-wait"></div>`;
+  document.body.append(card); st.hold = true;
+  const close = () => { card.remove(); clearInterval(watch); st.hold = false; };
+  $('sc-bt').onclick = () => { $('sc-wait').textContent = 'Connecting… then just pedal off.'; $('bt').click(); };
+  $('sc-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('sc-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); close(); };
+  // the trainer's power, the slider or the arrow keys set off as well
+  const watch = setInterval(() => {
+    if (st.trainer) { $('sc-wait').textContent = 'Trainer connected – pedal to set off.'; $('sc-bt').hidden = true; if (st.power > 5) close(); }
+    else if (st.target > 0) close();
+  }, 300);
+}
 
 /* ---------- ride log: distance ridden, kept in this browser (localStorage) ---------- */
 {
@@ -3969,6 +4001,7 @@ function tick() {
   // below 0.5 m/s the push is capped (as a real rider's is), not at 2 m/s: that stalled 220 W on 15 % climbs
   const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
+  if (st.hold && st.power < 5) st.v = 0;             // at the start line, feet on the ground, until you pedal off
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
