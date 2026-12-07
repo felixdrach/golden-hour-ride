@@ -435,7 +435,9 @@ export async function init(ctx) {
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
       for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
       g.strokeStyle = col; g.stroke(); };
-    pls.style.left = (mx + 10 + 150 > W ? Math.max(4, mx - 160) : mx + 10) + 'px';
+    // the values stand still: at the right edge while "now" is near the start, at the left edge once they fit there
+    const place = x => { const fits = x > pls.offsetWidth + 24; pls.style.left = fits ? '8px' : 'auto'; pls.style.right = fits ? 'auto' : '8px'; };
+    place(mx);
     if (wo.plan) {
       // the workout in time: target blocks, then your power and heart rate over them
       const total = wo.steps.reduce((a, s) => a + s[0], 0), X = t => t / total * W, now = Math.min(total, wo.t), nx = X(now);
@@ -449,7 +451,7 @@ export async function init(ctx) {
       line(xs, sp.map(v => v == null ? null : wy(v)), 'rgba(255,255,255,.95)', 1.8);
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
-      pls.style.left = (nx + 10 + 150 > W ? Math.max(4, nx - 160) : nx + 10) + 'px';
+      place(nx);
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
