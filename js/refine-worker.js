@@ -16,8 +16,14 @@ onmessage = async e => {
     // quick heights, which takes a minute or two, so the houses are there long before the survey heights are
     if (rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
       postMessage({ log: 'Map: houses and woods for the next 4 km first, survey heights after…' });
-      const r = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'quick', track: rec.track, fallback, focus, near: 4000, hurry: false },
-        msg => postMessage({ log: msg }), () => {});
+      // the houses are what one misses most: if the map servers dropped part of it, once more right away (after 20 s)
+      let r;
+      for (let go = 0; go < 2; go++) {
+        if (go) { postMessage({ log: 'Map: part did not load, asking again…' }); await new Promise(ok => setTimeout(ok, 20000)); }
+        r = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'quick', track: rec.track, fallback, focus, near: 4000, hurry: false },
+          msg => postMessage({ log: msg }), () => {});
+        if (!(r.warnings || []).some(w => /did not load/.test(w))) break;
+      }
       const now = await getCourse(id);
       if (now?.osm?.buildings?.length) return postMessage({ done: true, warnings: r.warnings, quality: 'quickmap' });
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
