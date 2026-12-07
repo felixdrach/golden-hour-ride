@@ -5,6 +5,7 @@
 import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute } from './cloud.js';
 import { WORKOUTS, expand, allRides } from './training.js';
+import { utmToLl } from './geo.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -64,6 +65,7 @@ export async function run() {
   #home .me small { display: block; font-size: 11px; color: #fc6b2c; }
   #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 9px 12px; border-radius: 9px; font-weight: 600; }
   #home main { max-width: 920px; width: 100%; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
+  #home #h-body { display: flex; flex-direction: column; gap: 16px; }
   #home h1 { font-size: 24px; font-weight: 500; margin: 6px 0 2px; } #home .sub { opacity: .65; margin: 0 0 4px; }
   #home h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #home h3 button, #home .link { all: unset; cursor: pointer; color: #ffcf8f; letter-spacing: 0; font-weight: 500; font-size: 13px; }
@@ -82,6 +84,9 @@ export async function run() {
   #home .card .name { font-size: 18px; font-weight: 500; } #home .card .info { opacity: .7; font-size: 13px; }
   #home .card svg { display: block; width: 100%; height: auto; }
   #home .with { grid-column: 1 / -1; }
+  #home .card .head .seg { letter-spacing: 0; font-weight: 500; }
+  #home .mapseg button { font-size: 11px; padding: 4px 8px; } #home .card .head > span { display: flex; gap: 10px; align-items: center; }
+  #home .devrows .row { padding: 8px 0; }
   #home .withrow { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
   #home .dev { display: flex; align-items: center; gap: 8px; } #home .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   #home .pill { all: unset; cursor: pointer; font-size: 13px; padding: 8px 12px; border-radius: 9px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
@@ -155,12 +160,35 @@ export async function run() {
 
   /* ---------- pictures of a route: the line and the heights, worked out once and kept ---------- */
   async function thumb(id) {
-    try { const c = JSON.parse(ls(K('thumb2-' + id)) || 'null'); if (c) return c; } catch {}
-    const r = await store.getCourse(id).catch(() => null), road = r && r.course && r.course.road;
+    try { const c = JSON.parse(ls(K('thumb3-' + id)) || 'null'); if (c) return c; } catch {}
+    const r = await store.getCourse(id).catch(() => null), C = r && r.course, road = C && C.road;
     if (!road || road.length < 4) return null;
-    const step = Math.max(1, Math.floor(road.length / 120)), pts = [], el = [];
-    for (let i = 0; i < road.length; i += step) { pts.push([Math.round(road[i][0]), Math.round(road[i][2])]); el.push(Math.round(road[i][1])); }
-    const t = { pts, el }; ls(K('thumb2-' + id), JSON.stringify(t)); return t;
+    const step = Math.max(1, Math.floor(road.length / 120)), pts = [], el = [], ll = [];
+    for (let i = 0; i < road.length; i += step) {
+      pts.push([Math.round(road[i][0]), Math.round(road[i][2])]); el.push(Math.round(road[i][1]));
+      if (C.origin && C.zone) { const [la, lo] = utmToLl(road[i][0] + C.origin[0], C.origin[1] - road[i][2], C.zone); ll.push([+la.toFixed(5), +lo.toFixed(5)]); }
+    }
+    const t = { pts, el, ll: ll.length ? ll : null }; ls(K('thumb3-' + id), JSON.stringify(t)); return t;
+  }
+  // the map under the route: plain, OpenStreetMap or CyclOSM, the same choice as the minimap while riding
+  const MAPKEY = K('minimap-map'), MAPS = { osm: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, cycle: (z, x, y) => `https://a.tile-cyclosm.openstreetmap.fr/cyclosm/${z}/${x}/${y}.png` };
+  const mapStyle = () => { const m = ls(MAPKEY); return m === 'plain' || MAPS[m] ? m : 'cycle'; };
+  const styleSeg = id => `<div class="seg mapseg" id="${id}">${[['plain', 'Plain'], ['osm', 'Map'], ['cycle', 'Cycle']].map(([k, l]) => `<button data-ms="${k}" class="${mapStyle() === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const wireSeg = (id, redraw) => { const el = $(id); if (el) for (const b of el.querySelectorAll('button')) b.onclick = e => { e.stopPropagation(); ls(MAPKEY, b.dataset.ms); redraw(); }; };
+  const routeMap = (t, w, h, at) => t.ll && mapStyle() !== 'plain' ? tileSvg(t, w, h, at) : mapSvg(t, w, h, at);
+  function tileSvg(t, w, h, at) {
+    const M = ([la, lo], z) => { const n = 256 * 2 ** z, s = Math.sin(la * Math.PI / 180); return [(lo + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+    let z = 17, xs, ys;
+    for (; z > 3; z--) { const p = t.ll.map(q => M(q, z)); xs = p.map(q => q[0]); ys = p.map(q => q[1]); if (Math.max(...xs) - Math.min(...xs) < w - 30 && Math.max(...ys) - Math.min(...ys) < h - 30) break; }
+    const pp = t.ll.map(q => M(q, z)), ox = (Math.min(...xs) + Math.max(...xs)) / 2 - w / 2, oy = (Math.min(...ys) + Math.max(...ys)) / 2 - h / 2, uid = 'c' + Math.random().toString(36).slice(2, 8);
+    let tiles = '';
+    for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + w) / 256); tx++) for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + h) / 256); ty++)
+      tiles += `<image href="${MAPS[mapStyle()](z, tx, ty)}" x="${tx * 256 - ox}" y="${ty * 256 - oy}" width="256" height="256"/>`;
+    const P = q => `${(q[0] - ox).toFixed(1)},${(q[1] - oy).toFixed(1)}`, m = at != null ? pp[Math.min(pp.length - 1, Math.round(at * (pp.length - 1)))] : null;
+    return `<svg viewBox="0 0 ${w} ${h}"><clipPath id="${uid}"><rect width="${w}" height="${h}" rx="10"/></clipPath><g clip-path="url(#${uid})"><rect width="${w}" height="${h}" fill="#ddd"/>${tiles}
+      <path d="M${pp.map(P).join(' L')}" fill="none" stroke="#1b140c" stroke-width="6" stroke-linejoin="round" opacity=".35"/><path d="M${pp.map(P).join(' L')}" fill="none" stroke="#ff6a2b" stroke-width="3.5" stroke-linejoin="round"/>
+      <circle cx="${P(pp[0]).split(',')[0]}" cy="${P(pp[0]).split(',')[1]}" r="5" fill="#53d17a" stroke="#fff" stroke-width="1.5"/>${m ? `<circle cx="${(m[0] - ox).toFixed(1)}" cy="${(m[1] - oy).toFixed(1)}" r="6" fill="#ffcf8f" stroke="#1b140c" stroke-width="2"/>` : ''}
+      <text x="${w - 6}" y="${h - 6}" text-anchor="end" font-size="9" fill="#333">© OpenStreetMap${mapStyle() === 'cycle' ? ', CyclOSM' : ''}</text></g></svg>`;
   }
   const mapSvg = (t, w, h, at) => {
     const xs = t.pts.map(p => p[0]), zs = t.pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
@@ -197,9 +225,9 @@ export async function run() {
   /* ---------- START: what you are about to ride, and the one Start button ---------- */
   function drawStart() {
     const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
-    body().innerHTML = `<div><h1>Your next ride</h1><p class="sub">Put it together here, then Start.</p></div>
+    body().innerHTML = `<div><h1>Your next ride</h1></div>
       <div class="plan">
-        <div class="glass card"><div class="head">ROUTE <button class="link" data-tab="routes">Change ›</button></div>
+        <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
           <div><div class="name">${esc(c.name)}</div><div class="info">${routeLine(c)}</div></div>
           ${at ? `<div class="seg" id="s-from"><button data-f="last" class="${sel.from !== 'start' ? 'on' : ''}">On from km ${(at / 1000).toFixed(1)}</button><button data-f="start" class="${sel.from === 'start' ? 'on' : ''}">From the start</button></div>` : ''}
@@ -209,16 +237,16 @@ export async function run() {
             <div><button class="link" id="s-nowo">✕ Ride without a workout</button></div>`
           : `<div class="info" style="flex:1">No workout: a free ride. The road sets the resistance, or you set a power to hold.</div>`}
         </div>
-        <div class="glass card with"><div class="head">RIDE WITH</div>
-          <div class="withrow"><div class="seg" id="s-mode"><button data-m="trainer" class="${sel.mode === 'trainer' ? 'on' : ''}">Trainer</button><button data-m="demo" class="${sel.mode === 'demo' ? 'on' : ''}">Demo, no trainer</button></div>
-            ${sel.mode === 'demo' ? `<label class="dev">Hold <input class="wattin" id="s-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</label>` : '<div id="s-trainer" class="dev"></div>'}
-          </div>
-          <div class="withrow"><span class="note">Heart rate / cadence</span><div id="s-hr" class="dev"></div></div>
+        <div class="glass card with"><div class="head">RIDE WITH <div class="seg" id="s-mode"><button data-m="trainer" class="${sel.mode === 'trainer' ? 'on' : ''}">Trainer</button><button data-m="demo" class="${sel.mode === 'demo' ? 'on' : ''}">Demo, no trainer</button></div></div>
+          <div class="devrows">${sel.mode === 'demo' ? `<div class="row"><span>Demo power</span><label class="dev"><input class="wattin" id="s-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</label></div>`
+            : '<div class="row"><span>Trainer</span><div id="s-trainer" class="dev"></div></div>'}
+          <div class="row"><span>Heart rate / cadence</span><div id="s-hr" class="dev"></div></div></div>
         </div>
       </div>
       <div class="glass startbar"><span class="info">${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button></div>
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
-    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = mapSvg(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
+    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 200, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
+    wireSeg('s-ms', drawStart);
     if (at) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
     if (w) $('s-nowo').onclick = () => { sel.workout = null; keep(); drawStart(); };
     for (const b of $('s-mode').querySelectorAll('button')) b.onclick = () => { sel.mode = b.dataset.m; keep(); drawStart(); };
@@ -274,7 +302,7 @@ export async function run() {
     const c = COURSES.find(x => x.id === id); if (!c) return show('routes');
     const chosen = c.id === sel.course, at = LAST && LAST.course === c.id && c.km ? LAST.s / (c.km * 1000) : null;
     body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>${esc(c.name)}</h1><p class="sub">${routeLine(c)}${c.places && c.places.length ? ' · ' + esc(c.places.join(' → ')) : ''}</p></div>
-      <div class="detail"><div class="glass sec big" id="d-pic"><div class="ph" style="height:260px;border-radius:10px;background:rgba(255,255,255,.04)"></div></div>
+      <div class="detail"><div class="glass sec big"><div style="text-align:right;margin-bottom:8px">${styleSeg('d-ms')}</div><div id="d-pic"><div class="ph" style="height:260px;border-radius:10px;background:rgba(255,255,255,.04)"></div></div></div>
         <div class="glass sec"><div class="facts">
           <div class="fact"><b>${c.km ? (+c.km).toFixed(1) : '–'} km</b><span>distance</span></div><div class="fact"><b>${c.climb ? Math.round(c.climb) : '–'} m</b><span>climbing</span></div>
           <div class="fact"><b>${c.last ? new Date(c.last).toLocaleDateString() : '–'}</b><span>last ridden here</span></div>
@@ -282,7 +310,8 @@ export async function run() {
           ${c.away ? '<p class="note">Planned on another device. It is built here once (about a minute), then you can choose it.</p>' : ''}
           <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
           ${own(c) ? '<button class="b red" id="d-del">Delete</button>' : ''}</div><p class="note" id="d-msg"></p></div></div>`;
-    thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = mapSvg(t, 560, 300, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
+    thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = routeMap(t, 560, 340, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
+    wireSeg('d-ms', () => drawRoute(id));
     if ($('d-pick')) $('d-pick').onclick = async () => {
       if (c.away) {
         $('d-pick').disabled = true; $('d-pick').textContent = 'Building…';
@@ -321,6 +350,7 @@ export async function run() {
     const w = WORKOUTS.find(x => x.id === id); if (!w) return show('train');
     const s = woStats(w), chosen = sel.workout === w.id, F = FTP();
     body().innerHTML = `<div><button class="back" data-tab="train">‹ Training</button><h1>${esc(w.name)}</h1><p class="sub">${esc(w.about || '')}</p></div>
+      ${w.goal ? `<div class="glass sec"><h3>WHAT IT TRAINS</h3><div style="font-size:15px;line-height:1.5">${esc(w.goal)}</div></div>` : ''}
       <div class="glass sec">${woSvg(w, 880, 170, true)}</div>
       <div class="detail"><div class="glass sec"><div class="facts">
           <div class="fact"><b>${clock(s.T)} h</b><span>duration</span></div>
