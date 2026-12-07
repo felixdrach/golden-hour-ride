@@ -1,6 +1,7 @@
-// The start screen: shown before the ride is loaded, and it sets nothing going by itself. You pick a route, look at your
-// rides, set yourself up (FTP, heart rate, weight), choose the trainer and strap, the picture and the sound: all of that is
-// only noted. The ride is built when you press Set off (index.html waits for run() to answer). Planning a route builds one.
+// The start screen, shown before the ride is loaded. Start shows what you are about to ride (route, workout, trainer or
+// demo) and has the one Start button. Routes and Training are where you choose: a tap shows the details, "Choose" takes
+// it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
+// connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute } from './cloud.js';
 import { WORKOUTS, expand, allRides } from './training.js';
@@ -8,8 +9,9 @@ import { WORKOUTS, expand, allRides } from './training.js';
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return `${h}:${String(m).padStart(2, '0')}`; };
-const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
+const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} return null; };
 const K = k => 'golden-hour-ride-' + k;
+const zoneCol = f => f >= 1.05 ? '#ff7b54' : f >= 0.88 ? '#ffb347' : f >= 0.7 ? '#53d17a' : '#5aa9ff';
 
 // whether the start screen comes first on this load: not after a reload in the middle of a ride, not for a link to a route
 export function wanted() {
@@ -20,273 +22,366 @@ export function wanted() {
 }
 
 export async function run() {
-  const q = new URLSearchParams(location.search);
   let LAST = null; try { LAST = JSON.parse(ls(K('last')) || 'null'); } catch {}
   let SAVED = []; try { SAVED = await Promise.race([store.listCourses(), new Promise((_, no) => setTimeout(no, 4000))]); } catch {}
   const BUNDLED = (window.RIDE_COURSE_LIST || []).filter(b => !b.vintage);
   const mine = SAVED.filter(c => !BUNDLED.some(b => b.id === c.id));
   const COURSES = [...BUNDLED.filter(b => b.default), ...mine.filter(c => c.fav), ...BUNDLED.filter(b => !b.default), ...mine.filter(c => !c.fav)]
-    .map(c => { const s = SAVED.find(x => x.id === c.id && x.km); return s ? { ...c, km: s.km, climb: s.climb } : c; });
-  for (const r of cloud.routes) if (!COURSES.some(c => c.id === r.id)) COURSES.push({ id: r.id, name: r.meta.name, km: r.meta.km, climb: r.meta.climb, away: true });
+    .map(c => { const s = SAVED.find(x => x.id === c.id); return s ? { ...c, km: s.km || c.km, climb: s.climb || c.climb, places: s.places, last: s.last } : c; });
+  for (const r of cloud.routes) if (!COURSES.some(c => c.id === r.id)) COURSES.push({ id: r.id, name: r.meta.name, km: r.meta.km, climb: r.meta.climb, places: r.meta.places, away: true });
   const gone = cloud.gone || new Set();
-  const CUR = COURSES.find(c => c.id === q.get('course')) || (LAST && COURSES.find(c => c.id === LAST.course && !c.away)) || COURSES.find(c => !c.away) || { id: 'valley', name: 'Valley' };
-  const here = LAST && LAST.course === CUR.id && LAST.s > 100 && (!CUR.km || LAST.s < CUR.km * 1000 - 100) ? LAST.s : null;
+  const own = c => !BUNDLED.some(b => b.id === c.id);
+
+  // what you are about to ride: kept in this browser, so it is still there after a Strava sign-in or tomorrow
+  let NEXT = {}; try { NEXT = JSON.parse(ls(K('next')) || '{}') || {}; } catch {}
+  const q = new URLSearchParams(location.search);
+  const pick = id => COURSES.find(c => c.id === id && !c.away && !gone.has(c.id));
+  const sel = {
+    course: (pick(q.get('course')) || pick(NEXT.course) || (LAST && pick(LAST.course)) || COURSES.find(c => !c.away) || { id: 'valley' }).id,
+    from: NEXT.from || 'last', workout: WORKOUTS.some(w => w.id === NEXT.workout) ? NEXT.workout : null,
+    mode: NEXT.mode === 'demo' ? 'demo' : 'trainer',
+  };
+  const keep = () => ls(K('next'), JSON.stringify(sel));
   const devs = { trainer: null, hr: null };
+  const course = () => COURSES.find(c => c.id === sel.course) || { id: sel.course, name: sel.course };
+  const lastAt = () => { const c = course(); return LAST && LAST.course === c.id && LAST.s > 100 && (!c.km || LAST.s < c.km * 1000 - 100) ? LAST.s : null; };
+  const FTP = () => +(ls(K('ftp')) || 250);
 
   const css = document.createElement('style');
   css.textContent = `
-  #home { position: fixed; inset: 0; z-index: 40; overflow: auto; color: #fff; font: 14px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  #home { position: fixed; inset: 0; z-index: 40; overflow: auto; color: #fff; font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
     background: radial-gradient(120% 80% at 70% 0%, #4a3423 0%, #1d1712 45%, #0e0c0a 100%); }
-  #home .app { display: grid; grid-template-columns: 200px minmax(0,1fr) 300px; gap: 16px; padding: 16px; min-height: 100%; box-sizing: border-box; }
+  #home * { box-sizing: border-box; }
+  #home .app { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; padding: 16px; min-height: 100%; }
   #home .glass { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; }
-  #home nav { padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 16px; height: calc(100vh - 32px); box-sizing: border-box; }
+  #home nav { padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 16px; height: calc(100vh - 32px); }
   #home .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; margin: 2px 6px 16px; }
   #home .logo img { width: 30px; height: 30px; border-radius: 8px; }
-  #home nav button { all: unset; display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; color: #ddd; cursor: pointer; }
+  #home nav button { all: unset; display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 10px; color: #ddd; cursor: pointer; font-size: 15px; }
   #home nav button.on { background: rgba(255,207,143,.16); color: #ffcf8f; } #home nav .sp { flex: 1; }
-  #home .me { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.05); }
+  #home .me { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.05); font-size: 13px; }
   #home .av { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#8a9bb0,#4b5563); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
-  #home .me small { display: block; font-size: 11px; color: #fc6b2c; } #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 8px 12px; border-radius: 9px; font-weight: 600; }
-  #home main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  #home .hero { display: flex; gap: 18px; padding: 16px; align-items: center; }
-  #home .hero .tx { flex: 1; min-width: 0; } #home .hero h2 { margin: 2px 0 4px; font-weight: 500; font-size: 22px; }
-  #home .k { font-size: 11px; letter-spacing: .14em; color: #ffcf8f; } #home .meta { font-size: 13px; opacity: .75; margin-bottom: 12px; }
-  #home .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  #home .b { all: unset; box-sizing: border-box; font-size: 14px; color: #fff; padding: 11px 16px; border-radius: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); cursor: pointer; text-align: center; }
-  #home .b.go { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; font-size: 15px; padding: 12px 22px; }
-  #home .b input { all: unset; width: 44px; text-align: right; border-bottom: 1px solid rgba(255,255,255,.4); }
-  #home h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .9; display: flex; justify-content: space-between; gap: 10px; }
-  #home h3 em { font-style: normal; letter-spacing: 0; font-weight: 500; color: #ffcf8f; } #home h3 button { all: unset; cursor: pointer; color: #ffcf8f; letter-spacing: 0; font-weight: 500; }
-  #home .sec { padding: 14px 16px; }
-  #home .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-  #home .tile { all: unset; box-sizing: border-box; position: relative; background: rgba(255,255,255,.05); border-radius: 12px; padding: 8px; font-size: 12px; cursor: pointer; min-width: 0; }
-  #home .tile.cur { outline: 2px solid #ffcf8f; } #home .tile svg { display: block; width: 100%; height: auto; }
-  #home .tile .m:empty { height: 80px; border-radius: 10px; background: rgba(255,255,255,.04); }
-  #home .tile b { display: block; font-size: 13px; font-weight: 500; margin: 6px 0 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #home .tile span { opacity: .7; } #home .tile.new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px dashed rgba(255,207,143,.5); color: #ffcf8f; font-size: 13px; min-height: 120px; }
-  #home .tile .del { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 8px; background: rgba(0,0,0,.55); text-align: center; line-height: 28px; font-size: 13px; opacity: .85; }
-  #home .tile .del.sure { width: auto; padding: 0 10px; background: #c0392b; opacity: 1; font-weight: 600; }
-  #home .tile .del:hover { opacity: 1; }
-  #home table { width: 100%; border-collapse: collapse; font-size: 13px; } #home td { padding: 7px 6px; border-top: 1px solid rgba(255,255,255,.07); white-space: nowrap; }
-  #home td.m { opacity: .7; max-width: 220px; overflow: hidden; text-overflow: ellipsis; } #home td.sv { color: #fc4c02; font-weight: 700; }
-  #home aside { display: flex; flex-direction: column; gap: 14px; }
-  #home .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px; flex-wrap: wrap; }
-  #home .row:first-of-type { border-top: 0; }
-  #home .pill { all: unset; cursor: pointer; font-size: 12px; padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
-  #home .pill.ok { border-color: #53d17a; color: #9be7b0; }
-  #home .seg { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-  #home .seg button { all: unset; cursor: pointer; font-size: 12px; padding: 6px 9px; border-radius: 8px; background: rgba(255,255,255,.06); }
+  #home .me small { display: block; font-size: 11px; color: #fc6b2c; }
+  #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 9px 12px; border-radius: 9px; font-weight: 600; }
+  #home main { max-width: 920px; width: 100%; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
+  #home h1 { font-size: 24px; font-weight: 500; margin: 6px 0 2px; } #home .sub { opacity: .65; margin: 0 0 4px; }
+  #home h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #home h3 button, #home .link { all: unset; cursor: pointer; color: #ffcf8f; letter-spacing: 0; font-weight: 500; font-size: 13px; }
+  #home .sec { padding: 16px; }
+  #home .b { all: unset; cursor: pointer; font-size: 14px; color: #fff; padding: 10px 16px; border-radius: 11px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); text-align: center; }
+  #home .b.pri { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
+  #home .b.red { border-color: rgba(255,120,100,.5); color: #ffb0a0; }
+  #home .back { all: unset; cursor: pointer; color: #ffcf8f; font-size: 14px; }
+  #home .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: rgba(255,255,255,.05); padding: 3px; border-radius: 10px; }
+  #home .seg button { all: unset; cursor: pointer; font-size: 13px; padding: 7px 11px; border-radius: 8px; }
   #home .seg button.on { background: #ffcf8f; color: #1b140c; font-weight: 600; }
-  #home input[type=range] { accent-color: #ffcf8f; width: 150px; }
-  #home .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
-  #home .num { display: flex; gap: 6px; align-items: center; } #home .num b { min-width: 60px; text-align: center; font-weight: 500; }
-  #home .num button { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 9px; background: rgba(255,255,255,.08); text-align: center; line-height: 32px; font-size: 17px; }
-  #home .note { font-size: 11px; opacity: .6; margin-top: 6px; }
-  #home .wo { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  #home .wo .tile small { display: block; opacity: .6; margin-top: 3px; white-space: normal; }
-  #home .wgroup { margin: 14px 0 8px; font-size: 11px; letter-spacing: .12em; opacity: .6; } #home .wgroup:first-child { margin-top: 0; }
-  #home .empty { opacity: .6; font-size: 13px; padding: 6px 0; }
+  /* start */
+  #home .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  #home .card { padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  #home .card .head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; }
+  #home .card .name { font-size: 18px; font-weight: 500; } #home .card .info { opacity: .7; font-size: 13px; }
+  #home .card svg { display: block; width: 100%; height: auto; }
+  #home .with { grid-column: 1 / -1; }
+  #home .withrow { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+  #home .dev { display: flex; align-items: center; gap: 8px; } #home .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  #home .pill { all: unset; cursor: pointer; font-size: 13px; padding: 8px 12px; border-radius: 9px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
+  #home .pill.ok { border-color: #53d17a; color: #9be7b0; }
+  #home .wattin { all: unset; width: 56px; text-align: right; font-size: 16px; border-bottom: 1px solid rgba(255,255,255,.4); padding: 2px 4px; }
+  #home .startbtn { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: block; text-align: center; background: #ffcf8f; color: #1b140c; border-radius: 16px; padding: 18px; font-size: 20px; font-weight: 700; }
+  #home .startbtn small { display: block; font-size: 13px; font-weight: 500; opacity: .75; margin-top: 3px; }
+  #home .note { font-size: 12px; opacity: .6; }
+  /* lists */
+  #home .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+  #home .tile { all: unset; cursor: pointer; position: relative; background: rgba(255,255,255,.05); border-radius: 12px; padding: 8px; font-size: 12px; min-width: 0; border: 1px solid transparent; }
+  #home .tile:hover { border-color: rgba(255,255,255,.2); } #home .tile.cur { border-color: #ffcf8f; }
+  #home .tile svg { display: block; width: 100%; height: auto; } #home .tile .ph { height: 90px; border-radius: 10px; background: rgba(255,255,255,.04); }
+  #home .tile b { display: block; font-size: 14px; font-weight: 500; margin: 7px 0 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #home .tile span { opacity: .7; } #home .tile small { display: block; opacity: .55; margin-top: 3px; }
+  #home .tile .badge { position: absolute; top: 14px; left: 14px; background: #ffcf8f; color: #1b140c; font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; }
+  #home .tile.new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px dashed rgba(255,207,143,.5); color: #ffcf8f; font-size: 14px; min-height: 150px; }
+  #home .wgroup { margin: 18px 0 8px; font-size: 11px; letter-spacing: .12em; opacity: .6; } #home .wgroup:first-child { margin-top: 0; }
+  /* details */
+  #home .detail { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; }
+  #home .detail .big svg { display: block; width: 100%; height: auto; }
+  #home .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #home .fact { background: rgba(255,255,255,.05); border-radius: 10px; padding: 10px; } #home .fact b { display: block; font-size: 18px; font-weight: 500; } #home .fact span { font-size: 12px; opacity: .6; }
+  #home .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  /* rides, settings */
+  #home table { width: 100%; border-collapse: collapse; font-size: 13px; } #home td { padding: 8px 6px; border-top: 1px solid rgba(255,255,255,.07); white-space: nowrap; }
+  #home td.m { opacity: .7; max-width: 240px; overflow: hidden; text-overflow: ellipsis; } #home td.sv { color: #fc4c02; font-weight: 700; }
+  #home .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
+  #home .row:first-of-type { border-top: 0; }
+  #home .num { display: flex; gap: 6px; align-items: center; } #home .num b { min-width: 64px; text-align: center; font-weight: 500; }
+  #home .num button { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,.08); text-align: center; line-height: 34px; font-size: 17px; }
+  #home input[type=range] { accent-color: #ffcf8f; width: 180px; }
+  #home .empty { opacity: .6; padding: 6px 0; }
   #home .tabbar, #home .mtop { display: none; }
-  #home [data-view]:not(.show) { display: none !important; }
   @media (max-width: 900px) {
-    #home .app { grid-template-columns: 1fr; padding: 12px 10px 86px; gap: 12px; }
-    #home nav { display: none; } #home aside { display: contents; } #home aside > * { order: 5; }
-    #home .hero { flex-direction: column; align-items: stretch; } #home .hero .rmap { display: none; }
+    #home .app { grid-template-columns: 1fr; padding: 12px 10px 90px; }
+    #home nav { display: none; } #home .mtop { display: flex; align-items: center; gap: 10px; }
+    #home .plan, #home .detail { grid-template-columns: 1fr; }
     #home .hide-s { display: none; }
+    #home .startbtn { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 1; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+    #home .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     #home .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; justify-content: space-around; padding: 8px 4px calc(10px + env(safe-area-inset-bottom));
       background: #14110e; border-top: 1px solid rgba(255,255,255,.12); z-index: 2; }
     #home .tabbar button { all: unset; cursor: pointer; font-size: 11px; text-align: center; opacity: .75; min-width: 56px; } #home .tabbar button.on { color: #ffcf8f; opacity: 1; }
     #home .tabbar b { display: block; font-size: 19px; font-weight: 400; }
-    #home .mtop { display: flex; align-items: center; gap: 10px; }
   }`;
   document.head.append(css);
 
   const home = document.createElement('div'); home.id = 'home';
-  const VIEWS = [['start', '⌂', 'Start'], ['routes', '🗺', 'Routes'], ['rides', '📈', 'Rides'], ['train', '⚡', 'Training'], ['set', '⚙', 'Settings']];
+  const TABS = [['start', '▶', 'Start'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Training'], ['rides', '📈', 'Rides'], ['set', '⚙', 'Settings']];
   home.innerHTML = `<div class="app">
     <nav class="glass"><div class="logo"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div>
-      ${VIEWS.map(([id, ic, l]) => `<button data-go="${id}">${ic} ${l}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div></nav>
-    <main>
-      <div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div><div id="h-mtop"></div></div>
-      <div class="glass hero" data-view="start train" id="h-hero"></div>
-      <div class="glass sec" data-view="plan"><h3>PLAN A ROUTE</h3><div id="h-planner"></div></div>
-      <div class="glass sec" data-view="start routes"><h3>MY ROUTES <button data-go="routes" id="h-all">all ›</button></h3><div class="tiles" id="h-routes"></div></div>
-      <div class="glass sec" data-view="train"><h3>WORKOUTS <em>the trainer holds the power (ERG)</em></h3><div id="h-wo"></div></div>
-      <div class="glass sec" data-view="start rides"><h3>RECENT RIDES <em id="h-week"></em></h3><div id="h-rides"></div></div>
-    </main>
-    <aside data-view="start set">
-      <div class="glass sec"><h3>YOU</h3><div id="h-you"></div></div>
-      <div class="glass sec"><h3>DEVICES</h3><div id="h-dev"></div></div>
-      <div class="glass sec"><h3>PICTURE &amp; SOUND</h3><div id="h-view"></div></div>
-    </aside></div>
-    <div class="tabbar">${VIEWS.map(([id, ic, l]) => `<button data-go="${id}"><b>${ic}</b>${l}</button>`).join('')}</div>`;
+      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div></nav>
+    <main><div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div><div id="h-mtop"></div></div><div id="h-body"></div></main></div>
+    <div class="tabbar">${TABS.map(([id, ic, l]) => `<button data-tab="${id}"><b>${ic}</b>${l}</button>`).join('')}</div>`;
   document.body.append(home); document.body.classList.add('home');
   for (const ev of ['keydown', 'keyup', 'keypress']) home.addEventListener(ev, e => e.stopPropagation());
-  const $ = id => document.getElementById(id);
+  const $ = id => document.getElementById(id), body = () => $('h-body');
 
-  let view = 'start', workout = null, resolve, planner = null;
+  let resolve, planner = null, view = 'start', arg = null;
   const done = new Promise(r => { resolve = r; });
-  const show = v => {
-    if (planner && v !== 'plan') { planner.togglePlanner({}); }
-    view = v;
-    for (const el of home.querySelectorAll('[data-view]')) el.classList.toggle('show', el.dataset.view.split(' ').includes(v));
-    for (const b of home.querySelectorAll('[data-go]')) b.classList.toggle('on', b.dataset.go === v || (v === 'plan' && b.dataset.go === 'routes'));
-    $('h-all').hidden = v === 'routes';
-    drawHero(); drawRoutes(); drawRides(); home.scrollTop = 0;
+  const TAB_OF = { route: 'routes', plan: 'routes', workout: 'train' };
+  const show = (v, a = null) => {
+    if (planner && v !== 'plan') planner.togglePlanner({});
+    view = v; arg = a;
+    for (const b of home.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === (TAB_OF[v] || v));
+    ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, set: drawSet })[v](a);
+    home.scrollTop = 0;
   };
-  home.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
+  home.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) show(t.dataset.tab); });
 
-  /* ---- set off: the button that starts the ride ---- */
-  const go = (s, extra = {}) => { home.remove(); css.remove(); document.body.classList.remove('home'); resolve({ s, workout, trainer: devs.trainer, hr: devs.hr, ...extra }); };
-  function drawHero() {
-    const demoW = +(ls(K('demo-w')) || 180), wo = workout && WORKOUTS.find(w => w.id === workout);
-    $('h-hero').innerHTML = `<div class="rmap" id="h-heromap" style="width:230px;flex:none"></div><div class="tx"><div class="k">${here ? 'RIDE ON' : 'YOUR ROUTE'}</div>
-      <h2>${esc(CUR.name)}</h2><div class="meta">${CUR.km ? (+CUR.km).toFixed(1) + ' km' : ''}${CUR.climb ? ' · ' + Math.round(CUR.climb) + ' m up' : ''}${here ? ` · last time at km ${(here / 1000).toFixed(1)}` : ''}${wo ? ` · with <b style="color:#ffcf8f">${esc(wo.name)}</b>` : ''}</div>
-      <div class="btns"><button class="b go" id="h-go">▶ ${here ? 'Ride on' : 'Set off'}</button>${here ? '<button class="b" id="h-fresh">From the start</button>' : ''}
-      ${view === 'train' ? '' : `<button class="b" data-go="train">⚡ ${wo ? 'Other workout…' : 'With a workout…'}</button>`}${wo ? '<button class="b" id="h-nowo">No workout</button>' : ''}
-      <span class="b" id="h-demo">Demo at <input id="h-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</span></div></div>
-      <div class="rmap hide-s" id="h-heroprof" style="width:240px;flex:none"></div>`;
-    $('h-go').onclick = () => go(here);
-    if (here) $('h-fresh').onclick = () => go(null);
-    if (wo) $('h-nowo').onclick = () => { workout = null; drawHero(); drawWorkouts(); };
-    $('h-demow').onclick = e => e.stopPropagation();
-    $('h-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('h-demow').value || 180)); ls(K('demo-w'), w); go(here, { demo: w }); };
-    thumb(CUR.id).then(t => { if (t && $('h-heromap')) { $('h-heromap').innerHTML = mapSvg(t, 230, 120); $('h-heroprof').innerHTML = profSvg(t, 240, 64); } });
-  }
-
-  /* ---- route pictures: the line and the heights, worked out once and kept ---- */
+  /* ---------- pictures of a route: the line and the heights, worked out once and kept ---------- */
   async function thumb(id) {
     try { const c = JSON.parse(ls(K('thumb2-' + id)) || 'null'); if (c) return c; } catch {}
     const r = await store.getCourse(id).catch(() => null), road = r && r.course && r.course.road;
     if (!road || road.length < 4) return null;
-    const step = Math.max(1, Math.floor(road.length / 80)), pts = [], el = [];
+    const step = Math.max(1, Math.floor(road.length / 120)), pts = [], el = [];
     for (let i = 0; i < road.length; i += step) { pts.push([Math.round(road[i][0]), Math.round(road[i][2])]); el.push(Math.round(road[i][1])); }
     const t = { pts, el }; ls(K('thumb2-' + id), JSON.stringify(t)); return t;
   }
-  function mapSvg(t, w, h) {
+  const mapSvg = (t, w, h, at) => {
     const xs = t.pts.map(p => p[0]), zs = t.pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-    const sc = Math.min((w - 16) / Math.max(1, x1 - x0), (h - 16) / Math.max(1, z1 - z0)), ox = (w - (x1 - x0) * sc) / 2, oz = (h - (z1 - z0) * sc) / 2;
+    const sc = Math.min((w - 20) / Math.max(1, x1 - x0), (h - 20) / Math.max(1, z1 - z0)), ox = (w - (x1 - x0) * sc) / 2, oz = (h - (z1 - z0) * sc) / 2;
     const P = ([x, z]) => [(ox + (x - x0) * sc).toFixed(1), (oz + (z - z0) * sc).toFixed(1)];
-    return `<svg viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" rx="10" fill="#26332a"/><path d="M${t.pts.map(p => P(p).join(',')).join(' L')}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
-      <circle cx="${P(t.pts[0])[0]}" cy="${P(t.pts[0])[1]}" r="4" fill="#ffcf8f"/></svg>`;
-  }
-  function profSvg(t, w, h) {
-    const lo = Math.min(...t.el), hi = Math.max(lo + 20, ...t.el), n = t.el.length - 1;
-    const d = `M0,${h} ` + t.el.map((e, i) => `L${(i / n * w).toFixed(1)},${(h - 2 - (e - lo) / (hi - lo) * (h - 6)).toFixed(1)}`).join(' ') + ` L${w},${h} Z`;
-    return `<svg viewBox="0 0 ${w} ${h}"><path d="${d}" fill="#ffcf8f" fill-opacity=".32" stroke="#ffcf8f" stroke-width="1.2"/></svg>`;
-  }
-  // a tap picks the route for Set off (a route from another device is built here first); the bin deletes your own routes
-  function drawRoutes() {
-    const box = $('h-routes'), list = COURSES.filter(c => !gone.has(c.id)).slice(0, view === 'routes' ? 99 : 4);
-    box.innerHTML = list.map(c => `<button class="tile${c.id === CUR.id ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"></div><div class="p"></div><b>${esc(c.name)}</b>
-      <span>${c.km ? (+c.km).toFixed(1) + ' km' : ''}${c.climb ? ' · ' + Math.round(c.climb) + ' m' : ''}${c.away ? ' · ☁ from another device' : ''}</span>
-      ${BUNDLED.some(b => b.id === c.id) ? '' : '<span class="del" title="Delete this route">🗑</span>'}</button>`).join('') +
-      `<button class="tile new" data-go="plan"><div style="font-size:26px">＋</div>Plan a route<span style="opacity:.7;color:#fff">or open a GPX file</span></button>`;
-    for (const el of box.querySelectorAll('[data-c]')) {
-      const c = COURSES.find(x => x.id === el.dataset.c), del = el.querySelector('.del');
-      if (del) del.onclick = async e => {
-        e.stopPropagation();
-        if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = 'Delete?'; setTimeout(() => { if (del.isConnected) { del.classList.remove('sure'); del.textContent = '🗑'; } }, 4000); return; }
-        if (!c.away) await store.deleteCourse(c.id).catch(() => {});
-        await forgetRoute(c.id); gone.add(c.id);
-        if (c.id === CUR.id) { location.href = '?home'; return; }
-        drawRoutes();
-      };
-      el.onclick = async () => {
-        if (c.id === CUR.id) { show('start'); return; }
-        if (c.away) {
-          if (el.dataset.busy) return; el.dataset.busy = '1'; const sp = el.querySelector('span');
-          try { await fetchRoute(c.id, t => { sp.textContent = String(t).slice(0, 60); }); }
-          catch (err) { sp.textContent = 'Could not build it: ' + err.message; delete el.dataset.busy; return; }
-        }
-        location.href = '?home&course=' + encodeURIComponent(c.id);
-      };
-      if (!c.away) thumb(c.id).then(t => { if (t) { el.querySelector('.m').innerHTML = mapSvg(t, 168, 80); el.querySelector('.p').innerHTML = profSvg(t, 168, 22); } });
-    }
-    if (view === 'plan' && !planner) import('./planner.js').then(p => { if (view !== 'plan' || planner) return; planner = p;
-      p.togglePlanner({ embed: $('h-planner'), onClose: () => { planner = null; if (view === 'plan') show('routes'); } }); });
-  }
+    const m = at != null ? P(t.pts[Math.min(t.pts.length - 1, Math.round(at * (t.pts.length - 1)))]) : null;
+    return `<svg viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" rx="10" fill="#26332a"/><path d="M${t.pts.map(p => P(p).join(',')).join(' L')}" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+      <circle cx="${P(t.pts[0])[0]}" cy="${P(t.pts[0])[1]}" r="4.5" fill="#53d17a"/>${m ? `<circle cx="${m[0]}" cy="${m[1]}" r="5" fill="#ffcf8f" stroke="#1b140c" stroke-width="1.5"/>` : ''}</svg>`;
+  };
+  const profSvg = (t, w, h, at) => {
+    const lo = Math.min(...t.el), hi = Math.max(lo + 20, ...t.el), n = t.el.length - 1, Y = e => h - 2 - (e - lo) / (hi - lo) * (h - 8);
+    return `<svg viewBox="0 0 ${w} ${h}"><path d="M0,${h} ${t.el.map((e, i) => `L${(i / n * w).toFixed(1)},${Y(e).toFixed(1)}`).join(' ')} L${w},${h} Z" fill="#ffcf8f" fill-opacity=".3" stroke="#ffcf8f" stroke-width="1.2"/>
+      ${at != null ? `<rect x="${(at * w).toFixed(1)}" y="0" width="1.5" height="${h}" fill="#fff"/>` : ''}</svg>`;
+  };
+  const routeLine = c => [c.km ? (+c.km).toFixed(1) + ' km' : '', c.climb ? Math.round(c.climb) + ' m up' : ''].filter(Boolean).join(' · ');
 
-  /* ---- rides: this browser's, and those from your other devices ---- */
-  async function drawRides() {
-    const local = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).map(r => ({ ...rideSum(r), here: true }));
-    const list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].filter(x => x && x.secs).sort((a, b) => a.id < b.id ? 1 : -1);
-    const wk = list.filter(r => new Date(r.id) > Date.now() - 7 * 864e5);
-    $('h-week').textContent = wk.length ? `This week: ${wk.length} ride${wk.length > 1 ? 's' : ''} · ${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km · ${clock(wk.reduce((a, x) => a + x.secs, 0))} h · ${Math.round(wk.reduce((a, x) => a + x.up, 0))} m up` : '';
-    const rows = list.slice(0, view === 'rides' ? 80 : 5).map(x => `<tr><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
-      <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
-      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? '' : '<span style="opacity:.6;color:#fff;font-weight:400">☁</span>'}</td></tr>`).join('');
-    $('h-rides').innerHTML = rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>';
-  }
+  /* ---------- workout pictures and numbers ---------- */
+  const woSvg = (w, W, H, labels) => {
+    const steps = expand(w), T = steps.reduce((a, s) => a + s[0], 0), top = Math.max(1.3, ...steps.map(s => s[1])) * 1.05; let x = 0;
+    const bars = steps.map(([d, f]) => { const bw = d / T * W, bh = f / top * (H - (labels ? 14 : 2));
+      const r = `<rect x="${x.toFixed(2)}" y="${(H - bh).toFixed(1)}" width="${Math.max(0.6, bw - 0.4).toFixed(2)}" height="${bh.toFixed(1)}" fill="${zoneCol(f)}" opacity=".85"/>`; x += bw; return r; }).join('');
+    const ftpY = H - 1 / top * (H - (labels ? 14 : 2));
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${bars}${labels ? `<line x1="0" x2="${W}" y1="${ftpY}" y2="${ftpY}" stroke="#fff" stroke-dasharray="4 4" opacity=".5"/>
+      <text x="4" y="${ftpY - 4}" fill="#fff" font-size="11" opacity=".8">FTP ${FTP()} W</text>` : ''}</svg>`;
+  };
+  const woStats = w => {
+    const steps = expand(w), T = steps.reduce((a, s) => a + s[0], 0);
+    const avg = steps.reduce((a, [d, f]) => a + d * f, 0) / T, load = steps.reduce((a, [d, f]) => a + d * f * f, 0) / 36;
+    const zones = [['Easy', f => f < 0.7], ['Endurance', f => f >= 0.7 && f < 0.88], ['Sweet spot / threshold', f => f >= 0.88 && f < 1.05], ['Above FTP', f => f >= 1.05]]
+      .map(([n, t]) => [n, steps.filter(s => t(s[1])).reduce((a, s) => a + s[0], 0)]);
+    return { T, avg, load, zones };
+  };
 
-  /* ---- workouts, in groups: picking one only notes it for Set off ---- */
-  function drawWorkouts() {
-    const FTP = +(ls(K('ftp')) || 250), groups = [...new Set(WORKOUTS.map(w => w.group || 'Workouts'))];
-    $('h-wo').innerHTML = groups.map(g => `<div class="wgroup">${esc(g.toUpperCase())}</div><div class="wo">` + WORKOUTS.filter(w => (w.group || 'Workouts') === g).map(w => {
-      const steps = expand(w), T = steps.reduce((a, s) => a + s[0], 0); let x = 0;
-      const bars = steps.map(([d, f]) => { const bw = d / T * 220, bh = Math.min(1.5, f) / 1.5 * 40, c = f >= 1.05 ? '#ff7b54' : f >= 0.88 ? '#ffb347' : f >= 0.7 ? '#53d17a' : '#5aa9ff';
-        const r = `<rect x="${x.toFixed(1)}" y="${(42 - bh).toFixed(1)}" width="${Math.max(0.6, bw - 0.3).toFixed(1)}" height="${bh.toFixed(1)}" fill="${c}" opacity=".8"/>`; x += bw; return r; }).join('');
-      return `<button class="tile${w.id === workout ? ' cur' : ''}" data-w="${w.id}"><svg viewBox="0 0 220 42" preserveAspectRatio="none">${bars}</svg><b>${esc(w.name)}</b>
-        <span>${Math.round(T / 60)} min${w.test ? '' : ` · at FTP ${FTP} W`}</span>${w.about ? `<small>${esc(w.about)}</small>` : ''}</button>`;
-    }).join('') + '</div>').join('');
-    for (const el of $('h-wo').querySelectorAll('[data-w]')) el.onclick = () => { workout = workout === el.dataset.w ? null : el.dataset.w; drawWorkouts(); drawHero(); };
-  }
-
-  /* ---- you ---- */
-  function drawYou() {
-    const F = [['FTP', 'ftp', 250, 5, 80, 500, 'W'], ['Max HR', 'hrmax', 185, 1, 120, 230, 'bpm'], ['Weight (with bike)', 'mass', 80, 1, 40, 200, 'kg']];
-    $('h-you').innerHTML = F.map(([l, k, def, d, lo, hi, u], i) => `<div class="row">${l}<div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${u}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('');
-    for (const b of $('h-you').querySelectorAll('[data-f]')) b.onclick = () => {
-      const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawYou(); drawWorkouts();
+  /* ---------- START: what you are about to ride, and the one Start button ---------- */
+  function drawStart() {
+    const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
+    body().innerHTML = `<div><h1>Your next ride</h1><p class="sub">Put it together here, then Start.</p></div>
+      <div class="plan">
+        <div class="glass card"><div class="head">ROUTE <button class="link" data-tab="routes">Change ›</button></div>
+          <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
+          <div><div class="name">${esc(c.name)}</div><div class="info">${routeLine(c)}</div></div>
+          ${at ? `<div class="seg" id="s-from"><button data-f="last" class="${sel.from !== 'start' ? 'on' : ''}">On from km ${(at / 1000).toFixed(1)}</button><button data-f="start" class="${sel.from === 'start' ? 'on' : ''}">From the start</button></div>` : ''}
+        </div>
+        <div class="glass card"><div class="head">WORKOUT <button class="link" data-tab="train">${w ? 'Change ›' : 'Choose ›'}</button></div>
+          ${w ? `<div>${woSvg(w, 400, 90, false)}</div><div><div class="name">${esc(w.name)}</div><div class="info">${Math.round(woStats(w).T / 60)} min${w.test ? '' : ` · at FTP ${FTP()} W`}</div></div>
+            <div><button class="link" id="s-nowo">✕ Ride without a workout</button></div>`
+          : `<div class="info" style="flex:1">No workout: a free ride. The road sets the resistance, or you set a power to hold.</div>`}
+        </div>
+        <div class="glass card with"><div class="head">RIDE WITH</div>
+          <div class="withrow"><div class="seg" id="s-mode"><button data-m="trainer" class="${sel.mode === 'trainer' ? 'on' : ''}">Trainer</button><button data-m="demo" class="${sel.mode === 'demo' ? 'on' : ''}">Demo, no trainer</button></div>
+            ${sel.mode === 'demo' ? `<label class="dev">Hold <input class="wattin" id="s-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</label>` : '<div id="s-trainer" class="dev"></div>'}
+          </div>
+          <div class="withrow"><span class="note">Heart rate / cadence</span><div id="s-hr" class="dev"></div></div>
+        </div>
+      </div>
+      <button class="startbtn" id="s-go">▶ Start<small>${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</small></button>
+      <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
+    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = mapSvg(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
+    if (at) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
+    if (w) $('s-nowo').onclick = () => { sel.workout = null; keep(); drawStart(); };
+    for (const b of $('s-mode').querySelectorAll('button')) b.onclick = () => { sel.mode = b.dataset.m; keep(); drawStart(); };
+    if ($('s-demow')) $('s-demow').onchange = e => { ls(K('demo-w'), Math.max(50, Math.min(600, +e.target.value || 180))); drawStart(); };
+    deviceRow('trainer', $('s-trainer')); deviceRow('hr', $('s-hr'));
+    $('s-go').onclick = () => {
+      if (planner) planner.togglePlanner({});
+      const W = Math.max(50, Math.min(600, +(ls(K('demo-w')) || 180)));
+      try { history.replaceState(null, '', '?course=' + encodeURIComponent(sel.course)); } catch {}
+      const wo = sel.workout; sel.workout = null; keep();          // a workout is for this ride; the route and the trainer or demo stay
+      home.remove(); css.remove(); document.body.classList.remove('home');
+      resolve({ course: sel.course, s: sel.from !== 'start' ? lastAt() : null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr });
     };
+    ridesTable($('s-rides'), 3, true);
   }
 
-  /* ---- devices: picked here (the browser needs the tap), joined once the ride is up ---- */
-  let strava = null; try { strava = JSON.parse(ls(K('strava')) || 'null'); } catch {}
+  /* ---------- devices: picked here (the browser needs the tap), joined at Start ---------- */
   async function remembered(key) {
     if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return null;
     let id = ls(key); try { id = JSON.parse(id).id || id; } catch {}
     try { return (await navigator.bluetooth.getDevices()).find(d => d.id === id) || null; } catch { return null; }
   }
-  async function drawDevices() {
-    const [kt, kh] = await Promise.all([remembered(K('trainer')), remembered(K('sensor'))]);
-    const row = (name, dev, known, id) => `<div class="row"><span><span class="dot" style="background:${dev || known ? '#53d17a' : '#777'}"></span>${name}</span>
-      <button class="pill${dev || known ? ' ok' : ''}" data-dev="${id}">${dev ? '✓ ' + esc(dev.name || 'picked') : known ? esc(known.name || 'known') + ' · joins by itself' : 'Choose…'}</button></div>`;
-    $('h-dev').innerHTML = row('Trainer', devs.trainer, kt, 'trainer') + row('Heart rate / cadence', devs.hr, kh, 'hr') +
-      `<div class="row"><span><span class="dot" style="background:${strava ? '#fc4c02' : '#777'}"></span>Strava</span>${strava ? `<span style="opacity:.8">${esc(strava.name || 'signed in')}</span>` : '<button class="svb" id="h-sv2">Sign in</button>'}</div>
-      <div class="note">${navigator.bluetooth ? 'Trainer and strap are joined when you set off.' : 'Bluetooth needs Chrome or Edge (on the iPhone: the Bluefy browser).'}</div>`;
-    for (const b of $('h-dev').querySelectorAll('[data-dev]')) b.onclick = async () => {
-      if (!navigator.bluetooth) return;
-      const which = b.dataset.dev, FTMS = '00001826-0000-1000-8000-00805f9b34fb';
+  async function deviceRow(which, box) {
+    if (!box) return;
+    if (!navigator.bluetooth) { box.innerHTML = which === 'trainer' ? '<span class="note">Bluetooth needs Chrome or Edge (iPhone: the Bluefy browser)</span>' : '<span class="note">–</span>'; return; }
+    const known = await remembered(K(which === 'trainer' ? 'trainer' : 'sensor')), dev = devs[which];
+    box.innerHTML = `<span class="dot" style="background:${dev || known ? '#53d17a' : '#777'}"></span><button class="pill${dev || known ? ' ok' : ''}">${dev ? '✓ ' + esc(dev.name || 'chosen') : known ? esc(known.name || 'known') + ' · joins at Start' : 'Choose…'}</button>`;
+    box.querySelector('button').onclick = async () => {
+      const FTMS = '00001826-0000-1000-8000-00805f9b34fb';
       try {
         devs[which] = await navigator.bluetooth.requestDevice(which === 'trainer'
           ? { filters: [{ services: ['cycling_power'] }, { services: [FTMS] }], optionalServices: ['cycling_power', FTMS] }
           : { filters: [{ services: ['heart_rate'] }, { services: ['cycling_speed_and_cadence'] }], optionalServices: ['heart_rate', 'cycling_speed_and_cadence'] });
       } catch {}
-      drawDevices();
+      deviceRow(which, box);
     };
-    const me = strava ? (strava.name || 'You') : cloud.ok ? (cloud.user.name || 'You') : null;
-    const sv = () => { location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
-    $('h-me').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div><div>${esc(me)}<small>${cloud.ok ? 'on all your devices' : 'signed in with Strava'}</small></div>` : '<button class="svb" id="h-sv">Sign in with Strava</button>';
-    $('h-mtop').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div>` : '<button class="svb" id="h-sv3">Strava</button>';
-    for (const id of ['h-sv', 'h-sv2', 'h-sv3']) if ($(id)) $(id).onclick = sv;
   }
 
-  /* ---- picture and sound: kept for the ride, nothing is rebuilt ---- */
-  function drawView() {
+  /* ---------- ROUTES: all routes; a tap shows the route ---------- */
+  function drawRoutes() {
+    const list = COURSES.filter(c => !gone.has(c.id));
+    body().innerHTML = `<div><h1>Routes</h1><p class="sub">Tap a route to see it, then choose it for your next ride.</p></div>
+      <div class="glass sec"><div class="tiles">${list.map(c => `<button class="tile${c.id === sel.course ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"><div class="ph"></div></div>
+        ${c.id === sel.course ? '<span class="badge">CHOSEN</span>' : ''}<b>${esc(c.name)}</b><span>${routeLine(c)}</span>${c.away ? '<small>☁ planned on another device</small>' : ''}</button>`).join('')}
+        <button class="tile new" id="r-new"><div style="font-size:28px">＋</div>Plan a new route<span style="opacity:.7;color:#fff">or open a GPX file</span></button></div></div>`;
+    for (const el of body().querySelectorAll('[data-c]')) {
+      el.onclick = () => show('route', el.dataset.c);
+      if (!COURSES.find(c => c.id === el.dataset.c).away) thumb(el.dataset.c).then(t => { if (t) el.querySelector('.m').innerHTML = mapSvg(t, 200, 90) + profSvg(t, 200, 24); });
+    }
+    $('r-new').onclick = () => show('plan');
+  }
+  function drawRoute(id) {
+    const c = COURSES.find(x => x.id === id); if (!c) return show('routes');
+    const chosen = c.id === sel.course, at = LAST && LAST.course === c.id && c.km ? LAST.s / (c.km * 1000) : null;
+    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>${esc(c.name)}</h1><p class="sub">${routeLine(c)}${c.places && c.places.length ? ' · ' + esc(c.places.join(' → ')) : ''}</p></div>
+      <div class="detail"><div class="glass sec big" id="d-pic"><div class="ph" style="height:260px;border-radius:10px;background:rgba(255,255,255,.04)"></div></div>
+        <div class="glass sec"><div class="facts">
+          <div class="fact"><b>${c.km ? (+c.km).toFixed(1) : '–'} km</b><span>distance</span></div><div class="fact"><b>${c.climb ? Math.round(c.climb) : '–'} m</b><span>climbing</span></div>
+          <div class="fact"><b>${c.last ? new Date(c.last).toLocaleDateString() : '–'}</b><span>last ridden here</span></div>
+          <div class="fact"><b>${at != null && at > 0 ? 'km ' + (LAST.s / 1000).toFixed(1) : '–'}</b><span>where you stopped</span></div></div>
+          ${c.away ? '<p class="note">Planned on another device. It is built here once (about a minute), then you can choose it.</p>' : ''}
+          <div class="acts">${chosen ? '<button class="b" data-tab="start">✓ Chosen · back to Start</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
+          ${own(c) ? '<button class="b red" id="d-del">Delete</button>' : ''}</div><p class="note" id="d-msg"></p></div></div>`;
+    thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = mapSvg(t, 560, 300, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
+    if ($('d-pick')) $('d-pick').onclick = async () => {
+      if (c.away) {
+        $('d-pick').disabled = true; $('d-pick').textContent = 'Building…';
+        try { await fetchRoute(c.id, t => { $('d-msg').textContent = String(t).slice(0, 90); }); }
+        catch (err) { $('d-msg').textContent = 'Could not build it: ' + err.message; $('d-pick').textContent = 'Try again'; $('d-pick').disabled = false; return; }
+        sel.course = c.id; sel.from = 'start'; keep(); location.href = '?home'; return;
+      }
+      sel.course = c.id; sel.from = 'last'; keep(); show('start');
+    };
+    if ($('d-del')) $('d-del').onclick = async () => {
+      const b = $('d-del'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Really delete? Tap again'; return; }
+      if (!c.away) await store.deleteCourse(c.id).catch(() => {});
+      await forgetRoute(c.id); gone.add(c.id);
+      if (chosen) { sel.course = (COURSES.find(x => !x.away && !gone.has(x.id)) || { id: 'valley' }).id; keep(); }
+      show('routes');
+    };
+  }
+  function drawPlan() {
+    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>Plan a new route</h1><p class="sub">Places along the way, or a GPX file. Building takes about a minute.</p></div>
+      <div class="glass sec" id="p-box"></div>`;
+    import('./planner.js').then(p => { if (view !== 'plan') return; planner = p;
+      p.togglePlanner({ embed: $('p-box'), onClose: () => { planner = null; if (view === 'plan') show('routes'); },
+        onBuilt: id => { sel.course = id; sel.from = 'start'; keep(); location.href = '?home'; } }); });
+  }
+
+  /* ---------- TRAINING: the workouts in groups; a tap shows the workout ---------- */
+  function drawTrain() {
+    const groups = [...new Set(WORKOUTS.map(w => w.group || 'Workouts'))];
+    body().innerHTML = `<div><h1>Training</h1><p class="sub">Tap a workout to see it, then choose it. The trainer holds the power for you (ERG).</p></div>
+      <div class="glass sec">${groups.map(g => `<div class="wgroup">${esc(g.toUpperCase())}</div><div class="tiles">` + WORKOUTS.filter(w => (w.group || 'Workouts') === g).map(w =>
+        `<button class="tile${w.id === sel.workout ? ' cur' : ''}" data-w="${w.id}">${woSvg(w, 220, 48, false)}${w.id === sel.workout ? '<span class="badge">CHOSEN</span>' : ''}
+          <b>${esc(w.name)}</b><span>${Math.round(woStats(w).T / 60)} min</span></button>`).join('') + '</div>').join('')}</div>`;
+    for (const el of body().querySelectorAll('[data-w]')) el.onclick = () => show('workout', el.dataset.w);
+  }
+  function drawWorkout(id) {
+    const w = WORKOUTS.find(x => x.id === id); if (!w) return show('train');
+    const s = woStats(w), chosen = sel.workout === w.id, F = FTP();
+    body().innerHTML = `<div><button class="back" data-tab="train">‹ Training</button><h1>${esc(w.name)}</h1><p class="sub">${esc(w.about || '')}</p></div>
+      <div class="glass sec">${woSvg(w, 880, 170, true)}</div>
+      <div class="detail"><div class="glass sec"><div class="facts">
+          <div class="fact"><b>${clock(s.T)} h</b><span>duration</span></div>
+          <div class="fact"><b>${w.test ? '–' : Math.round(s.avg * F) + ' W'}</b><span>average at FTP ${F} W</span></div>
+          <div class="fact"><b>${w.test ? '–' : Math.round(s.load)}</b><span>training load (TSS)</span></div>
+          <div class="fact"><b>${w.test ? 'until you stop' : Math.round(Math.max(...expand(w).map(x => x[1])) * F) + ' W'}</b><span>${w.test ? 'ramp' : 'hardest step'}</span></div></div></div>
+        <div class="glass sec"><h3>TIME IN EACH ZONE</h3>${s.zones.map(([n, t]) => `<div class="row"><span>${n}</span><span>${t ? clock(t) + ' h' : '–'}</span></div>`).join('')}
+          <div class="acts">${chosen ? '<button class="b" data-tab="start">✓ Chosen · back to Start</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
+    if ($('w-pick')) $('w-pick').onclick = () => { sel.workout = w.id; keep(); show('start'); };
+    if ($('w-un')) $('w-un').onclick = () => { sel.workout = null; keep(); show('train'); };
+  }
+
+  /* ---------- RIDES: this browser's, and those from your other devices ---------- */
+  async function ridesTable(box, n, weekOnly) {
+    const local = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).map(r => ({ ...rideSum(r), here: true }));
+    let list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].filter(x => x && x.secs).sort((a, b) => a.id < b.id ? 1 : -1);
+    const wk = list.filter(r => new Date(r.id) > Date.now() - 7 * 864e5);
+    const sum = wk.length ? `<div class="facts" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">
+      <div class="fact"><b>${wk.length}</b><span>rides</span></div><div class="fact"><b>${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km</b><span>distance</span></div>
+      <div class="fact"><b>${clock(wk.reduce((a, x) => a + x.secs, 0))} h</b><span>time</span></div><div class="fact"><b>${Math.round(wk.reduce((a, x) => a + x.up, 0))} m</b><span>climbing</span></div></div>` : '';
+    if (weekOnly) list = list.slice(0, n);
+    const rows = list.slice(0, n).map(x => `<tr><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
+      <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
+      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? '' : '<span style="opacity:.6;color:#fff;font-weight:400">☁</span>'}</td></tr>`).join('');
+    if (box.isConnected) box.innerHTML = sum + (rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>');
+  }
+  function drawRides() {
+    body().innerHTML = `<div><h1>Rides</h1><p class="sub">From all your devices. Rides on the trainer go to Strava by themselves.</p></div><div class="glass sec" id="rd"></div>`;
+    ridesTable($('rd'), 200, false);
+  }
+
+  /* ---------- SETTINGS: you, the picture and sound, your account ---------- */
+  let strava = null; try { strava = JSON.parse(ls(K('strava')) || 'null'); } catch {}
+  function drawSet() {
+    const F = [['FTP', 'ftp', 250, 5, 80, 500, 'W'], ['Max heart rate', 'hrmax', 185, 1, 120, 230, 'bpm'], ['Weight (you and the bike)', 'mass', 80, 1, 40, 200, 'kg']];
     const coarse = matchMedia('(pointer: coarse)').matches;
     const S = [['Picture detail', 'quality', coarse ? 'medium' : 'high', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]],
       ['Weather', 'weather', 'day', [['day', 'Day'], ['golden', 'Golden hour'], ['overcast', 'Overcast'], ['rain', 'Rain'], ['mist', 'Mist'], ['starry', 'Night']]],
       ['Season', 'season', 'summer', [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']]]];
     let snd = {}; try { snd = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {}
-    $('h-view').innerHTML = S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
-      return `<div class="row">${l}<div class="seg">${opts.map(([o, t]) => `<button data-s="${i}" data-o="${o}" class="${o === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('') +
-      `<div class="row">Volume<input type="range" id="h-vol" min="0" max="1" step="0.05" value="${snd.master ?? 0.9}"></div>`;
-    for (const b of $('h-view').querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawView(); };
-    $('h-vol').oninput = e => { let o = {}; try { o = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {} o.master = +e.target.value; ls(K('sound'), JSON.stringify(o)); };
+    body().innerHTML = `<div><h1>Settings</h1></div>
+      <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row">${l}<div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('')}
+        <p class="note">Don't know your FTP? Training → Test → Ramp test.</p></div>
+      <div class="glass sec"><h3>PICTURE &amp; SOUND</h3>${S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
+        return `<div class="row">${l}<div class="seg">${opts.map(([o, t]) => `<button data-s="${i}" data-o="${o}" class="${o === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('')}
+        <div class="row">Volume<input type="range" id="st-vol" min="0" max="1" step="0.05" value="${snd.master ?? 0.9}"></div></div>
+      <div class="glass sec"><h3>ACCOUNT</h3><div class="row"><span>Strava</span>${strava ? `<span>${esc(strava.name || 'signed in')}${cloud.ok ? ' · routes, rides and settings on all your devices' : ''}</span>` : '<button class="svb" id="st-sv">Sign in with Strava</button>'}</div></div>`;
+    for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawSet(); };
+    for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawSet(); };
+    $('st-vol').oninput = e => { let o = {}; try { o = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {} o.master = +e.target.value; ls(K('sound'), JSON.stringify(o)); };
+    if ($('st-sv')) $('st-sv').onclick = signIn;
+  }
+  const signIn = () => { location.href = '/strava/login?back=' + encodeURIComponent('/?home'); };
+  function drawMe() {
+    const me = strava ? (strava.name || 'You') : cloud.ok ? (cloud.user.name || 'You') : null;
+    $('h-me').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div><div>${esc(me)}<small>${cloud.ok ? 'on all your devices' : 'signed in with Strava'}</small></div>` : '<button class="svb" id="h-sv">Sign in with Strava</button>';
+    $('h-mtop').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div>` : '<button class="svb" id="h-sv3">Strava</button>';
+    for (const id of ['h-sv', 'h-sv3']) if ($(id)) $(id).onclick = signIn;
   }
 
-  drawYou(); drawDevices(); drawView(); drawWorkouts(); show('start');
-  addEventListener('ghr-cloud', () => { drawRides(); drawDevices(); });
+  drawMe(); show('start');
+  addEventListener('ghr-cloud', () => { drawMe(); if (view === 'start' || view === 'rides') show(view, arg); });
   return done;
 }

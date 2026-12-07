@@ -36,7 +36,7 @@ const CSS = `
 let panel = null, onCloseNow = null;
 
 // embed: drawn into the start screen (a box given), without the list of routes (the start screen shows those)
-export async function togglePlanner({ current, embed, onClose }) {
+export async function togglePlanner({ current, embed, onClose, onBuilt }) {
   if (panel) { panel.remove(); panel = null; if (onCloseNow) { const f = onCloseNow; onCloseNow = null; f(); } return; }
   onCloseNow = onClose || null;
   if (!document.getElementById('planner-css')) { const s = document.createElement('style'); s.id = 'planner-css'; s.textContent = CSS; document.head.append(s); }
@@ -98,13 +98,13 @@ export async function togglePlanner({ current, embed, onClose }) {
       log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
       for (const w of warnings) { const s = document.createElement('div'); s.className = 'warn'; s.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(s); }
       await drawList();
-      const go = document.createElement('button'); go.className = 'go'; go.textContent = 'Ride it now'; go.style.marginTop = '8px';
+      const go = document.createElement('button'); go.className = 'go'; go.textContent = onBuilt ? 'Choose this route' : 'Ride it now'; go.style.marginTop = '8px';
       go.onclick = () => ride(id); logBox.after(go);
     } catch (err) { log('Stopped: ' + err.message); }
     $('pl-build').disabled = false;
   };
 
-  const ride = id => { if (embed) { location.href = '?course=' + encodeURIComponent(id); return; } const q = new URLSearchParams(location.search); q.set('course', id); location.search = q.toString(); };
+  const ride = id => { if (onBuilt) { onBuilt(id); return; } const q = new URLSearchParams(location.search); q.set('course', id); location.search = q.toString(); };
   const drawList = async () => {
     const list = await store.listCourses().catch(() => []), box = $('pl-list');
     if (!list.length) { box.innerHTML = '<div class="muted">None yet: build one above.</div>'; return; }
@@ -146,7 +146,7 @@ export async function togglePlanner({ current, embed, onClose }) {
         log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
         for (const w of warnings) { const sp = document.createElement('div'); sp.className = 'warn'; sp.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(sp); }
         await drawList();
-        const go = document.createElement('button'); go.className = 'go'; go.textContent = 'Ride it now'; go.style.marginTop = '8px';
+        const go = document.createElement('button'); go.className = 'go'; go.textContent = onBuilt ? 'Choose this route' : 'Ride it now'; go.style.marginTop = '8px';
         go.onclick = () => ride(id); logBox.after(go);
       } catch (err) { log('Could not build that route: ' + err.message); }
       $('pl-build').disabled = false;
