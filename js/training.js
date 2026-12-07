@@ -156,8 +156,8 @@ export async function init(ctx) {
     } catch {}
     if (!any) throw new Error('no heart rate or cadence');
     try { localStorage.setItem(SENSOR_KEY, dev.id); } catch {}
-    hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected');
-    dev.addEventListener('gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; });
+    hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected'); sens.on = true;
+    dev.addEventListener('gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; });
   }
   hrBtn.addEventListener('click', async () => {
     if (!navigator.bluetooth) { hrBtn.textContent = 'Needs Chrome or Edge'; return; }
@@ -210,6 +210,10 @@ export async function init(ctx) {
   };
   setInterval(save, 10000);
   addEventListener('pagehide', save);
+  // before the page reloads itself (detail, sun, map or survey switched in): the ride saved for sure, and the strap
+  // remembered, to come back by itself after the reload (the browser knows it: no picker)
+  st.flush = async () => { dirty = true; await save(); try { sessionStorage.setItem('golden-hour-ride-sensor-on', sens.on ? '1' : ''); } catch {} };
+  if (sessionStorage.getItem('golden-hour-ride-sensor-on') === '1') { sessionStorage.removeItem('golden-hour-ride-sensor-on'); setTimeout(() => hrBtn.click(), 700); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   st.hasTrack = t => known.has(t) || (t === ride.id && ride.samples.t.length >= 30);

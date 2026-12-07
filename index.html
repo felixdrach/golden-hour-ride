@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 82 · 07.12. 19:01';
+  const BUILD = 'build 83 · 07.12. 19:04';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3833,7 +3833,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
     try { localStorage.setItem(SUNCLOCK_KEY, SUN_NOW ? '0' : '1'); } catch {}
     sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
       logT: st.logRide.t, secs: st.logRide.s }));
-    location.reload();
+    (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
   });
 }
 // detail level: kept in this browser, the page reloads with it and you ride on from the same spot
@@ -3845,7 +3845,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
     try { localStorage.setItem(QUALITY_KEY, q); } catch {}
     sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
       logT: st.logRide.t, secs: st.logRide.s }));
-    location.reload();
+    (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
   };
   choiceMenu(btn, () => Object.keys(LBL).map(id => ({ id, label: LBL[id], on: id === QUALITY })), pick);
   btn.addEventListener('click', () => pick({ low: 'medium', medium: 'high', high: 'low' }[QUALITY]));
@@ -3972,7 +3972,7 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       go.onclick = () => {
         sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
           logT: st.logRide.t, secs: st.logRide.s }));
-        location.reload();
+        (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
       };
       // switch by itself after a few seconds, you carry on where you are. With a trainer only where the browser can join it
       // again by itself after the reload (it remembers trainers it was allowed to use); otherwise it waits for you.
