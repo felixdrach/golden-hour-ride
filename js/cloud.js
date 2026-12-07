@@ -118,3 +118,10 @@ export function init({ st }) {
   addEventListener('pagehide', () => pushSettings(true));
   addEventListener('ghr-route', e => { if (cloud.ok) pushRoute(e.detail.id, e.detail.gone); });
 }
+
+// a route deleted on the start screen (before the ride, so init() is not listening yet)
+export async function forgetRoute(id) {
+  if (!cloud.ok) return;
+  await post('/api/route', { id, meta: {}, gone: true }).catch(() => {});
+  cloud.routes = cloud.routes.filter(x => x.id !== id); (cloud.gone ||= new Set()).add(id);
+}

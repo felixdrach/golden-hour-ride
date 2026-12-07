@@ -5,6 +5,10 @@ const CSS = `
   #planner { position: fixed; top: 64px; right: 18px; width: 380px; max-height: calc(100vh - 90px); overflow: auto; padding: 16px 18px; border-radius: 14px; z-index: 5;
     background: rgba(20,16,12,.82); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(10px); font-size: 13px; color: #fff; letter-spacing: .02em; }
   #planner { box-sizing: border-box; }
+  #planner.embed { position: static; width: auto; max-height: none; z-index: auto; background: none; border: 0; backdrop-filter: none; padding: 0; font-size: 14px; }
+  #planner.embed .listpart, #planner.embed #pl-list { display: none; }
+  #planner.embed .top h3 { visibility: hidden; } #planner.embed .top { margin-top: -34px; }
+  #planner.embed input[type=text] { font-size: 15px; padding: 10px 12px; }
   @media (max-width: 480px) { #planner { top: 8px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 12px; }
     #planner .lab { width: 34px; } #planner .row { flex-wrap: wrap; } #planner .row:has(.lab) { flex-wrap: nowrap; } }
   #planner h3 { margin: 4px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
@@ -29,15 +33,17 @@ const CSS = `
   #planner .top { display: flex; justify-content: space-between; align-items: center; }
 `;
 
-let panel = null;
+let panel = null, onCloseNow = null;
 
-export async function togglePlanner({ current }) {
-  if (panel) { panel.remove(); panel = null; return; }
+// embed: drawn into the start screen (a box given), without the list of routes (the start screen shows those)
+export async function togglePlanner({ current, embed, onClose }) {
+  if (panel) { panel.remove(); panel = null; if (onCloseNow) { const f = onCloseNow; onCloseNow = null; f(); } return; }
+  onCloseNow = onClose || null;
   if (!document.getElementById('planner-css')) { const s = document.createElement('style'); s.id = 'planner-css'; s.textContent = CSS; document.head.append(s); }
-  panel = document.createElement('div'); panel.id = 'planner';
+  panel = document.createElement('div'); panel.id = 'planner'; if (embed) panel.className = 'embed';
   // keys typed here must not steer the ride
   for (const ev of ['keydown', 'keyup', 'keypress']) panel.addEventListener(ev, e => e.stopPropagation());
-  document.body.append(panel);
+  (embed || document.body).append(panel);
   const last = JSON.parse(localStorage.getItem('golden-hour-ride-plan') || 'null') || { names: ['Unterweissach', 'Prevorst'], loop: false };   // the default: Unterweissach up to Prevorst
   panel.innerHTML = `
     <div class="top"><h3>Plan a route</h3><button class="x" id="pl-close" aria-label="Close">✕</button></div>
@@ -49,10 +55,10 @@ export async function togglePlanner({ current }) {
     <div class="row"><button class="go" id="pl-build">Build the course</button><span class="muted">Germany, Austria, Switzerland, Italy, France · places or “lat, lon”</span></div>
     <div class="muted" style="font-size:11px">For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
     <pre id="pl-log"></pre>
-    <h3 style="margin-top:16px">Your routes</h3>
+    <h3 style="margin-top:16px" class="listpart">Your routes</h3>
     <div id="pl-list"></div>
     <div class="row" style="margin-top:8px"><button id="pl-import" title="A GPX file from Komoot, Strava, Garmin Connect and the like, or a route saved here">Open a route or GPX file…</button><input type="file" id="pl-file" accept=".json,.gpx,application/json,application/gpx+xml" style="display:none"></div>
-    <div class="muted" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
+    <div class="muted listpart" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
   const $ = id => panel.querySelector('#' + id);
   $('pl-close').onclick = () => togglePlanner({});
   const esc = e => { if (e.key === 'Escape') { removeEventListener('keydown', esc); if (panel) togglePlanner({}); } };
@@ -98,7 +104,7 @@ export async function togglePlanner({ current }) {
     $('pl-build').disabled = false;
   };
 
-  const ride = id => { const q = new URLSearchParams(location.search); q.set('course', id); location.search = q.toString(); };
+  const ride = id => { if (embed) { location.href = '?course=' + encodeURIComponent(id); return; } const q = new URLSearchParams(location.search); q.set('course', id); location.search = q.toString(); };
   const drawList = async () => {
     const list = await store.listCourses().catch(() => []), box = $('pl-list');
     if (!list.length) { box.innerHTML = '<div class="muted">None yet: build one above.</div>'; return; }

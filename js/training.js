@@ -93,16 +93,35 @@ export function buildFit(r) {
 
 /* ---------- workouts: steps of [minutes, share of FTP] ---------- */
 const rep = (k, on, off) => Array.from({ length: k }, () => [on, off]).flat();
+// steps: [minutes, share of FTP]; grouped for the start screen. test: 'ramp' ends when you can no longer hold the step
+// and works out your FTP from your best minute (the usual ramp test: 75 % of it).
+const ramp = Array.from({ length: 26 }, (_, i) => [1, +(0.5 + i * 0.06).toFixed(2)]);
 const WORKOUTS = [
-  { id: 'z2', name: 'Endurance 45 min', steps: [[5, 0.55], [35, 0.68], [5, 0.5]] },
-  { id: 'ss', name: 'Sweet spot 3×10', steps: [[8, 0.55], [2, 0.75], ...rep(3, [10, 0.9], [4, 0.55]), [6, 0.5]] },
-  { id: 'thr', name: 'Threshold 4×8', steps: [[8, 0.55], [2, 0.8], ...rep(4, [8, 1.0], [4, 0.55]), [6, 0.5]] },
-  { id: 'vo2', name: 'VO2max 5×3', steps: [[10, 0.55], [2, 0.8], ...rep(5, [3, 1.18], [3, 0.5]), [7, 0.5]] },
-  { id: 'over', name: 'Over-unders 3×9', steps: [[10, 0.55], ...rep(3, [9, 'ou'], [5, 0.55]), [6, 0.5]] },
+  { id: 'rec30', group: 'Easy & endurance', name: 'Recovery 30 min', about: 'Spin the legs loose, very easy.', steps: [[30, 0.5]] },
+  { id: 'z2', group: 'Easy & endurance', name: 'Endurance 45 min', about: 'Steady zone 2.', steps: [[5, 0.55], [35, 0.68], [5, 0.5]] },
+  { id: 'z2-60', group: 'Easy & endurance', name: 'Endurance 60 min', about: 'Steady zone 2, a little higher in the middle.', steps: [[8, 0.55], [20, 0.66], [20, 0.7], [12, 0.6]] },
+  { id: 'z2-90', group: 'Easy & endurance', name: 'Endurance 90 min', about: 'The long base ride.', steps: [[10, 0.55], [70, 0.67], [10, 0.55]] },
+  { id: 'long2h', group: 'Easy & endurance', name: 'Long ride 2 h with tempo', about: 'Zone 2 with three 10-minute tempo blocks.', steps: [[10, 0.55], ...rep(3, [25, 0.67], [10, 0.8]), [5, 0.6], [10, 0.5]] },
+  { id: 'tempo', group: 'Tempo & sweet spot', name: 'Tempo 3×12', about: 'Comfortably hard, zone 3.', steps: [[8, 0.55], ...rep(3, [12, 0.8], [4, 0.55]), [6, 0.5]] },
+  { id: 'ss', group: 'Tempo & sweet spot', name: 'Sweet spot 3×10', about: 'Just under threshold.', steps: [[8, 0.55], [2, 0.75], ...rep(3, [10, 0.9], [4, 0.55]), [6, 0.5]] },
+  { id: 'ss2x20', group: 'Tempo & sweet spot', name: 'Sweet spot 2×20', about: 'The classic for building FTP.', steps: [[10, 0.55], [2, 0.75], [20, 0.9], [6, 0.55], [20, 0.9], [7, 0.5]] },
+  { id: 'ss4x12', group: 'Tempo & sweet spot', name: 'Sweet spot 4×12 climbing', about: 'Each block rises from 88 to 94 %.', steps: [[8, 0.55], ...rep(4, [6, 0.88], [6, 0.94]).reduce((a, x, i) => (a.push(x), i % 2 ? a.push([4, 0.55]) : 0, a), []), [5, 0.5]] },
+  { id: 'thr', group: 'Threshold', name: 'Threshold 4×8', about: 'At FTP, short blocks.', steps: [[8, 0.55], [2, 0.8], ...rep(4, [8, 1.0], [4, 0.55]), [6, 0.5]] },
+  { id: 'thr3x12', group: 'Threshold', name: 'Threshold 3×12', about: 'Longer at FTP.', steps: [[10, 0.55], [2, 0.8], ...rep(3, [12, 0.98], [5, 0.55]), [6, 0.5]] },
+  { id: 'thr2x20', group: 'Threshold', name: 'Threshold 2×20', about: 'Two long blocks just under FTP.', steps: [[10, 0.55], [3, 0.8], [20, 0.95], [8, 0.55], [20, 0.95], [7, 0.5]] },
+  { id: 'over', group: 'Threshold', name: 'Over-unders 3×9', about: 'A minute over, two under: clearing lactate.', steps: [[10, 0.55], ...rep(3, [9, 'ou'], [5, 0.55]), [6, 0.5]] },
+  { id: 'vo2', group: 'VO2max & short', name: 'VO2max 5×3', about: 'Hard three-minute efforts.', steps: [[10, 0.55], [2, 0.8], ...rep(5, [3, 1.18], [3, 0.5]), [7, 0.5]] },
+  { id: 'vo2-4x4', group: 'VO2max & short', name: 'VO2max 4×4', about: 'Four minutes at 115 %.', steps: [[10, 0.55], [2, 0.8], ...rep(4, [4, 1.15], [4, 0.5]), [6, 0.5]] },
+  { id: '3030', group: 'VO2max & short', name: '30/30 2×10', about: 'Thirty seconds hard, thirty easy.', steps: [[10, 0.55], ...rep(10, [0.5, 1.3], [0.5, 0.5]), [5, 0.5], ...rep(10, [0.5, 1.3], [0.5, 0.5]), [6, 0.5]] },
+  { id: '4020', group: 'VO2max & short', name: '40/20 3×8', about: 'Micro intervals, forty on, twenty off.', steps: [[10, 0.55], ...[0, 1, 2].flatMap(() => [...rep(8, [40 / 60, 1.2], [20 / 60, 0.5]), [4, 0.5]]), [5, 0.5]] },
+  { id: 'sprint', group: 'VO2max & short', name: 'Sprints 8×15 s', about: 'All-out bursts, long rests.', steps: [[10, 0.55], ...rep(8, [0.25, 1.8], [3.75, 0.5]), [5, 0.5]] },
+  { id: 'quick20', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [[5, 0.55], ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
+  { id: 'ramp', group: 'Test', name: 'Ramp test (FTP)', about: 'One-minute steps getting harder until you cannot hold them. Your FTP: 75 % of your best minute.', test: 'ramp', steps: [[5, 0.45], ...ramp] },
 ];
 // "ou": a minute just over threshold, two just under, three times over
 const expand = w => w.steps.flatMap(([m, f]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f]]);
 
+export { WORKOUTS, expand, allRides };   // (the start screen shows the workouts and rides before the ride is up)
 export async function init(ctx) {
   const { st, at, mkPose, scene, LANE, real, COURSE_INFO, $ } = ctx;
   const hud = $('hud'), ctl = $('ctl'), course = COURSE_INFO.id;
@@ -170,6 +189,7 @@ export async function init(ctx) {
       hrBtn.textContent = 'Connecting…'; await useSensor(dev);
     } catch { hrBtn.textContent = 'Heart rate / cadence'; }
   });
+  if (window.__ghrChoice && window.__ghrChoice.hr) { hrBtn.textContent = 'Connecting…'; useSensor(window.__ghrChoice.hr).catch(() => { hrBtn.textContent = 'Heart rate / cadence'; }); }   // picked on the start screen
 
   /* ----- recording: one sample per riding second ----- */
   const id = st.logRide ? st.logRide.t : new Date().toISOString();
@@ -378,7 +398,7 @@ export async function init(ctx) {
       #wobias span { min-width: 76px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.bias = 1; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -405,7 +425,24 @@ export async function init(ctx) {
     box.querySelector('button').onclick = stop;
     st.erg = target;
     if (!st.trainer) st.target = target;                     // on the slider: ride the plan without touching it
-    if (wo.t >= total) stop();
+    if (wo.t >= total) { if (wo.plan.test) testDone(); else stop(); }
+    // the ramp test ends when the step can no longer be held for eight seconds
+    if (wo.plan && wo.plan.test === 'ramp' && k > 0) { wo.low = st.power < target * 0.6 ? (wo.low || 0) + 0.5 : 0; if (wo.low >= 8) testDone(); }
+  }
+  // the ramp test's result: 75 % of the best minute; you decide whether it becomes your FTP
+  function testDone() {
+    const p = ride.samples.p.slice(wo.i0 || 0); let best = 0, sum = 0;
+    for (let i = 0; i < p.length; i++) { sum += p[i] || 0; if (i >= 60) sum -= p[i - 60] || 0; if (i >= 59) best = Math.max(best, sum / 60); }
+    stop();
+    const ftp = Math.round(best * 0.75), card = document.createElement('div'); card.id = 'ftpres';
+    card.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;background:rgba(20,16,12,.94);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:20px 24px;color:#fff;text-align:center;font-size:14px;min-width:280px';
+    card.innerHTML = best < 100 ? `<h3 style="margin:0 0 8px">Ramp test</h3><p>Not enough to go on (best minute ${Math.round(best)} W).</p><button id="fr-no">OK</button>`
+      : `<h3 style="margin:0 0 6px">Ramp test done</h3><p style="margin:0 0 4px;opacity:.8">Best minute ${Math.round(best)} W</p><div style="font-size:34px;font-weight:600;color:#ffcf8f;margin:6px 0">${ftp} W</div>
+         <p style="margin:0 0 14px;opacity:.8">your FTP (until now ${FTP} W)</p><button id="fr-yes" style="background:#ffcf8f;color:#1b140c;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer">Use ${ftp} W</button>
+         <button id="fr-no" style="background:none;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:10px 16px;margin-left:6px;cursor:pointer">Keep ${FTP} W</button>`;
+    document.body.append(card);
+    card.querySelector('#fr-no').onclick = () => card.remove();
+    if (card.querySelector('#fr-yes')) card.querySelector('#fr-yes').onclick = () => { ftpIn.value = ftp; ftpIn.dispatchEvent(new Event('change')); card.remove(); };
   }
   let woLast = performance.now();
   setInterval(() => {

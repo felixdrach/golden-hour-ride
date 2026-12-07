@@ -192,6 +192,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
+// the start screen comes before anything is built: it answers with what to ride (from where, a workout, a demo, devices)
+let CHOICE = null;
+try { const H = await import('./js/home.js'); if (H.wanted()) CHOICE = await H.run(); } catch (err) { console.warn('start screen:', err); }
+window.__ghrChoice = CHOICE;
 
 const V3 = THREE.Vector3;
 const $ = id => document.getElementById(id);
@@ -379,7 +383,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 90 · 07.12. 20:18';
+  const BUILD = 'build 91 · 07.12. 21:20';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3346,6 +3350,7 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
+else if (CHOICE && CHOICE.s != null) st.s = CHOICE.s;               // ride on from the spot of last time
 window.ride = st; st.cloudSh = CLOUD_SH; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
@@ -3545,7 +3550,8 @@ $('bt').addEventListener('click', async () => {
 });
 btLabel();
 setHills(HILLS * 100);
-if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rejoin the trainer you had (works for one the browser already knows)
+if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);
+else if (CHOICE && CHOICE.trainer) { bike.known = CHOICE.trainer; setTimeout(() => $('bt').click(), 300); }   // picked on the start screen     // rejoin the trainer you had (works for one the browser already knows)
 // The browser rejoins by itself only where it lets a page list the devices it knows (Chrome: getDevices). Elsewhere a
 // tap is needed to bring up its list: the ride waits at a standstill with one big button for it.
 if (resume && resume.trainer && SCENERY === null) setTimeout(() => {
@@ -3612,7 +3618,7 @@ setInterval(() => {
     body.clean #startcard { display: none; }`;
   document.head.append(css);
 }
-if (!resume && SCENERY === null) {
+if (!resume && SCENERY === null && !(CHOICE && (CHOICE.demo || CHOICE.trainer))) {
   const card = document.createElement('div'); card.id = 'startcard';
   const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
   card.innerHTML = `<h3>${(COURSE_INFO.short || COURSE_INFO.name || 'Ready').replace(/</g, '&lt;')}</h3>
@@ -3802,11 +3808,15 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
   if (CLOUD) try { CLOUD.init({ st }); } catch (err) { console.warn('cloud:', err); }
-  // the start screen, before the ride (and back from the Ride menu)
-  if (SCENERY === null && !COURSE_INFO.vintage) try {
-    const h = await (await import('./js/home.js')).init({ st, $, COURSE, COURSE_INFO, COURSES, LAST, START, LEN, CLOUD });
-    if (!resume || sessionStorage.getItem('golden-hour-ride-home') === '1') h.open();
-  } catch (err) { console.warn('start screen:', err); }
+  // what was picked on the start screen
+  if (CHOICE && !resume) {
+    if (CHOICE.demo) setTarget(CHOICE.demo);
+    if (CHOICE.workout && st.startWorkout) st.startWorkout(CHOICE.workout);
+  }
+  // back to the start screen from the Ride menu (the ride so far is kept)
+  const homeBtn = document.createElement('button'); homeBtn.id = 'homebtn'; homeBtn.textContent = '⌂ Start screen'; homeBtn.title = 'Routes, rides, workouts and settings';
+  homeBtn.onclick = async () => { try { if (st.flush) await st.flush(); } catch {} location.href = '?home&course=' + encodeURIComponent(COURSE); };
+  $('ctl').append(homeBtn);
 }
 // where you are, kept now and then: the start screen offers to ride on from there next time
 setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), at: Date.now() })); } catch {} }, 10000);
