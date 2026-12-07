@@ -156,7 +156,7 @@ export async function init(ctx) {
     } catch {}
     if (!any) throw new Error('no heart rate or cadence');
     try { localStorage.setItem(SENSOR_KEY, dev.id); } catch {}
-    hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected'); sens.on = true;
+    hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected'); sens.on = true; try { sessionStorage.removeItem('golden-hour-ride-sensor-was'); } catch {}
     dev.addEventListener('gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; });
   }
   hrBtn.addEventListener('click', async () => {
@@ -173,7 +173,7 @@ export async function init(ctx) {
 
   /* ----- recording: one sample per riding second ----- */
   const id = st.logRide ? st.logRide.t : new Date().toISOString();
-  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [], tr: [] });   // tr: 1 where the power came from the trainer
+  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [], tr: [], wt: [] });   // wt: seconds into the workout (none: null)   // tr: 1 where the power came from the trainer
   let ride = { id, course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
   const old = await getRide(id).catch(() => null);
   if (old && old.course === course) ride = old;
@@ -196,6 +196,7 @@ export async function init(ctx) {
     S.hr.push(now - sens.hrAt < 5000 ? sens.hr : null); S.cad.push(sens.cad); S.alt.push(+pose.p.y.toFixed(1));
     S.lat.push(lat == null ? null : +lat.toFixed(6)); S.lon.push(lon == null ? null : +lon.toFixed(6));
     (S.tr || (S.tr = [])).push(st.trainer ? 1 : 0);
+    (S.wt || (S.wt = [])).length = S.t.length - 1; S.wt.push(wo.plan ? Math.round(wo.t) : null);
     dirty = true;
   };
   let nextAt = performance.now() + 1000;                 // driven by the frames: a sample for every second ridden, even when frames are slow
@@ -213,7 +214,18 @@ export async function init(ctx) {
   // before the page reloads itself (detail, sun, map or survey switched in): the ride saved for sure, and the strap
   // remembered, to come back by itself after the reload (the browser knows it: no picker)
   st.flush = async () => { dirty = true; await save(); try { sessionStorage.setItem('golden-hour-ride-sensor-on', sens.on ? '1' : ''); } catch {} };
-  if (sessionStorage.getItem('golden-hour-ride-sensor-on') === '1') { sessionStorage.removeItem('golden-hour-ride-sensor-on'); setTimeout(() => hrBtn.click(), 700); }
+  if (sessionStorage.getItem('golden-hour-ride-sensor-on') === '1') { sessionStorage.removeItem('golden-hour-ride-sensor-on'); sessionStorage.setItem('golden-hour-ride-sensor-was', '1'); setTimeout(() => hrBtn.click(), 700); }
+  else {
+    sessionStorage.removeItem('golden-hour-ride-sensor-was');
+    // the strap from last time: looked for by itself at the start too, as long as the browser lets a page list it
+    if (localStorage.getItem(SENSOR_KEY) && navigator.bluetooth && navigator.bluetooth.getDevices) (async () => {
+    const until = performance.now() + 180000, id = localStorage.getItem(SENSOR_KEY);
+    while (!sens.on && performance.now() < until) {
+      try { for (const d of await navigator.bluetooth.getDevices()) if (d.id === id) { try { await useSensor(d); } catch { try { d.gatt.disconnect(); } catch {} } } } catch {}
+      if (!sens.on) await new Promise(r => setTimeout(r, 6000));
+    }
+  })();
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   st.hasTrack = t => known.has(t) || (t === ride.id && ride.samples.t.length >= 30);
@@ -319,8 +331,8 @@ export async function init(ctx) {
   const ftpIn = ftpLabel.querySelector('input'); ftpIn.value = FTP;
   ftpIn.addEventListener('keydown', e => e.stopPropagation());
   ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
-  const stop = () => { wo.plan = null; st.erg = null; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
+  const start = w => { st.inWorkout = true; wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -453,8 +465,11 @@ export async function init(ctx) {
       let t = 0;
       for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; g.fillStyle = PZ.c[zoneOf(f, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(f), Math.max(1, X(d) - 2), H - 6 - by(f), 3); g.fill(); t += d; }
       g.globalAlpha = 1;
-      const i0 = wo.i0 || 0, k = Math.max(0, n - i0), xs = [], ps = [], hs = [];
-      for (let i = 0; i < k; i++) { xs.push(X(Math.min(now, i * now / Math.max(1, k - 1)))); ps.push(S.p[i0 + i]); hs.push(S.hr[i0 + i]); }
+      // each second ridden at its own time in the workout (it survives a reload; an earlier workout ends where its time ran back)
+      const WT = S.wt || [], xs = [], ps = [], hs = [];
+      let i1 = n - 1; while (i1 >= 0 && WT[i1] == null) i1--;
+      let i0 = i1; while (i0 > 0 && WT[i0 - 1] != null && WT[i0 - 1] <= WT[i0]) i0--;
+      for (let i = i0; i >= 0 && i <= i1; i++) { xs.push(X(Math.min(now, WT[i]))); ps.push(S.p[i]); hs.push(S.hr[i]); }
       const sp = smoothArr(ps, 2), wy = p => by(p / FTP);
       line(xs, sp.map(v => v == null ? null : wy(v)), 'rgba(255,255,255,.95)', 1.8);
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }

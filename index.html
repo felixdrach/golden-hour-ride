@@ -374,7 +374,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 83 · 07.12. 19:04';
+  const BUILD = 'build 84 · 07.12. 19:13';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3348,14 +3348,19 @@ st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t
 st.goNear = (x, z) => { let b = 0, bd = 1e12; for (let i = 0; i < N; i++) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } st.s = Math.max(0, b * LEN / N - 60); return Math.round(Math.sqrt(bd)); };   // for checking: ride to the road nearest a point
 st.weather = (n, i) => setWeather(n, i);
 const skip = m => { st.s = (((st.s + m) % LEN) + LEN) % LEN; };
-const setTarget = w => { st.target = Math.min(900, Math.max(0, w)); $('pwr').value = st.target; };
+const setTarget = w => { st.target = Math.min(900, Math.max(0, w)); if (!st.trainer) $('pwr').value = st.target; };   // (with the trainer the slider is its ERG target)
 addEventListener('keydown', e => {
   if (e.key === 'ArrowUp') setTarget(st.target + 10);
   if (e.key === 'ArrowDown') setTarget(st.target - 10);
   if (e.key === 'ArrowRight') skip(250);
   if (e.key === 'ArrowLeft') skip(-250);
 });
-$('pwr').addEventListener('input', e => { st.target = +e.target.value; });
+$('pwr').addEventListener('input', e => {
+  // with the trainer on a route: the slider sets a power for the trainer to hold (ERG); right down at the left, back to the gradient
+  if (st.trainer && !st.inWorkout) { const v = +e.target.value; st.erg = v >= 50 ? v : null; pwLabel(); return; }
+  st.target = +e.target.value;
+});
+const pwLabel = () => { $('pwl').textContent = st.trainer && !st.inWorkout ? (st.erg != null ? `ERG ${Math.round(st.erg)} W` : 'GRADIENT') : 'POWER'; };
 
 // hide everything on screen, leaving only the ride: the button, the H key, or by voice. H, a click, or "show" brings it back.
 const setClean = hide => document.body.classList.toggle('clean', hide);
@@ -3536,6 +3541,37 @@ $('bt').addEventListener('click', async () => {
 btLabel();
 setHills(HILLS * 100);
 if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);     // rejoin the trainer you had (works for one the browser already knows)
+// The browser rejoins by itself only where it lets a page list the devices it knows (Chrome: getDevices). Elsewhere a
+// tap is needed to bring up its list: the ride waits at a standstill with one big button for it.
+if (resume && resume.trainer && SCENERY === null) setTimeout(() => {
+  if (st.trainer) return;
+  st.hold = true; st.target = 0; $('pwr').value = 0;
+  const card = document.createElement('div'); card.id = 'startcard';
+  const hrWas = sessionStorage.getItem('golden-hour-ride-sensor-was') === '1';
+  card.innerHTML = `<h3>Back after the reload</h3><p>The browser could not join the trainer again by itself. One tap, then pick it in the list.</p>
+    <button class="go" id="rj-bt">Reconnect the trainer</button>${hrWas ? '<button id="rj-hr">♥ Reconnect heart rate</button>' : ''}
+    <button id="rj-demo">Ride on without it</button>
+    <div class="wait">${navigator.bluetooth && !navigator.bluetooth.getDevices ? 'To make Chrome do this by itself: open chrome://flags, turn on “Use the new permissions backend for Web Bluetooth”, restart Chrome.' : ''}</div>`;
+  document.body.append(card);
+  const done = () => { card.remove(); clearInterval(w); st.hold = false; };
+  $('rj-bt').onclick = () => $('bt').click();
+  if (hrWas) $('rj-hr').onclick = () => $('hrbtn') && $('hrbtn').click();
+  $('rj-demo').onclick = () => { setTarget(resume.target || 150); done(); };
+  const w = setInterval(() => { if (st.trainer && (!hrWas || sessionStorage.getItem('golden-hour-ride-sensor-was') !== '1')) done(); }, 500);   // (the strap clears its mark once joined)
+}, 3500);
+
+// At the start: the trainer from last time (yesterday, last week) is looked for by itself and joined as soon as it is
+// awake, for up to 3 minutes. Only where the browser lets a page list the devices it knows (Chrome: getDevices);
+// elsewhere the start card's button brings up the browser's list.
+if (!resume && SCENERY === null && navigator.bluetooth && navigator.bluetooth.getDevices && lastTrainer()) (async () => {
+  const until = performance.now() + 180000;
+  st.autoJoin = lastTrainer().name || 'your trainer';
+  while (!bike.dev && !bike.busyJoin && performance.now() < until) {
+    for (const dev of await knownTrainers()) { if (bike.dev || bike.busyJoin) break; try { await useTrainer(dev); break; } catch { try { dev.gatt.disconnect(); } catch {} } }
+    if (!bike.dev) await new Promise(r => setTimeout(r, 5000));
+  }
+  st.autoJoin = null;
+})();
 
 // the screen stays on while the ride is open (as a video does): asked again whenever the page comes back into view
 if ('wakeLock' in navigator) {
@@ -3544,11 +3580,16 @@ if ('wakeLock' in navigator) {
   keep(); document.addEventListener('visibilitychange', keep); addEventListener('pointerdown', keep);
 }
 // with the trainer's power coming in the power slider is no use: it goes (and comes back if the trainer is lost)
-setInterval(() => document.body.classList.toggle('has-trainer', !!st.trainer), 1000);
-{ const c = document.createElement('style'); c.textContent = 'body.has-trainer #ctl > #pwl, body.has-trainer #ctl > #pwr, body.has-trainer #ctl > #keys { display: none !important; }'; document.head.append(c); }
+// the slider goes only in a workout (the workout sets the power); with the trainer on a route it is the trainer's ERG power
+let hadTrainer = false;
+setInterval(() => {
+  if (st.trainer !== hadTrainer) { hadTrainer = st.trainer; if (!st.inWorkout) { st.erg = null; $('pwr').value = st.trainer ? 0 : st.target; } }
+  document.body.classList.toggle('has-trainer', !!st.trainer); document.body.classList.toggle('in-workout', !!st.inWorkout); pwLabel();
+}, 500);
+{ const c = document.createElement('style'); c.textContent = 'body.in-workout #ctl > #pwl, body.in-workout #ctl > #pwr, body.in-workout #ctl > #keys, body.has-trainer #ctl > #keys { display: none !important; }'; document.head.append(c); }
 
 /* ---------- the start: standing at the start line until the trainer's power comes in, or a demo ride is chosen ---------- */
-if (!resume && SCENERY === null) {
+{
   const css = document.createElement('style');
   css.textContent = `#startcard { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; width: min(340px, calc(100vw - 32px)); box-sizing: border-box;
       padding: 18px 18px 16px; border-radius: 16px; background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
@@ -3561,6 +3602,8 @@ if (!resume && SCENERY === null) {
     #startcard .wait { font-size: 12.5px; opacity: .8; margin-top: 10px; min-height: 1em; }
     body.clean #startcard { display: none; }`;
   document.head.append(css);
+}
+if (!resume && SCENERY === null) {
   const card = document.createElement('div'); card.id = 'startcard';
   const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
   card.innerHTML = `<h3>${(COURSE_INFO.short || COURSE_INFO.name || 'Ready').replace(/</g, '&lt;')}</h3>
@@ -3575,7 +3618,9 @@ if (!resume && SCENERY === null) {
   $('sc-hr').onclick = () => { if ($('hrbtn')) $('hrbtn').click(); };
   $('sc-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('sc-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); close(); };
   // the trainer's power, the slider or the arrow keys set off as well
+  if (navigator.bluetooth && !navigator.bluetooth.getDevices) $('sc-wait').innerHTML = '<small style="opacity:.75">To have Chrome find your trainer by itself next time: chrome://flags → “Use the new permissions backend for Web Bluetooth” → on.</small>';
   const watch = setInterval(() => {
+    if (!st.trainer && st.autoJoin) $('sc-wait').textContent = `Looking for ${st.autoJoin}… (wake it by pedalling)`;
     if (st.trainer) { $('sc-wait').textContent = 'Trainer connected – pedal to set off.'; $('sc-bt').hidden = true; if (st.power > 5) close(); }
     else if (st.target > 0) close();
   }, 300);
