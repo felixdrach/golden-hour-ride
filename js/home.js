@@ -3,7 +3,7 @@
 // it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
-import { cloud, rideSum, fetchRoute, forgetRoute } from './cloud.js';
+import { cloud, rideSum, fetchRoute, forgetRoute, pushRides } from './cloud.js';
 import { WORKOUTS, expand, allRides, uploadPending, uploadOne } from './training.js';
 import { utmToLl } from './geo.js';
 
@@ -433,6 +433,7 @@ export async function run() {
   }
 
   drawMe(); show('start');
+  pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)
   // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
   if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })
     .then(() => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && !lr.strava && !lr.demo && view === 'start') { lr.demo = false; drawStart(); } } catch {} });

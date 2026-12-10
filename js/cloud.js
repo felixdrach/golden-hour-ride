@@ -2,6 +2,7 @@
 // kept on the server (serve.py, a Postgres database at Neon) as well as in this browser. At the start the newer settings win;
 // rides and routes from your other devices show up on the start screen (a route from elsewhere is built here on first use).
 import * as store from './store.js';
+import { allRides, stravaAccess } from './training.js';
 
 const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
@@ -16,9 +17,10 @@ async function get(url, ms = 3000) {
 const post = (url, obj) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
 
 async function login() {           // this browser is signed in with Strava but has no cookie yet: the server asks Strava who it is
-  let tok = null; try { tok = JSON.parse(localStorage.getItem('golden-hour-ride-strava') || 'null'); } catch {}
-  if (!tok || !tok.access || (tok.expires && tok.expires * 1000 < Date.now() + 60000)) return false;
-  const r = await post('/api/login', { access: tok.access, refresh: tok.refresh }).catch(() => null);
+  const access = await stravaAccess().catch(() => null);           // (renewed first when it has run out)
+  if (!access) return false;
+  let tok = {}; try { tok = JSON.parse(localStorage.getItem('golden-hour-ride-strava') || '{}') || {}; } catch {}
+  const r = await post('/api/login', { access, refresh: tok.refresh }).catch(() => null);
   return !!(r && r.ok);
 }
 
@@ -66,10 +68,10 @@ export function rideSum(r) {
     demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
 }
 
-async function pushRides(st) {
-  if (!cloud.ok || !st.allRides) return;
+export async function pushRides() {
+  if (!cloud.ok) return;
   let sent = {}; try { sent = JSON.parse(localStorage.getItem(SENT) || '{}'); } catch {}
-  const all = (await st.allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).sort((a, b) => a.id < b.id ? 1 : -1);
+  const all = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).sort((a, b) => a.id < b.id ? 1 : -1);
   let n = 0;
   for (const r of all) {
     const sig = r.samples.t.length + (r.strava ? 's' : '');
@@ -114,10 +116,10 @@ export function init({ st }) {
   st.cloud = cloud;
   const retry = setInterval(async () => {              // the Strava token may only just have been refreshed
     if (cloud.ok) { clearInterval(retry); return; }
-    if (st.stravaSignedIn && st.stravaSignedIn() && await pull(8000)) { clearInterval(retry); pushRoutes(); pushRides(st); window.dispatchEvent(new Event('ghr-cloud')); }
+    if (st.stravaSignedIn && st.stravaSignedIn() && await pull(8000)) { clearInterval(retry); pushRoutes(); pushRides(); window.dispatchEvent(new Event('ghr-cloud')); }
   }, 20000);
-  setTimeout(() => { pushRoutes(); pushRides(st); }, 8000);
-  setInterval(() => { pushSettings(); pushRides(st); }, 60000);
+  setTimeout(() => { pushRoutes(); pushRides(); }, 8000);
+  setInterval(() => { pushSettings(); pushRides(); }, 60000);
   addEventListener('pagehide', () => pushSettings(true));
   addEventListener('ghr-route', e => { if (cloud.ok) pushRoute(e.detail.id, e.detail.gone); });
 }
