@@ -203,7 +203,7 @@ export async function run() {
     return `<svg viewBox="0 0 ${w} ${h}"><path d="M0,${h} ${t.el.map((e, i) => `L${(i / n * w).toFixed(1)},${Y(e).toFixed(1)}`).join(' ')} L${w},${h} Z" fill="#ffcf8f" fill-opacity=".3" stroke="#ffcf8f" stroke-width="1.2"/>
       ${at != null ? `<rect x="${(at * w).toFixed(1)}" y="0" width="1.5" height="${h}" fill="#fff"/>` : ''}</svg>`;
   };
-  const routeLine = c => [c.km ? (+c.km).toFixed(1) + ' km' : '', c.climb ? Math.round(c.climb) + ' m up' : ''].filter(Boolean).join(' · ');
+  const routeLine = c => [c.km ? (+c.km).toFixed(1) + ' km' : '', c.climb ? Math.round(c.climb) + ' HM' : ''].filter(Boolean).join(' · ');
 
   /* ---------- workout pictures and numbers ---------- */
   const woSvg = (w, W, H, labels) => {

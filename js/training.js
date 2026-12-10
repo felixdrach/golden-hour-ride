@@ -394,8 +394,8 @@ export async function init(ctx) {
   const [bMinus, bPlus] = bias.querySelectorAll('button');
   bMinus.onclick = e => { e.stopPropagation(); nudge(-0.02); }; bPlus.onclick = e => { e.stopPropagation(); nudge(0.02); };
   { const c = document.createElement('style'); c.textContent = `#wobias { display: none; align-items: center; gap: 8px; } body.in-workout #ctl > #wobias { display: flex; }
-      #wobias button { width: 52px; height: 44px; border-radius: 22px; font: inherit; font-size: 24px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
-      #wobias span { min-width: 76px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
+      #wobias button { width: 42px; height: 40px; border-radius: 20px; font: inherit; font-size: 20px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
+      #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
   const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
@@ -499,7 +499,7 @@ export async function init(ctx) {
       #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
   document.head.append(css2);
   const rb = document.createElement('div'); rb.id = 'rbar';
-  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>M CLIMBED</span></div></div><div class="sm"><b id="rb-t">0:00</b><span id="rb-tl">TIME</span></div></div>
+  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>HM</span></div></div><div class="top sm"><div></div><div class="cd up"><b id="rb-vam">0</b><span>VAM M/H</span></div></div></div>
     <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
     <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div></div>`;
   document.body.append(rb); document.body.classList.add('rbar');
@@ -519,12 +519,23 @@ export async function init(ctx) {
     const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
     $('rb-v').textContent = (st.v * 3.6).toFixed(1);
     $('rb-d').innerHTML = (st.dist / 1000).toFixed(1) + (ctx.real ? ` <i>/ ${(ctx.LEN / 1000).toFixed(1)}</i>` : '');
-    $('rb-t').textContent = clock(n);
     // metres climbed so far: the rises of the ride's own heights, read on 2 m steps so small ups and downs don't add up
     for (; upI < n; upI++) { const a = S.alt[upI]; if (a == null) continue; if (upRef == null) upRef = a; else if (a > upRef + 2) { upSum += a - upRef; upRef = a; } else if (a < upRef - 2) upRef = a; }
     $('rb-up').textContent = Math.round(upSum);
+    // VAM: metres up per hour, over the last 10 seconds (going down counts as 0)
+    { let i0 = n - 11; while (i0 >= 0 && S.alt[i0] == null) i0--;
+      const a1 = n ? S.alt[n - 1] : null, a0 = i0 >= 0 ? S.alt[i0] : null;
+      $('rb-vam').textContent = a1 != null && a0 != null ? Math.round(Math.max(0, (a1 - a0) * 3600 / (n - 1 - i0)) / 10) * 10 : '–'; }
     const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
-    $('rb-tl').textContent = gapTxt ? 'TIME · GHOST ' + gapTxt : 'TIME';
+    // the time ridden stands at the white "now" line, at the foot of the chart (with the ghost's gap); the gradient at its top
+    const nowLabels = (x, secs) => {
+      g.font = '600 12px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5; g.textAlign = 'center';
+      const tt = clock(secs) + (gapTxt ? '  · ghost ' + gapTxt : ''), tw = g.measureText(tt).width;
+      const tx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, x)); g.fillText(tt, tx, H - 6);
+      $('rb-a3').style.visibility = tx - tw / 2 < 60 ? 'hidden' : ''; $('rb-a4').style.visibility = tx + tw / 2 > W - 70 ? 'hidden' : '';
+      g.shadowBlur = 0; g.textAlign = 'left';
+    };
+    const gradeNow = () => { at(Math.max(0, st.s - 10), pose2); const a = pose2.p.y; at(Math.min(ctx.LEN, st.s + 10), pose2); return (pose2.p.y - a) / 20 * 100; };
     const pz = { k: zoneOf(st.power / FTP, PZ) }; pz.c = PZ.c[pz.k];
     const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
     const cad = '';
@@ -563,6 +574,9 @@ export async function init(ctx) {
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
       place(nx);
+      nowLabels(nx, now);
+      { const gr = gradeNow(); g.font = '600 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5;
+        const t = (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %'; g.textAlign = nx > W - 80 ? 'right' : 'left'; g.fillText(t, nx + (nx > W - 80 ? -7 : 7), 34); g.shadowBlur = 0; g.textAlign = 'left'; }
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
@@ -607,6 +621,7 @@ export async function init(ctx) {
     const gr = (el[Math.min(cols, mx + 8)] - el[Math.max(0, mx - 8)]) / (16 * mpx) * 100;
     g.font = '500 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'right'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
     g.fillText((gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %', mx - 8, ey(el[mx]) - 8); g.shadowBlur = 0; g.textAlign = 'left';
+    nowLabels(mx, n);
     $('rb-a1').textContent = `LAST ${back / 1000} KM`; $('rb-a2').textContent = `NEXT ${ahead / 1000} KM ›`;
     $('rb-a3').textContent = ((st.dist - back) / 1000 > 0 ? ((st.dist - back) / 1000).toFixed(1) + ' km' : '');
     $('rb-a4').textContent = ((st.dist + ahead) / 1000).toFixed(1) + ' km';
