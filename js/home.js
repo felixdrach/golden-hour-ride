@@ -4,7 +4,7 @@
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute } from './cloud.js';
-import { WORKOUTS, expand, allRides } from './training.js';
+import { WORKOUTS, expand, allRides, uploadPending, uploadOne } from './training.js';
 import { utmToLl } from './geo.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -64,13 +64,13 @@ export async function run() {
   #home .av { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#8a9bb0,#4b5563); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
   #home .me small { display: block; font-size: 11px; color: #fc6b2c; }
   #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 9px 12px; border-radius: 9px; font-weight: 600; }
-  #home main { max-width: 920px; width: 100%; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
+  #home main { max-width: 920px; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
   #home #h-body { display: flex; flex-direction: column; gap: 16px; }
   #home h1 { font-size: 24px; font-weight: 500; margin: 6px 0 2px; } #home .sub { opacity: .65; margin: 0 0 4px; }
   #home h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #home h3 button, #home .link { all: unset; cursor: pointer; color: #ffcf8f; letter-spacing: 0; font-weight: 500; font-size: 13px; }
   #home .sec { padding: 16px; }
-  #home .b { all: unset; cursor: pointer; font-size: 14px; color: #fff; padding: 10px 16px; border-radius: 11px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); text-align: center; }
+  #home .b { all: unset; white-space: nowrap; cursor: pointer; font-size: 14px; color: #fff; padding: 10px 16px; border-radius: 11px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); text-align: center; }
   #home .b.pri { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
   #home .b.red { border-color: rgba(255,120,100,.5); color: #ffb0a0; }
   #home .back { all: unset; cursor: pointer; color: #ffcf8f; font-size: 14px; }
@@ -80,7 +80,7 @@ export async function run() {
   /* start */
   #home .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   #home .card { padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  #home .card .head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; }
+  #home .card .head { display: flex; flex-wrap: wrap; row-gap: 8px; justify-content: space-between; align-items: center; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; }
   #home .card .name { font-size: 18px; font-weight: 500; } #home .card .info { opacity: .7; font-size: 13px; }
   #home .card svg { display: block; width: 100%; height: auto; }
   #home .with { grid-column: 1 / -1; }
@@ -124,7 +124,8 @@ export async function run() {
   @media (max-width: 900px) {
     #home .app { grid-template-columns: 1fr; padding: 12px 10px 90px; }
     #home nav { display: none; } #home .mtop { display: flex; align-items: center; gap: 10px; }
-    #home .plan, #home .detail { grid-template-columns: 1fr; }
+    #home .plan, #home .detail { grid-template-columns: 1fr; } #home .plan > *, #home .detail > * { min-width: 0; }
+    #home .facts { grid-template-columns: 1fr 1fr !important; }
     #home .hide-s { display: none; }
     #home .startbar { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 1; background: #221b15; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
     #home .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
@@ -225,7 +226,16 @@ export async function run() {
   /* ---------- START: what you are about to ride, and the one Start button ---------- */
   function drawStart() {
     const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
-    body().innerHTML = `<div><h1>Your next ride</h1></div>
+    let lr = null; try { lr = JSON.parse(ls(K('lastride')) || 'null'); } catch {}
+    if (lr && Date.now() - lr.at > 12 * 3600e3) lr = null;
+    body().innerHTML = `${lr ? `<div class="glass sec lastride"><h3>RIDE FINISHED <button id="lr-x" title="Hide">✕</button></h3>
+        <div class="facts" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">
+          <div class="fact"><b>${clock(lr.secs)} h</b><span>${esc(lr.name || lr.course)}</span></div><div class="fact"><b>${lr.km.toFixed(1)} km</b><span>distance</span></div>
+          <div class="fact"><b>${Math.round(lr.up)} HM</b><span>climbing</span></div><div class="fact"><b>${Math.round(lr.pw)} W</b><span>average power</span></div>
+          ${lr.hr ? `<div class="fact"><b>♥ ${Math.round(lr.hr)}</b><span>average heart rate</span></div>` : ''}
+          <div class="fact"><b style="color:${lr.strava ? '#fc4c02' : '#fff'}">${lr.strava ? '✓ Strava' : lr.demo ? 'demo' : strava ? 'uploading…' : '–'}</b><span>${lr.strava ? 'uploaded' : lr.demo ? 'not sent to Strava' : strava ? 'to Strava' : 'not on Strava yet'}</span></div></div>
+        ${!lr.strava && !lr.demo && !strava ? '<p class="note" style="margin-top:8px">Sign in with Strava and it goes up by itself (rides of the last 14 days on the trainer). <button class="svb" id="lr-sv">Sign in with Strava</button></p>' : ''}</div>` : ''}
+      <div><h1>Your next ride</h1></div>
       <div class="plan">
         <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
@@ -243,7 +253,7 @@ export async function run() {
           <div class="row"><span>Heart rate / cadence</span><div id="s-hr" class="dev"></div></div></div>
         </div>
       </div>
-      <div class="glass startbar"><span class="info">${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button></div>
+      <div class="glass startbar"><span class="info">${strava ? '' : '<button class="link" id="s-sv">Not on Strava: sign in</button> · '}${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button></div>
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
     thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 200, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
     wireSeg('s-ms', drawStart);
@@ -252,6 +262,9 @@ export async function run() {
     for (const b of $('s-mode').querySelectorAll('button')) b.onclick = () => { sel.mode = b.dataset.m; keep(); drawStart(); };
     if ($('s-demow')) $('s-demow').onchange = e => { ls(K('demo-w'), Math.max(50, Math.min(600, +e.target.value || 180))); drawStart(); };
     deviceRow('trainer', $('s-trainer')); deviceRow('hr', $('s-hr'));
+    if ($('lr-x')) $('lr-x').onclick = () => { ls(K('lastride'), null); drawStart(); };
+    if ($('lr-sv')) $('lr-sv').onclick = signIn;
+    if ($('s-sv')) $('s-sv').onclick = signIn;
     $('s-go').onclick = () => {
       if (planner) planner.togglePlanner({});
       const W = Math.max(50, Math.min(600, +(ls(K('demo-w')) || 180)));
@@ -374,8 +387,16 @@ export async function run() {
     if (weekOnly) list = list.slice(0, n);
     const rows = list.slice(0, n).map(x => `<tr><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
       <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
-      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? '' : '<span style="opacity:.6;color:#fff;font-weight:400">☁</span>'}</td></tr>`).join('');
-    if (box.isConnected) box.innerHTML = sum + (rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>');
+      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? `<button class="pill" data-up="${esc(x.id)}">↑ to Strava</button>` : '<span style="opacity:.6;color:#fff;font-weight:400">☁ other device</span>'}</td></tr>`).join('');
+    if (!box.isConnected) return;
+    box.innerHTML = sum + (rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>');
+    for (const b of box.querySelectorAll('[data-up]')) b.onclick = async () => {        // not signed in: sign in first (it is kept)
+      if (!strava) { signIn(); return; }
+      b.disabled = true; b.textContent = 'uploading…';
+      const ok = await uploadOne(b.dataset.up);
+      if (ok) { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === b.dataset.up) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} b.outerHTML = '✓ Strava'; }
+      else { b.disabled = false; b.textContent = 'failed: try again'; }
+    };
   }
   function drawRides() {
     body().innerHTML = `<div><h1>Rides</h1><p class="sub">From all your devices. Rides on the trainer go to Strava by themselves.</p></div><div class="glass sec" id="rd"></div>`;
@@ -412,6 +433,9 @@ export async function run() {
   }
 
   drawMe(); show('start');
+  // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
+  if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })
+    .then(() => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && !lr.strava && !lr.demo && view === 'start') { lr.demo = false; drawStart(); } } catch {} });
   addEventListener('ghr-cloud', () => { drawMe(); if (view === 'start' || view === 'rides') show(view, arg); });
   return done;
 }

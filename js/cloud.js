@@ -18,7 +18,7 @@ const post = (url, obj) => fetch(url, { method: 'POST', credentials: 'same-origi
 async function login() {           // this browser is signed in with Strava but has no cookie yet: the server asks Strava who it is
   let tok = null; try { tok = JSON.parse(localStorage.getItem('golden-hour-ride-strava') || 'null'); } catch {}
   if (!tok || !tok.access || (tok.expires && tok.expires * 1000 < Date.now() + 60000)) return false;
-  const r = await post('/api/login', { access: tok.access }).catch(() => null);
+  const r = await post('/api/login', { access: tok.access, refresh: tok.refresh }).catch(() => null);
   return !!(r && r.ok);
 }
 
@@ -31,6 +31,9 @@ export async function pull(ms = 3000) {
   const j = await r.json().catch(() => null); if (!j) return false;
   Object.assign(cloud, { ok: true, user: { id: j.id, name: j.name }, rides: j.rides || [], routes: (j.routes || []).filter(x => !x.gone) });
   cloud.gone = new Set((j.routes || []).filter(x => x.gone).map(x => x.id));
+  // signed in with Strava once (on any device): this browser gets the sign-in back, a fresh access token follows on first use
+  try { if (j.strava && j.strava.refresh && !localStorage.getItem('golden-hour-ride-strava'))
+    localStorage.setItem('golden-hour-ride-strava', JSON.stringify({ access: '', expires: 0, refresh: j.strava.refresh, name: j.strava.name || j.name || '' })); } catch {}
   const s = j.settings;
   try {
     if (s && s.data && s.at > +(localStorage.getItem(AT) || 0)) {

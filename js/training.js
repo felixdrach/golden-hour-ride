@@ -148,7 +148,60 @@ const WORKOUTS = [
 // "ou": a minute just over threshold, two just under, three times over
 const expand = w => w.steps.flatMap(([m, f]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f]]);
 
-export { WORKOUTS, expand, allRides };   // (the start screen shows the workouts and rides before the ride is up)
+export { WORKOUTS, expand, allRides };
+
+/* ---------- Strava, without the ride: send one ride, and every finished ride not up yet (the start screen uses this) ---------- */
+const STRAVA_KEY = 'golden-hour-ride-strava';
+export async function stravaAccess() {                 // a fresh access token from the one kept in this browser, or null
+  let tok = null; try { tok = JSON.parse(localStorage.getItem(STRAVA_KEY) || 'null'); } catch {}
+  if (!tok || !tok.refresh) return null;
+  if (tok.access && tok.expires * 1000 > Date.now() + 120000) return tok.access;
+  const r = await fetch('/strava/refresh', { method: 'POST', credentials: 'same-origin', body: JSON.stringify({ refresh: tok.refresh }) }).catch(() => null);
+  if (!r || !r.ok) { if (r && r.status === 401) localStorage.removeItem(STRAVA_KEY); return null; }
+  const t = await r.json(); tok = { ...t, name: t.name || tok.name }; localStorage.setItem(STRAVA_KEY, JSON.stringify(tok)); return tok.access;
+}
+// the ride as a .fit file to Strava; its activity id when Strava has it (also when it was there already), else null
+export async function sendRide(rec, tk) {
+  const day = new Date(rec.samples.t[0]), hour = day.getHours();
+  const when = hour < 11 ? 'Morning' : hour < 14 ? 'Lunch' : hour < 18 ? 'Afternoon' : 'Evening';
+  const q = new URLSearchParams({ name: `${when} ride: ${rec.name || rec.course} (Golden Hour Ride)`, external_id: 'ghr-' + rec.id.replace(/[^\dT]/g, '') });
+  const r = await fetch('/strava/upload?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/octet-stream' }, body: buildFit(rec) }).catch(() => null);
+  if (!r) return null;
+  let j = {}; try { j = await r.json(); } catch {}
+  const dup = e => e && /duplicate/i.test(e) ? +((e.match(/activity[^\d]*(\d+)/i) || [])[1] || 0) : null;
+  if (!r.ok && !j.id) return dup(j.error || JSON.stringify(j.errors || ''));
+  for (let k = 0; k < 12; k++) {                         // Strava works on the file for a few seconds
+    if (j.activity_id) return j.activity_id;
+    const d = dup(j.error); if (d !== null) return d;
+    if (j.error) return null;
+    await new Promise(ok => setTimeout(ok, 3000));
+    const p = await fetch('/strava/upload/' + j.id, { headers: { Authorization: 'Bearer ' + tk } }).catch(() => null);
+    if (p && p.ok) j = await p.json();
+  }
+  return null;
+}
+// only rides really ridden go up by themselves: at least 80 % of the time with the power from the trainer
+export const pedalled = rec => { const tr = rec.samples.tr; return !!tr && tr.length >= rec.samples.t.length * 0.9 && tr.reduce((a, v) => a + v, 0) >= tr.length * 0.8; };
+export const rideOver = rec => pedalled(rec) && rec.samples.t.length >= 300 && (rec.finished || Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3) && Date.now() - rec.samples.t[0] < 14 * 864e5;
+// one ride by hand (also a demo ride): true when it is on Strava
+export async function uploadOne(id) {
+  const rec = await getRide(id).catch(() => null); if (!rec || rec.samples.t.length < 2) return false;
+  if (rec.strava) return true;
+  const tk = await stravaAccess(); if (!tk) return false;
+  const act = await sendRide(rec, tk); if (act == null) return false;
+  rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); return true;
+}
+export async function uploadPending(onEach = () => {}) {
+  if (localStorage.getItem('golden-hour-ride-strava-auto') === '0') return 0;
+  const tk = await stravaAccess(); if (!tk) return 0;
+  let n = 0;
+  for (const rec of (await allRides().catch(() => [])).filter(r => !r.strava && rideOver(r))) {
+    const act = await sendRide(rec, tk);
+    if (act == null) continue;
+    rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); n++; onEach(rec);
+  }
+  return n;
+}   // (the start screen shows the workouts and rides before the ride is up)
 export async function init(ctx) {
   const { st, at, mkPose, scene, LANE, real, COURSE_INFO, $ } = ctx;
   const hud = $('hud'), ctl = $('ctl'), course = COURSE_INFO.id;
@@ -305,29 +358,10 @@ export async function init(ctx) {
   };
   const upload = async rec => {
     const tk = await token(); if (!tk) return false;
-    const day = new Date(rec.samples.t[0]), hour = day.getHours();
-    const when = hour < 11 ? 'Morning' : hour < 14 ? 'Lunch' : hour < 18 ? 'Afternoon' : 'Evening';
-    const q = new URLSearchParams({ name: `${when} ride: ${rec.name || rec.course} (Golden Hour Ride)`, external_id: 'ghr-' + rec.id.replace(/[^\dT]/g, '') });
-    const r = await fetch('/strava/upload?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/octet-stream' }, body: buildFit(rec) }).catch(() => null);
-    if (!r) return false;
-    let j = {}; try { j = await r.json(); } catch {}
-    const finish = async act => { rec.strava = { activity: act, at: Date.now() }; sv.done.set(rec.id, act); if (rec !== ride) await putRide(rec).catch(() => {}); else dirty = true; return true; };
-    const dup = e => e && /duplicate/i.test(e) ? +((e.match(/activity[^\d]*(\d+)/i) || [])[1] || 0) : null;
-    if (!r.ok && !j.id) { const d = dup(j.error || JSON.stringify(j.errors || '')); return d !== null ? finish(d) : false; }
-    for (let k = 0; k < 12; k++) {                         // Strava works on the file for a few seconds
-      if (j.activity_id) return finish(j.activity_id);
-      const d = dup(j.error); if (d !== null) return finish(d);
-      if (j.error) return false;
-      await new Promise(ok => setTimeout(ok, 3000));
-      const p = await fetch('/strava/upload/' + j.id, { headers: { Authorization: 'Bearer ' + tk } }).catch(() => null);
-      if (p && p.ok) j = await p.json();
-    }
-    return false;
+    const act = await sendRide(rec, tk); if (act == null) return false;
+    rec.strava = { activity: act, at: Date.now() }; sv.done.set(rec.id, act); if (rec !== ride) await putRide(rec).catch(() => {}); else dirty = true; return true;
   };
-  // only rides really ridden go up by themselves: at least 80 % of the time with the power from the trainer (a demo ride
-  // on the slider stays here; it can still be sent by hand from the ride log)
-  const pedalled = rec => { const tr = rec.samples.tr; return !!tr && tr.length >= rec.samples.t.length * 0.9 && tr.reduce((a, v) => a + v, 0) >= tr.length * 0.8; };
-  const over = rec => pedalled(rec) && rec.samples.t.length >= 300 && (rec.finished || Date.now() - rec.samples.t[rec.samples.t.length - 1] > 10 * 60e3) && Date.now() - rec.samples.t[0] < 14 * 864e5;
+  const over = rideOver;
   const sweep = async () => {                              // any finished ride not up yet goes up
     if (!sv.tok || !auto || sv.busy) return;
     sv.busy = true;
@@ -377,25 +411,54 @@ export async function init(ctx) {
   /* ----- finishing a ride: saved, sent to Strava, and a new ride starts where you are (ride on, or stop) ----- */
   const finBtn = button('finbtn', 'Finish ride', 'End this ride here: it is saved and goes to Strava; riding on starts a new one');
   const finCard = document.createElement('div'); finCard.id = 'fincard'; finCard.hidden = true; document.body.append(finCard);
-  finBtn.addEventListener('click', async () => {
+  // Finishing a ride: it is saved and marked finished, goes to Strava (a trainer ride), and a new recording starts here.
+  // From the pause card it then goes back to the start screen, which shows the ride just finished.
+  const LASTRIDE_KEY = 'golden-hour-ride-lastride';
+  const finishRide = async toHome => {
     const S = ride.samples, n = S.t.length;
     if (n < 30) { finBtn.textContent = 'Nothing to finish yet'; setTimeout(() => finBtn.textContent = 'Finish ride', 3000); return; }
     if (wo.plan) stop();
-    const done = ride, km = ((S.d[n - 1] - S.d[0]) / 1000).toFixed(1), mins = Math.round(n / 60);
+    pauseCard.hidden = true;
+    const done = ride, km = (S.d[n - 1] - S.d[0]) / 1000, mins = Math.round(n / 60);
+    const hrs = S.hr.filter(v => v != null), sum = { id: done.id, course, name: COURSE_INFO.name, secs: n, km, up: upSum, pw: S.p.reduce((a, v) => a + (v || 0), 0) / n,
+      hr: hrs.length ? hrs.reduce((a, v) => a + v, 0) / hrs.length : null, demo: !pedalled(done), at: Date.now() };
     done.finished = true; dirty = true; await save();
-    // a new ride from here: the same course and spot, a fresh recording
     ride = { id: new Date().toISOString(), course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
     if (st.logRide) { st.logRide.t = ride.id; st.logRide.s = 0; }
     upI = 0; upRef = null; upSum = 0; st.dist = 0; lastDist = 0;
     const toStrava = sv.tok && pedalled(done);
-    finCard.innerHTML = `<h3>Ride finished</h3><p>${km} km · ${mins} min${toStrava ? ' · going to Strava…' : sv.tok ? ' · a demo ride: not sent to Strava (Ride → Strava → Upload now does it)' : ''}</p>
-      <button class="go" id="fin-on">Ride on</button>`;
+    finCard.innerHTML = `<h3>Ride finished</h3><p>${km.toFixed(1)} km · ${mins} min${toStrava ? ' · going to Strava…' : !sv.tok ? ' · not signed in to Strava' : ' · a demo ride: not sent to Strava'}</p>
+      ${toHome ? '' : '<button class="go" id="fin-on">Ride on</button>'}`;
     finCard.hidden = false;
-    $('fin-on').onclick = () => { finCard.hidden = true; };
-    setTimeout(() => { finCard.hidden = true; }, 15000);
-    if (toStrava) { sv.busy = false; await sweep(); const ok = sv.done.has(done.id); const p = finCard.querySelector('p'); if (p) p.textContent = `${km} km · ${mins} min · ${ok ? 'on Strava ✓' : 'Strava did not take it yet: tried again later'}`; }
-  });
-  { const c = document.createElement('style'); c.textContent = `#fincard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(320px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 16px;
+    if (!toHome) { $('fin-on').onclick = () => { finCard.hidden = true; }; setTimeout(() => { finCard.hidden = true; }, 15000); }
+    let ok = false;
+    if (toStrava) { sv.busy = false; await sweep(); ok = sv.done.has(done.id); const p = finCard.querySelector('p'); if (p) p.textContent = `${km.toFixed(1)} km · ${mins} min · ${ok ? 'on Strava ✓' : 'Strava did not take it yet: tried again later'}`; }
+    sum.strava = ok;
+    try { localStorage.setItem(LASTRIDE_KEY, JSON.stringify(sum)); } catch {}
+    if (toHome) { if (st.flush) await st.flush().catch(() => {}); setTimeout(() => { location.href = '?home'; }, ok || !toStrava ? 1200 : 2500); }
+  };
+  finBtn.addEventListener('click', () => finishRide(false));
+  // standing still for a while: offer to finish (the start screen then shows the ride); riding on simply hides it again
+  const pauseCard = document.createElement('div'); pauseCard.id = 'pausecard'; pauseCard.hidden = true;
+  pauseCard.innerHTML = '<h3>Paused</h3><p id="pc-sum"></p><button class="go" id="pc-fin">Finish ride</button><button id="pc-on">Ride on</button>';
+  document.body.append(pauseCard);
+  let still = 0, pauseOff = false;
+  $('pc-fin').onclick = () => finishRide(true);
+  $('pc-on').onclick = () => { pauseCard.hidden = true; pauseOff = true; };
+  setInterval(() => {
+    const n = ride.samples.t.length;
+    if (st.v > 0.5 || st.power > 10) { still = 0; pauseOff = false; pauseCard.hidden = true; return; }
+    if (st.hold || n < 60 || !finCard.hidden || pauseOff || document.body.classList.contains('home')) return;
+    if (++still >= 6 && pauseCard.hidden) {
+      const S = ride.samples, km = (S.d[n - 1] - S.d[0]) / 1000;
+      $('pc-sum').textContent = `${km.toFixed(1)} km · ${Math.round(n / 60)} min · ${Math.round(upSum)} HM${wo.plan ? ' · ' + wo.name : ''}${sv.tok ? '' : ' · not signed in to Strava'}`;
+      pauseCard.hidden = false;
+    }
+  }, 1000);
+  { const c = document.createElement('style'); c.textContent = `#pausecard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(300px, calc(100vw - 32px)); box-sizing: border-box; padding: 16px; border-radius: 16px; background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.2); color: #fff; text-align: center; backdrop-filter: blur(8px); }
+    #pausecard[hidden] { display: none; } #pausecard h3 { margin: 0 0 4px; font-weight: 500; } #pausecard p { margin: 0 0 12px; font-size: 13px; opacity: .8; }
+    #pausecard button { width: 100%; font: inherit; font-size: 15px; padding: 11px; border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: none; color: #fff; cursor: pointer; margin-top: 6px; } #pausecard button.go { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
+    #fincard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(320px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 16px;
       background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
     #fincard h3 { margin: 0 0 4px; font-weight: 500; } #fincard p { margin: 0 0 12px; font-size: 13px; opacity: .8; }
     #fincard button { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }`; document.head.append(c); }

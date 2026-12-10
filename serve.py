@@ -39,6 +39,7 @@ def sql(query, params=()):
         for q in ('create table if not exists users (id bigint primary key, name text, created timestamptz default now(), seen timestamptz default now())',
                   'create table if not exists settings (uid bigint primary key, data jsonb not null, at bigint not null)',
                   'create table if not exists rides (uid bigint not null, id text not null, data jsonb not null, at bigint not null, primary key (uid, id))',
+                  'alter table users add column if not exists strava jsonb',
                   'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))'):
             sql(q)
     body = json.dumps({'query': query, 'params': [p if p is None or isinstance(p, (int, float, str, bool)) else json.dumps(p) for p in params]}).encode()
@@ -121,6 +122,12 @@ class Handler(SimpleHTTPRequestHandler):
         secure = '; Secure' if self._base().startswith('https') else ''
         return f'ghr={signed(uid) if uid else ""}; Path=/; Max-Age={31536000 if uid else 0}; HttpOnly; SameSite=Lax{secure}'
 
+    def _keep_strava(self, uid, tok):
+        # the Strava sign-in kept with you (only the refresh token and name), so it comes back on any of your devices
+        if DB and uid and tok and tok.get('refresh'):
+            try: sql('update users set strava = $2::jsonb where id = $1', (uid, {'refresh': tok['refresh'], 'name': tok.get('name', '')}))
+            except Exception as e: print('database:', e)
+
     def _met(self, uid, name):
         if DB:
             try: sql('insert into users (id, name) values ($1, $2) on conflict (id) do update set name = coalesce(nullif($2, \'\'), users.name), seen = now()', (uid, name or ''))
@@ -136,6 +143,9 @@ class Handler(SimpleHTTPRequestHandler):
             if code != 200 or not a.get('id'): return self._json(401, {'error': 'Strava did not know that token'})
             name = ' '.join(x for x in (a.get('firstname'), a.get('lastname')) if x)
             self._met(a['id'], name)
+            try: rt = json.loads(body).get('refresh')
+            except ValueError: rt = None
+            if rt: self._keep_strava(a['id'], {'refresh': rt, 'name': name})
             data = json.dumps({'id': a['id'], 'name': name, 'db': bool(DB)}).encode()
             self.send_response(200); self.send_header('Set-Cookie', self._cookie(a['id'])); self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
@@ -154,8 +164,9 @@ class Handler(SimpleHTTPRequestHandler):
                 st = sql('select data, at from settings where uid = $1', (uid,))
                 rides = sql('select data from rides where uid = $1 order by id desc limit 300', (uid,))
                 routes = sql('select id, meta, at, gone from routes where uid = $1', (uid,))
-                name = sql('select name from users where id = $1', (uid,))
-                return self._json(200, {'id': uid, 'name': name[0]['name'] if name else '', 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
+                name = sql('select name, strava from users where id = $1', (uid,))
+                sv = J(name[0]['strava']) if name else None
+                return self._json(200, {'id': uid, 'name': name[0]['name'] if name else '', 'strava': sv if isinstance(sv, dict) else None, 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
                                         'rides': [J(r['data']) for r in rides], 'routes': [{'id': r['id'], 'meta': J(r['meta']), 'at': int(r['at']), 'gone': r['gone'] in (True, 't', 'true')} for r in routes]})
             if len(body) > 1_500_000: return self._json(413, {'error': 'too big'})
             j = json.loads(body or b'{}')
@@ -192,7 +203,7 @@ class Handler(SimpleHTTPRequestHandler):
             back = (q.get('state') or ['/'])[0]
             if not back.startswith('/'): back = '/'
             tok = self._strava_token({'code': (q.get('code') or [''])[0], 'grant_type': 'authorization_code'}) if 'code' in q and 'activity:write' in (q.get('scope') or [''])[0] else None
-            if tok and tok.get('athlete'): self._met(tok['athlete'], tok['name'])
+            if tok and tok.get('athlete'): self._met(tok['athlete'], tok['name']); self._keep_strava(tok['athlete'], tok)
             page = ('<!doctype html><meta charset="utf-8"><title>Strava</title><script>'
                     + (f"localStorage.setItem('golden-hour-ride-strava', JSON.stringify({json.dumps(tok).replace('<', '\\u003c')}));" if tok else "sessionStorage.setItem('golden-hour-ride-strava-failed', '1');")
                     + f"location.replace({json.dumps(back)});</script>")
@@ -213,6 +224,7 @@ class Handler(SimpleHTTPRequestHandler):
             try: rt = json.loads(body).get('refresh', '')
             except ValueError: rt = ''
             tok = self._strava_token({'refresh_token': rt, 'grant_type': 'refresh_token'})
+            if tok and self._uid(): self._keep_strava(self._uid(), {**tok, 'name': tok.get('name') or (json.loads(body or b'{}').get('name') if body else '')})
             return self._json(200, tok) if tok else self._json(401, {'error': 'refresh failed'})
         if path == '/strava/upload':                         # the ride as a .fit file in the body
             if len(body) > 20_000_000: return self._json(413, {'error': 'too big'})
