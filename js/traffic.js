@@ -157,7 +157,7 @@ export function init(ctx) {
   const btn = document.createElement('button'); btn.id = 'trafficbtn';
   btn.title = 'A few cars coming the other way';
   ctx.$('clean').before(btn);
-  let on = localStorage.getItem(KEY) !== 'off';
+  let on = localStorage.getItem(KEY) === 'on';               // off unless switched on
   const group = new THREE.Group(); scene.add(group);
   const label = () => { btn.textContent = 'Traffic: ' + (on ? 'on' : 'off'); btn.classList.toggle('on', on); group.visible = on; };
   btn.onclick = () => { on = !on; localStorage.setItem(KEY, on ? 'on' : 'off'); label(); };
