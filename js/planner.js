@@ -63,7 +63,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
   $('pl-close').onclick = () => togglePlanner({});
   const esc = e => { if (e.key === 'Escape') { removeEventListener('keydown', esc); if (panel) togglePlanner({}); } };
   addEventListener('keydown', esc);                                     // Esc closes it too
-  $('pl-loop').checked = true;                                          // a round trip unless you untick it
+  $('pl-loop').checked = false;                                         // one way unless you tick round trip
   const how0 = last.how || 'bike'; panel.querySelectorAll('input[name=pl-how]').forEach(r => { r.checked = r.value === how0; });
   const how = () => (panel.querySelector('input[name=pl-how]:checked') || {}).value || 'bike';
   const places = $('pl-places');
