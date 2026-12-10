@@ -398,7 +398,7 @@ export async function init(ctx) {
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -489,7 +489,7 @@ export async function init(ctx) {
     #rbar .zb { display: flex; gap: 3px; height: 16px; align-items: flex-end; position: relative; margin-top: 2px; min-width: 112px; }
     #rbar .zb s { flex: 1; height: 3px; border-radius: 2px; opacity: .45; text-decoration: none; } #rbar .zb s.on { height: 5px; opacity: 1; margin-bottom: -1px; }
     #rbar .zb u { position: absolute; top: 1px; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid #fff; transform: translateX(-4px); }
-    #rbar .ax { position: absolute; font-size: 9.5px; letter-spacing: .12em; opacity: .8; pointer-events: none; }
+    #rbar .ax { position: absolute; font-size: 9.5px; letter-spacing: .12em; opacity: .8; pointer-events: none; } #rbar #rb-a4 { text-align: right; line-height: 1.5; }
     #rbar.fold .ch { height: auto; background: none; backdrop-filter: none; overflow: visible; } #rbar.fold canvas, #rbar.fold .ax { display: none; }
     #rbar.fold .pls { position: static; flex-direction: row; align-self: flex-end; }
     body.rbar #hud, body.rbar #wo { display: none !important; } body.rbar #refine { bottom: 176px; } #rbar .ch { min-height: 0; } #rbar:not(.fold) .ch { height: 162px; } body.rbar.rbfold #refine { bottom: 100px; }
@@ -499,7 +499,7 @@ export async function init(ctx) {
       #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
   document.head.append(css2);
   const rb = document.createElement('div'); rb.id = 'rbar';
-  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>HM</span></div></div><div class="top sm"><div></div><div class="cd up"><b id="rb-vam">0</b><span>VAM M/H</span></div></div></div>
+  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>HM</span></div></div><div class="top sm"><div><b id="rb-avg">0.0</b><span>Ø KM/H</span></div><div class="cd up"><b id="rb-vam">0</b><span>VAM M/H</span></div></div></div>
     <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
     <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div></div>`;
   document.body.append(rb); document.body.classList.add('rbar');
@@ -522,12 +522,21 @@ export async function init(ctx) {
     // metres climbed so far: the rises of the ride's own heights, read on 2 m steps so small ups and downs don't add up
     for (; upI < n; upI++) { const a = S.alt[upI]; if (a == null) continue; if (upRef == null) upRef = a; else if (a > upRef + 2) { upSum += a - upRef; upRef = a; } else if (a < upRef - 2) upRef = a; }
     $('rb-up').textContent = Math.round(upSum);
+    $('rb-avg').textContent = n > 5 ? ((S.d[n - 1] - S.d[0]) / n * 3.6).toFixed(1) : '–';     // average over the time ridden
     // VAM: metres up per hour, over the last 10 seconds (going down counts as 0)
     { let i0 = n - 11; while (i0 >= 0 && S.alt[i0] == null) i0--;
       const a1 = n ? S.alt[n - 1] : null, a0 = i0 >= 0 ? S.alt[i0] : null;
       $('rb-vam').textContent = a1 != null && a0 != null ? Math.round(Math.max(0, (a1 - a0) * 3600 / (n - 1 - i0)) / 10) * 10 : '–'; }
     const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
     // the time ridden stands at the white "now" line, at the foot of the chart (with the ghost's gap); the gradient at its top
+    const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const sideLabels = (x, left, right) => {           // either side of the white line, at the foot of the chart
+      g.font = '600 12px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5;
+      const lw = g.measureText(left).width, rw = g.measureText(right).width, lx = Math.max(lw + 6, Math.min(W - rw - 12, x));
+      g.textAlign = 'right'; g.fillText(left, lx - 6, H - 6); g.textAlign = 'left'; g.fillText(right, lx + 6, H - 6);
+      $('rb-a3').style.visibility = lx - lw - 6 < 70 ? 'hidden' : ''; $('rb-a4').style.visibility = lx + rw + 6 > W - 90 ? 'hidden' : '';
+      g.shadowBlur = 0;
+    };
     const nowLabels = (x, secs) => {
       g.font = '600 12px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5; g.textAlign = 'center';
       const tt = clock(secs) + (gapTxt ? '  · ghost ' + gapTxt : ''), tw = g.measureText(tt).width;
@@ -550,6 +559,9 @@ export async function init(ctx) {
     const narrow = W < 500, mx = Math.round(W * (narrow ? 0.5 : 0.62));
     const pTop = 22, pBot = H * 0.42, hTop = H * 0.4, hBot = H * 0.72;
     const pMax = Math.max(400, FTP * 1.6), py = p => pBot - Math.max(0, Math.min(1, p / pMax)) * (pBot - pTop);
+    // cadence, 50 to 130 rpm over the power's band, light blue like its number
+    const cyy = c => pBot - Math.max(0, Math.min(1, (c - 50) / 80)) * (pBot - pTop) * 0.85;
+    const cadLine = (xs, cs) => { if (cs.some(c => c)) { g.globalAlpha = 0.85; line(xs, cs.map(c => c ? cyy(c) : null), '#9fd3ff', 1.3); g.globalAlpha = 1; } };
     const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
       for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
@@ -565,23 +577,25 @@ export async function init(ctx) {
       for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; const fb = f * (wo.bias || 1); g.fillStyle = PZ.c[zoneOf(fb, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(fb), Math.max(1, X(d) - 2), H - 6 - by(fb), 3); g.fill(); t += d; }
       g.globalAlpha = 1;
       // each second ridden at its own time in the workout (it survives a reload; an earlier workout ends where its time ran back)
-      const WT = S.wt || [], xs = [], ps = [], hs = [];
+      const WT = S.wt || [], xs = [], ps = [], hs = [], cs = [];
       let i1 = n - 1; while (i1 >= 0 && WT[i1] == null) i1--;
       let i0 = i1; while (i0 > 0 && WT[i0 - 1] != null && WT[i0 - 1] <= WT[i0]) i0--;
-      for (let i = i0; i >= 0 && i <= i1; i++) { xs.push(X(Math.min(now, WT[i]))); ps.push(S.p[i]); hs.push(S.hr[i]); }
+      for (let i = i0; i >= 0 && i <= i1; i++) { xs.push(X(Math.min(now, WT[i]))); ps.push(S.p[i]); hs.push(S.hr[i]); cs.push(S.cad ? S.cad[i] : null); }
+      cadLine(xs, smoothArr(cs, 2));
       const sp = smoothArr(ps, 2), wy = p => by(p / FTP);
       line(xs, sp.map(v => v == null ? null : wy(v)), 'rgba(255,255,255,.95)', 1.8);
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
       place(nx);
-      nowLabels(nx, now);
+      sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), hhmm(Date.now()));
       { const gr = gradeNow(); g.font = '600 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5;
         const t = (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %'; g.textAlign = nx > W - 80 ? 'right' : 'left'; g.fillText(t, nx + (nx > W - 80 ? -7 : 7), 34); g.shadowBlur = 0; g.textAlign = 'left'; }
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
       $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} AT ${Math.round(FTP * nxt[1] * (wo.bias || 1) / 5) * 5} W ›` : 'LAST STEP';
-      $('rb-a3').textContent = '0:00'; $('rb-a4').textContent = clock(total);
+      const at0 = wo.at0 || Date.now() - wo.t * 1000;
+      $('rb-a3').textContent = hhmm(at0); $('rb-a4').innerHTML = `${clock(total)}<br>${hhmm(Date.now() + (total - wo.t) * 1000)}`;
       return;
     }
     // riding the course: 3 km behind, 2 km ahead
@@ -595,12 +609,12 @@ export async function init(ctx) {
     hi = Math.max(hi, lo + 30);
     const ey = e => H - 4 - (e - lo) / (hi - lo) * (H * 0.46);
     // power by column, for the colour of the ground ridden
-    const pc = new Array(cols + 1).fill(null), hc = new Array(cols + 1).fill(null), pn = new Array(cols + 1).fill(0), hn = new Array(cols + 1).fill(0);
+    const pc = new Array(cols + 1).fill(null), hc = new Array(cols + 1).fill(null), pn = new Array(cols + 1).fill(0), hn = new Array(cols + 1).fill(0), cc = new Array(cols + 1).fill(null), cn = new Array(cols + 1).fill(0);
     for (let i = n - 1; i >= 0; i--) {
       const c = Math.round(mx + (S.d[i] - st.dist) / mpx); if (c < 0) break; if (c > cols) continue;
-      pc[c] = (pc[c] || 0) + S.p[i]; pn[c]++; if (S.hr[i] != null) { hc[c] = (hc[c] || 0) + S.hr[i]; hn[c]++; }
+      pc[c] = (pc[c] || 0) + S.p[i]; pn[c]++; if (S.hr[i] != null) { hc[c] = (hc[c] || 0) + S.hr[i]; hn[c]++; } if (S.cad && S.cad[i]) { cc[c] = (cc[c] || 0) + S.cad[i]; cn[c]++; }
     }
-    for (let c = 0; c <= cols; c++) { if (pn[c]) pc[c] /= pn[c]; if (hn[c]) hc[c] /= hn[c]; }
+    for (let c = 0; c <= cols; c++) { if (pn[c]) pc[c] /= pn[c]; if (hn[c]) hc[c] /= hn[c]; if (cn[c]) cc[c] /= cn[c]; }
     let lastP = null;
     for (let c = 0; c < cols; c++) {
       let col, a;
@@ -610,8 +624,9 @@ export async function init(ctx) {
     }
     g.globalAlpha = 1;
     g.setLineDash([3, 5]); g.strokeStyle = 'rgba(255,207,143,.4)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, py(FTP)); g.lineTo(mx, py(FTP)); g.stroke(); g.setLineDash([]);
-    const xs = [], ps = [], hs = [];
-    for (let c = 0; c <= Math.min(cols, mx); c++) if (pc[c] != null) { xs.push(c); ps.push(pc[c]); hs.push(hc[c]); }
+    const xs = [], ps = [], hs = [], cs = [];
+    for (let c = 0; c <= Math.min(cols, mx); c++) if (pc[c] != null) { xs.push(c); ps.push(pc[c]); hs.push(hc[c]); cs.push(cc[c]); }
+    cadLine(xs, smoothArr(cs, 2));
     const sp = smoothArr(ps, 2), sh = smoothArr(hs, 2);
     line(xs, sp.map(v => v == null ? null : py(v)), '#ffcf8f', 2);
     for (let i = 1; i < xs.length; i++) if (sh[i] != null && sh[i - 1] != null && xs[i] - xs[i - 1] < 12) { g.beginPath(); g.moveTo(xs[i - 1], hy(sh[i - 1])); g.lineTo(xs[i], hy(sh[i])); g.strokeStyle = HZ.c[zoneOf(sh[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }

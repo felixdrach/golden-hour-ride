@@ -266,9 +266,9 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 const QUALITY_KEY = 'golden-hour-ride-quality';
 const QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
   v = q || v || (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); return ['low', 'medium', 'high'].includes(v) ? v : 'high'; })();
-const QL = { low: { pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false },
-  medium: { pr: 1.5, mp: 2.1, msaa: 2, taps: 24, shadowEvery: 2, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true },
-  high: { pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true } }[QUALITY];
+const QL = { low: { treeNear: 300, meadow: 130000, terrainFar: 2600, pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false },
+  medium: { treeNear: 450, meadow: 190000, terrainFar: 3400, pr: 1.5, mp: 2.1, msaa: 2, taps: 24, shadowEvery: 2, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true },
+  high: { treeNear: 650, meadow: 260000, terrainFar: 4200, pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true } }[QUALITY];
 /* ---------- renderer ---------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: false, powerPreference: 'high-performance' });
 // The picture is drawn with at most so many pixels (QL.mp megapixels), however fine the screen: a 4K screen gets an upscaled
@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 96 · 10.12. 21:13';
+  const BUILD = 'build 97 · 10.12. 21:34';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -855,6 +855,7 @@ function speckleTex(size, base, spread, count) {
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
+let treeImpostorsFresh = null, treeSplit = null; const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -879,7 +880,7 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
 const terrain = new THREE.Group(), tChunks = [];
 const tileMesh = (() => {
   const idxOf = step => { const idx = []; for (let iz = 0; iz < TN; iz += step) for (let ix = 0; ix < TN; ix += step) { const a = iz * TV + ix, b = (iz + step) * TV + ix; idx.push(a, b, a + step, b, b + step, a + step); } return idx; };
-  const I1 = new THREE.BufferAttribute(Uint32Array.from(idxOf(1)), 1), I2 = new THREE.BufferAttribute(Uint32Array.from(idxOf(2)), 1);
+  const I1 = new THREE.BufferAttribute(Uint32Array.from(idxOf(1)), 1), I2 = new THREE.BufferAttribute(Uint32Array.from(idxOf(2)), 1), I4 = new THREE.BufferAttribute(Uint32Array.from(idxOf(4)), 1);
   return {
     build(t) {
       if (t.chunk) return;
@@ -890,13 +891,13 @@ const tileMesh = (() => {
       let lo = 1e9, hi = -1e9; for (let k = 0; k < t.H.length; k++) { lo = Math.min(lo, t.H[k]); hi = Math.max(hi, t.H[k]); }
       const box = new THREE.Box3(new V3(t.x0, lo, t.z0), new V3(t.x0 + TILE, hi, t.z0 + TILE)), sph = box.getBoundingSphere(new THREE.Sphere());
       const mk = idx => { const g = new THREE.BufferGeometry(); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]); g.setIndex(idx); g.boundingBox = box; g.boundingSphere = sph; const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = true; terrain.add(m); return m; };
-      const fine = mk(I1), coarse = mk(I2); coarse.visible = false;
+      const fine = mk(I1), coarse = mk(I2), far = mk(I4); coarse.visible = far.visible = false;
       t.attr = g0.attributes;
-      t.chunk = { x: t.x0 + TILE / 2, z: t.z0 + TILE / 2, fine, coarse }; tChunks.push(t.chunk);
+      t.chunk = { x: t.x0 + TILE / 2, z: t.z0 + TILE / 2, fine, coarse, far }; tChunks.push(t.chunk);
     },
     drop(t) {                                 // taken down when far behind: its heights stay, the rest is built again if needed
       if (!t.chunk) return;
-      for (const m of [t.chunk.fine, t.chunk.coarse]) { terrain.remove(m); m.geometry.dispose(); }
+      for (const m of [t.chunk.fine, t.chunk.coarse, t.chunk.far]) { terrain.remove(m); m.geometry.dispose(); }
       tChunks.splice(tChunks.indexOf(t.chunk), 1); t.chunk = null; t.attr = null;
       if (!EAGER) { t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null; }
     },
@@ -1822,9 +1823,9 @@ const frameHooks = [];            // called every frame (add-ons, and things tha
     const cx = uMeadow.value.x, cz = uMeadow.value.y, o = fieldO.value;
     if (Math.abs(cx - (o.x + 480)) > 250 || Math.abs(cz - (o.y + 480)) > 250) fill(Math.round(cx / 10) * 10 - 480, Math.round(cz / 10) * 10 - 480);
   });
-  const S = 260, COUNT = 260000, inst = new Float32Array(COUNT * 4), tall = new Float32Array(COUNT), tint = new Float32Array(COUNT * 3), col = new THREE.Color();
+  const S = 260, COUNT = QL.meadow, WIDEN = Math.sqrt(260000 / QL.meadow) ** 0.6, inst = new Float32Array(COUNT * 4), tall = new Float32Array(COUNT), tint = new Float32Array(COUNT * 3), col = new THREE.Color();
   for (let i = 0; i < COUNT; i++) {
-    inst.set([rnd() * S, rnd() * S, rnd() * 6.283, 0.6 + rnd() * 0.6], i * 4);
+    inst.set([rnd() * S, rnd() * S, rnd() * 6.283, (0.6 + rnd() * 0.6) * WIDEN], i * 4);
     tall[i] = 0.3 + rnd() * 0.6;
     col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25); tint.set([col.r, col.g, col.b], i * 3);
   }
@@ -2211,10 +2212,61 @@ if (XMAS) {
     }
     return spots.filter(sp => !(real && real.onPaved(sp[0], sp[2])));
   }
+  // Far away a tree is a few pixels: there it is drawn as a picture of a tree on a card turned to the camera (2 triangles
+  // instead of hundreds). The picture is taken once from the tree's own model, and again when the season changes the leaves.
+  const bakeTree = (geo, mat, tGeo, tMat) => {
+    const box = new THREE.Box3().setFromBufferAttribute(geo.attributes.position).union(new THREE.Box3().setFromBufferAttribute(tGeo.attributes.position));
+    const w = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 2, h = box.max.y - Math.max(0, box.min.y);
+    const rt = new THREE.WebGLRenderTarget(256, 512, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const card = new THREE.PlaneGeometry(w, h).translate(0, h / 2 + Math.max(0, box.min.y), 0);
+    const bill = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.35, roughness: 0.95, side: THREE.DoubleSide });
+    bill.color = mat.color;                                                     // the season's tint of the leaves, shared
+    bill.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
+        .replace('#include <project_vertex>', `
+          vec4 ip = instanceMatrix * vec4(0., 0., 0., 1.);
+          vec4 mvPosition = modelViewMatrix * ip;
+          mvPosition.xy += vec2(transformed.x * length(instanceMatrix[0].xyz), transformed.y * length(instanceMatrix[1].xyz));
+          gl_Position = projectionMatrix * mvPosition;`);
+    };
+    const take = () => {
+      const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-w / 2, w / 2, h + Math.max(0, box.min.y), Math.max(0, box.min.y), -50, 50);
+      const fm = new THREE.MeshBasicMaterial({ map: mat.map, alphaTest: mat.alphaTest, side: THREE.DoubleSide }), tm = new THREE.MeshBasicMaterial({ color: tMat.color });
+      if (mat.onBeforeCompile && mat === folMat) { fm.onBeforeCompile = mat.onBeforeCompile; fm.customProgramCacheKey = () => 'bake-leaves'; }   // the season's thinning and grey, as on the real leaves
+      sc.add(new THREE.Mesh(geo, fm), new THREE.Mesh(tGeo, tm));
+      const keep = [renderer.getRenderTarget(), renderer.getClearColor(new THREE.Color()), renderer.getClearAlpha(), renderer.shadowMap.autoUpdate];
+      renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.shadowMap.autoUpdate = false;
+      renderer.render(sc, cam);
+      renderer.setRenderTarget(keep[0]); renderer.setClearColor(keep[1], keep[2]); renderer.shadowMap.autoUpdate = keep[3];
+      fm.dispose(); tm.dispose(); Object.assign(bill.userData, { map: mat.map, thin: uThin.value, grey: uLeafGrey.value });
+    };
+    take();
+    return { card, bill, take, mat };
+  };
+  let IMP = null;
+  treeImpostorsFresh = () => { if (IMP) for (const b of IMP) if (b.bill.userData.map !== b.mat.map || b.bill.userData.thin !== uThin.value || b.bill.userData.grey !== uLeafGrey.value) b.take(); };
+  // near the rider in 3D, further out as cards: redone when the rider has gone 25 m on, and every few seconds (the season's colours)
+  treeSplit = (S, force) => {
+    const x = treeAt.x, z = treeAt.z;
+    if (!force && Math.hypot(x - S.x, z - S.z) < 25 && uTime.value - S.t < 3) return;
+    S.x = x; S.z = z; S.t = uTime.value;
+    const R2 = QL.treeNear * QL.treeNear, n = S.px.length, M = S.srcM, C = S.srcC.array;
+    const fm = S.fol.instanceMatrix.array, tm = S.trunk.instanceMatrix.array, bm = S.bill.instanceMatrix.array, fc = S.fol.instanceColor.array, bc = S.bill.instanceColor.array;
+    let a = 0, b = 0;
+    for (let i = 0; i < n; i++) {
+      const src = M.subarray(i * 16, i * 16 + 16), c = C.subarray(i * 3, i * 3 + 3);
+      if ((S.px[i] - x) ** 2 + (S.pz[i] - z) ** 2 < R2) { fm.set(src, a * 16); tm.set(src, a * 16); fc.set(c, a * 3); a++; }
+      else { bm.set(src, b * 16); bc.set(c, b * 3); b++; }
+    }
+    S.fol.count = S.trunk.count = a; S.bill.count = b;
+    for (const at of [S.fol.instanceMatrix, S.trunk.instanceMatrix, S.bill.instanceMatrix, S.fol.instanceColor, S.bill.instanceColor]) at.needsUpdate = true;
+  };
   treesFor = t => {
+    if (!IMP) IMP = [bakeTree(folGeo, folMat, trunkGeo, trunkMat), bakeTree(pineGeo, pineMat, pineTrunk, trunkMat)];
     if (t.trees) return;
     const keep = seed; seed = (Math.imul(t.i + 991, 73856093) ^ Math.imul(t.j + 577, 19349663)) >>> 0;
-    const list0 = spotsFor(t), meshes = [], mine = [];
+    const list0 = spotsFor(t), meshes = [], mine = [], sets = [];
   for (const kind of [0, 1, 2, 3]) {
   const list = list0.filter(sp => kindAt(sp[0], sp[2], sp[3]) === kind); if (!list.length) continue;
   const birch = kind === 2 && fh2(list[0][0] + 7, list[0][2]) < 0.5;
@@ -2242,11 +2294,21 @@ if (XMAS) {
     else col.setRGB(0.66 + rnd() * 0.36, 0.72 + rnd() * 0.3, 0.55 + rnd() * 0.35);
     fol.setColorAt(i, col);
   });
-  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); meshes.push(m); }     // drawn only when in view
-  if (fol.instanceColor && kind !== 1) { const e = { fol, base: fol.instanceColor.array.slice(), off }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); }     // spruce stays green in autumn and winter
+  // the trees as planted (the season paints their colours), and three meshes that draw them: the near ones in 3D, the far ones
+  // as cards (treeSplit sorts them now and then as the rider moves on)
+  const srcM = fol.instanceMatrix.array.slice(), srcC = fol.instanceColor;
+  fol.computeBoundingSphere(); const sph = fol.boundingSphere.clone();
+  const imp = IMP[kind === 1 ? 1 : 0], bill = new THREE.InstancedMesh(imp.card, imp.bill, list.length);
+  bill.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
+  fol.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
+  for (const m of [fol, trunk]) m.castShadow = true;
+  for (const m of [fol, trunk, bill]) { m.receiveShadow = true; m.boundingSphere = sph; m.count = 0; scene.add(m); meshes.push(m); }
+  const set = { px: Float32Array.from(list, sp => sp[0]), pz: Float32Array.from(list, sp => sp[2]), srcM, srcC, fol, trunk, bill, x: 1e9, z: 1e9, t: 0 };
+  sets.push(set); treeSplit(set, true);
+  if (kind !== 1) { const e = { fol: { instanceColor: srcC }, base: srcC.array.slice(), off }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); treeSplit(set, true); }     // spruce stays green in autumn and winter
   off += list.length;
   }
-    t.trees = { cell: { cx: t.x0 + TILE / 2, cz: t.z0 + TILE / 2, meshes }, fols: mine };
+    t.trees = { cell: { cx: t.x0 + TILE / 2, cz: t.z0 + TILE / 2, meshes, sets }, fols: mine };
     treeCells.push(t.trees.cell);
     seed = keep;
   };
@@ -4143,8 +4205,10 @@ function tick(now) {
   if (tileStream) tileStream(first);
   if (first || (uTime.value % 0.5) < dt) {                 // trees further than the haze lets you see are not drawn
     at(st.s, pose);
-    for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < QL.trees; for (const m of c.meshes) m.visible = v; }
-    for (const c of tChunks) { const far = Math.hypot(c.x - pose.p.x, c.z - pose.p.z) > QL.fine; c.fine.visible = !far; c.coarse.visible = far; }
+    treeAt.x = pose.p.x; treeAt.z = pose.p.z;
+    if (treeImpostorsFresh) treeImpostorsFresh();
+    for (const c of treeCells) { const v = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < QL.trees; for (const m of c.meshes) m.visible = v; if (v) for (const S of c.sets) treeSplit(S); }
+    for (const c of tChunks) { const d = Math.hypot(c.x - pose.p.x, c.z - pose.p.z); c.fine.visible = d <= QL.fine; c.coarse.visible = d > QL.fine && d <= QL.terrainFar; c.far.visible = d > QL.terrainFar; }
   }
   for (let left = realDt; left > 1e-6; left -= 0.05) {
   const dt = Math.min(left, 0.05);
