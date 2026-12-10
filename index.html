@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 97 · 10.12. 21:34';
+  const BUILD = 'build 98 · 10.12. 21:35';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -4171,15 +4171,18 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
 // At most 60 (or 30) pictures a second: a 120 Hz screen would otherwise draw everything twice as often for nothing.
 const FPS_KEY = 'golden-hour-ride-fps';
 const FPS = (() => { let v = 60; try { v = +localStorage.getItem(FPS_KEY) || 60; } catch {} return [30, 60].includes(v) ? v : 60; })();
+// ?fps (or ?debug): a small counter at the top, for comparing how the picture runs on a machine
+const fpsBox = /[?&](fps|debug)/.test(location.search) ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fpsbox' }) : null;
+if (fpsBox) fpsBox.style.cssText = 'position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:30;font:600 11px system-ui;color:#fff;background:rgba(0,0,0,.5);padding:3px 8px;border-radius:8px;pointer-events:none';
 let lastFrame = 0, frameN = 0, slowT = 0, fastT = 0, resAt = 0, fpsAcc = 0, fpsN = 0;
-window.__fps = 0;
+window.__fps = 0; renderer.info.autoReset = false;
 if (QL.shadowEvery > 1) renderer.shadowMap.autoUpdate = false;
 function frameBudget(now) {
   const gap = now - lastFrame;
   if (lastFrame && gap < 1000 / FPS - 2) return false;                // too early for the next picture
   if (lastFrame) {
     fpsAcc += gap; fpsN++;
-    if (fpsAcc > 1000) { window.__fps = Math.round(fpsN * 1000 / fpsAcc); fpsAcc = fpsN = 0; }
+    if (fpsAcc > 1000) { window.__fps = Math.round(fpsN * 1000 / fpsAcc); fpsAcc = fpsN = 0; if (fpsBox) fpsBox.textContent = `${window.__fps} fps · ${Math.round(DYN * 100)} % pixels · ${(renderer.info.render.triangles / 1e6).toFixed(1)} M △`; }
     // frames clearly too slow for a while: draw a little coarser; plenty of room again: back up (never above the budget)
     const want = 1000 / FPS;
     if (gap > want * 1.35 && gap < 500) { slowT += gap; fastT = 0; } else if (gap < want * 1.12) { fastT += gap; slowT = Math.max(0, slowT - gap); }
@@ -4188,7 +4191,7 @@ function frameBudget(now) {
       else if (fastT > 4000 && DYN < 1) { DYN = Math.min(1, DYN + 0.05); applyRes(); resAt = now; fastT = 0; }
     }
   }
-  lastFrame = now;
+  lastFrame = now; renderer.info.reset();          // (counted over the whole frame: scene, shadows and every effect)
   if (QL.shadowEvery > 1) renderer.shadowMap.needsUpdate = frameN % QL.shadowEvery === 0;
   frameN++;
   return true;
