@@ -7,6 +7,8 @@ import { STYLES, PAINTS, buildStyle, materials } from './traffic.js';
 export function init(ctx) {
   const { scene, real, COURSE_INFO, nearRoad, meshH, st, at, mkPose, rnd } = ctx;
   if (!real || COURSE_INFO.vintage || COURSE_INFO.drive === 'left') return;
+  // where the cars stand, from the map; worked out again when a fuller map goes into the ride (ghr-world)
+  const plan = () => {
   const osm = real.osm || {};
   const B = osm.buildings || [];
   // where the houses are (50 m cells), so cars stand only in the villages
@@ -53,18 +55,25 @@ export function init(ctx) {
       cars.push([x, meshH(x, z) + 0.02, z, nose, Math.floor(rnd() * 3), Math.floor(rnd() * PAINTS.length)]);
     }
   }
-  if (!cars.length) return;
-  st.parked = cars.length; st.parkedAt = cars.map(c => [c[0], c[2]]);
+  return cars;
+  };
+  const cars0 = plan();
+  st.parked = cars0.length; st.parkedAt = cars0.map(c => [c[0], c[2]]);
 
   const styles = Object.values(STYLES).map(buildStyle), mats = materials();
   mats.head = new THREE.MeshStandardMaterial({ color: 0xd8d6d0, roughness: 0.2 });          // parked: lights off
   mats.tail = new THREE.MeshStandardMaterial({ color: 0x6a0e0c, roughness: 0.3 });
   const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.1 });
-  const BOX = 600, cells = new Map();
-  for (const car of cars) {
-    const k = Math.floor(car[0] / BOX) + ',' + Math.floor(car[2] / BOX);
-    (cells.get(k) || cells.set(k, { cx: (Math.floor(car[0] / BOX) + 0.5) * BOX, cz: (Math.floor(car[2] / BOX) + 0.5) * BOX, cars: [], g: null }).get(k)).cars.push(car);
-  }
+  const BOX = 600, sort = cars => {
+    const cells = new Map();
+    for (const car of cars) {
+      const k = Math.floor(car[0] / BOX) + ',' + Math.floor(car[2] / BOX);
+      (cells.get(k) || cells.set(k, { cx: (Math.floor(car[0] / BOX) + 0.5) * BOX, cz: (Math.floor(car[2] / BOX) + 0.5) * BOX, cars: [], g: null }).get(k)).cars.push(car);
+    }
+    return cells;
+  };
+  let cells = sort(cars0);
+  const drop = c => { if (c.g) { scene.remove(c.g); c.g.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); c.g = null; } };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), col = new THREE.Color();
   const build = cell => {
     const g = new THREE.Group();
@@ -83,14 +92,23 @@ export function init(ctx) {
     scene.add(g); return g;
   };
   const pose = mkPose(); let t = 0;
-  return dt => {
+  const hook = dt => {
     t -= dt; if (t > 0) return; t = 0.5;
     at(st.s, pose);
     let built = false;
     for (const c of cells.values()) {
       const d = Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z);
       if (d < 900 && !c.g && !built) { c.g = build(c); built = true; }
-      else if (d > 1400 && c.g) { scene.remove(c.g); c.g.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); c.g = null; }
+      else if (d > 1400 && c.g) drop(c);
     }
   };
+  // a fuller map in the ride: the squares near the rider keep their cars (nothing changes in view), the rest take the new ones
+  addEventListener('ghr-world', () => {
+    const next = sort(plan()), cur = cells; at(st.s, pose);
+    for (const [k, c] of cur) if (Math.hypot(c.cx - pose.p.x, c.cz - pose.p.z) < 1000) next.set(k, c); else drop(c);
+    cells = next;
+    let n = 0; const where = []; for (const c of cells.values()) { n += c.cars.length; for (const car of c.cars) where.push([car[0], car[2]]); }
+    st.parked = n; st.parkedAt = where;
+  });
+  return hook;
 }

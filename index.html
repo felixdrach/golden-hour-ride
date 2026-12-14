@@ -161,8 +161,8 @@
   <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
   <button id="wxlive" title="Use the real weather where this course lies (Open-Meteo): sun, cloud, mist, rain or snow. Checked every 15 minutes">Live weather: off</button>
-  <button id="sunclock" title="Sun by the clock: the sun stands where it really is now (on the next start of the page). Off: the weather's own sun">Sun: weather</button>
-  <button id="detail" title="Detail: low for phones and older laptops, high for a fast computer. Point at it to choose; the page reloads and you carry on where you are">Detail: high</button>
+  <button id="sunclock" title="Sun by the clock: the sun stands where it really is now and moves on with the time. Off: the weather's own sun">Sun: weather</button>
+  <button id="detail" title="Detail: low for phones and older laptops, high for a fast computer. Point at it to choose; it changes at once, the ride goes on">Detail: high</button>
   <button id="bt">Connect trainer</button>
   <label id="wt" title="Your weight with the bike and kit: it decides how hard the climbs are and how fast you roll">Weight <input id="wval" type="number" min="40" max="200" step="1" inputmode="numeric"> kg</label>
   <span id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></span>
@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 115 · 14.12. 20:48';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 2 · 14.12. 22:17';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -212,6 +212,9 @@ const $ = id => document.getElementById(id);
 /* ---------- helpers ---------- */
 let seed = 7;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+// the same random choices for the same thing, wherever it is built and whatever was built before it (so a part built
+// again while riding, with new data elsewhere, looks just as it did)
+const reseed = (a, b, k = 0) => { seed = (Math.imul(Math.round(a * 4) | 0, 73856093) ^ Math.imul(Math.round(b * 4) | 0, 19349663) ^ Math.imul(k + 1, 83492791)) >>> 0; rnd(); };
 const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
 function vnoise(x, y) {
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
@@ -267,11 +270,15 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
   .replace('#if defined( RE_IndirectSpecular )', '#if defined( RE_IndirectDiffuse )\n\tirradiance *= mix( 1.0, cloudSh, 0.5 );\n#endif\n#if defined( RE_IndirectSpecular )');
 /* ---------- detail level: low, medium or high (Look menu), kept in this browser. Phones and tablets start on medium ---------- */
 const QUALITY_KEY = 'golden-hour-ride-quality';
-const QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
+let QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
   v = q || v || (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); return ['low', 'medium', 'high'].includes(v) ? v : 'high'; })();
-const QL = { low: { treeNear: 300, meadow: 130000, terrainFar: 2600, pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false },
+const QLS = { low: { treeNear: 300, meadow: 130000, terrainFar: 2600, pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false },
   medium: { treeNear: 450, meadow: 190000, terrainFar: 3400, pr: 1.5, mp: 2.1, msaa: 2, taps: 24, shadowEvery: 2, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true },
-  high: { treeNear: 650, meadow: 260000, terrainFar: 4200, pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true } }[QUALITY];
+  high: { treeNear: 650, meadow: 260000, terrainFar: 4200, pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true } };
+// QL is the level in use; a change in the menu writes the new level into it and each part that reads it once, when it is
+// built, re-reads it in its hook (qlHooks), so the ride goes on without a reload
+const QL = { ...QLS[QUALITY] }, qlHooks = [];
+const pxQ = () => { const u = { value: 0 }, f = () => { u.value = innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)); }; f(); qlHooks.push(f); return u; };   // metres to point pixels
 /* ---------- renderer ---------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: false, powerPreference: 'high-performance' });
 // The picture is drawn with at most so many pixels (QL.mp megapixels), however fine the screen: a 4K screen gets an upscaled
@@ -290,7 +297,10 @@ $('c').addEventListener('webglcontextlost', e => {
   const b = document.createElement('div'); b.id = 'lost'; b.textContent = 'Graphics were reset by the browser. Reloading…';
   b.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;background:rgba(10,9,8,.8);letter-spacing:.1em;font-size:13px';
   document.body.append(b);
-  setTimeout(() => location.reload(), 1500);
+  // the one reload left: without graphics there is nothing to ride in. The ride is kept and goes on where it was
+  try { if (window.ride && window.ride.keepResume) window.ride.keepResume(); } catch {}
+  const go = () => location.reload();
+  setTimeout(() => (window.ride && window.ride.flush ? window.ride.flush().catch(() => {}) : Promise.resolve()).finally(go), 1500);
 });
 
 const scene = new THREE.Scene();
@@ -308,9 +318,9 @@ const WX_START = XMAS ? 'snow' : (new URLSearchParams(location.search).get('weat
 const LOW_SUN = XMAS || ['golden', 'mist', 'starry'].includes(WX_START);
 // "Sun: by the clock" (Look menu): the sun stands where it really is now, worked out for the middle of Germany (it differs
 // by a degree or two across the country) and rounded to the quarter hour. At night or in the last minutes of dusk the
-// chosen weather's own sun is kept. It is set when the page loads, like the rest.
+// chosen weather's own sun is kept. Switched during a ride, the sun moves there (setSunTo).
 const SUNCLOCK_KEY = 'golden-hour-ride-sunclock';
-const SUN_NOW = (() => {
+const sunClock = () => {
   let on = false; try { on = localStorage.getItem(SUNCLOCK_KEY) === '1'; } catch {}
   if (!on || XMAS) return null;
   const rad = Math.PI / 180, lat = 50 * rad, lon = 9.5, t = Math.round(Date.now() / 9e5) * 9e5;
@@ -321,8 +331,11 @@ const SUN_NOW = (() => {
   const elev = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H)) / rad;
   const az = Math.atan2(-Math.cos(dec) * Math.sin(H), Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.cos(H) * Math.sin(lat)) / rad;   // from north, clockwise
   return elev < 4 ? { night: true } : { elev: Math.min(64, elev), az: 180 - az };
-})();
-const SUN_ELEV = XMAS ? 4.5 : SUN_NOW && !SUN_NOW.night ? SUN_NOW.elev : LOW_SUN ? 11 : 38, SUN_AZ = SUN_NOW && !SUN_NOW.night ? SUN_NOW.az : -24;
+};
+// where the sun stands: by the clock (switched on in the Look menu) or the weather's own; changed during a ride it moves
+// there over a few seconds (setSunClock, further down)
+const sunAim = now => [XMAS ? 4.5 : now && !now.night ? now.elev : LOW_SUN ? 11 : 38, now && !now.night ? now.az : -24];
+let SUN_NOW = sunClock(), [SUN_ELEV, SUN_AZ] = sunAim(SUN_NOW);
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEV), THREE.MathUtils.degToRad(SUN_AZ));
 const sunFlat = new V3(sunDir.x, 0, sunDir.z).normalize();
 
@@ -362,6 +375,7 @@ scene.fog = new THREE.FogExp2(hazeCol, 0.0007);
 const sun = new THREE.DirectionalLight(0xffb070, 10);
 sun.castShadow = true;
 sun.shadow.mapSize.set(QL.shadow, QL.shadow);
+qlHooks.push(() => { if (sun.shadow.mapSize.x === QL.shadow) return; sun.shadow.mapSize.set(QL.shadow, QL.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } });
 Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 1, far: 700 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.6;
@@ -392,7 +406,7 @@ const COURSE = COURSE_INFO.id;
 // Scenery mode (?scenery): the ride drifts along on its own at a gentle pace with nothing on screen and the weather
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
 const SCENERY = new URLSearchParams(location.search).get('scenery');
-let real = null, liveReady = () => {};       // liveReady: the houses round you are in (js/livehouses.js), the map may come
+let real = null, liveReady = () => {}, deriveReal = () => {}, liveHousesCtl = null, rebuildHorizon = null;       // liveReady: the houses round you are in (js/livehouses.js), the map may come
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
@@ -453,6 +467,9 @@ if (COURSE !== 'valley') {
       if (!have || have.info.quality !== 'survey' || (have.info.mapVersion || 1) < MAP_NOW) { COURSE_INFO.upgrade = true; COURSE_INFO.quality = 'nomap'; }
     } catch (err) { console.warn('course upgrade:', err.message); }
   }
+  // what the ride reads from the course data (heights, woods, land use, paved ground, road facts): worked out here, and
+  // again when better data come in while riding (the live upgrade, below)
+  deriveReal = real => {
   if (real.tiles) {             // built in 1 km tiles along the route (map data 19 on): heights, land use and woods per tile
     const TV = 101, b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), td = new Map(), tk = (i, j) => (i + 4096) * 8192 + j + 4096;
     let ext = 0;
@@ -532,6 +549,8 @@ if (COURSE !== 'valley') {
     const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
     real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
   }
+  };
+  deriveReal(real);
   $('credit').textContent = real.credit + ' ' + real.osm.credit;
   $('ver').textContent = BUILD + (MAPV ? ` · map data ${MAPV}` + (MAPV < (await import('./js/builder.js')).MAP_VERSION ? ' (old)' : '') : '');
 }
@@ -574,6 +593,21 @@ const P = curve.getSpacedPoints(N).slice(0, N);
 const T = P.map((_, i) => LOOPED ? new V3().subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]).normalize()
   : new V3().subVectors(P[Math.min(N - 1, i + 1)], P[Math.max(0, i - 1)]).normalize());
 const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
+// New heights for the road while riding (the live upgrade): the line stays where it is (its points, its length, so the
+// rider's place on it does not move); each point is raised or lowered by the change at the course's points round it.
+function liftRoad(oldRoad, newRoad) {
+  const n = ctrl.length, d = newRoad.map((p, k) => p[1] - oldRoad[k][1]);
+  if (!d.some(v => Math.abs(v) > 1e-4)) return false;
+  const at_ = k => LOOPED ? d[((k % n) + n) % n] : d[Math.max(0, Math.min(n - 1, k))];
+  for (let i = 0; i < N; i++) {
+    const t = curve.getUtoTmapping(i / N), p = (LOOPED ? n : n - 1) * t, k = Math.floor(p), f = p - k;
+    const a = at_(k - 1), b = at_(k), c = at_(k + 1), e = at_(k + 2);     // uniform Catmull-Rom through the changes
+    P[i].y += b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
+  }
+  for (let i = 0; i < N; i++) (LOOPED ? T[i].subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]) : T[i].subVectors(P[Math.min(N - 1, i + 1)], P[Math.max(0, i - 1)])).normalize();
+  for (let k = 0; k < n; k++) ctrl[k].y = newRoad[k][1];
+  return true;
+}
 
 // How fast each point of the road can be taken: the tyres can hold v² / r = μ·g (dry tarmac, μ about 0.7), and you take a bend at 90 % of
 // that. Before a slow bend the limit counts back from it at a braking rate of 4 m/s², so you slow down in good time.
@@ -632,7 +666,7 @@ function nearRoad(x, z) {
 /* ---------- side roads at junctions, and bridges (German courses; see tools/build_course_de.py) ---------- */
 // streams and rivers, for cutting their bed into the ground: [x, z, half width] every 6 m, in 20 m cells
 const waterHash = new Map();
-for (const [w, ...c] of real && real.osm.water || []) for (let k = 0; k < c.length; k += 2) {
+const fillWater = () => { for (const [w, ...c] of real && real.osm.water || []) for (let k = 0; k < c.length; k += 2) {
   const key = (Math.floor(c[k] / 20) + 4096) * 8192 + Math.floor(c[k + 1] / 20) + 4096;
   (waterHash.get(key) || waterHash.set(key, []).get(key)).push([c[k], c[k + 1], w / 2]);
   // no grass or trees growing in the water (2 m cells, every metre along it)
@@ -640,19 +674,21 @@ for (const [w, ...c] of real && real.osm.water || []) for (let k = 0; k < c.leng
     const x = c[k] + (c[k + 2] - c[k]) * t, z = c[k + 1] + (c[k + 3] - c[k + 1]) * t, r = w / 2 + 0.6;
     for (let a = -r; a <= r; a += 1) for (let b = -r; b <= r; b += 1) if (a * a + b * b <= r * r) real.clearSet.add((Math.floor((x + a) / 2) + 32768) * 65536 + Math.floor((z + b) / 2) + 32768);
   }
-}
+} };
+fillWater();
 function nearWater(x, z) {               // how far from the water's edge (negative: in it), and how wide it is there
   if (!waterHash.size) return null;
   const cx = Math.floor(x / 20) + 4096, cz = Math.floor(z / 20) + 4096; let best = 1e9, hw = 0;
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [px, pz, h] of waterHash.get((cx + a) * 8192 + cz + b) || []) { const d = Math.hypot(x - px, z - pz) - h; if (d < best) { best = d; hw = h; } }
   return best < 1e8 ? [best, hw] : null;
 }
-const SIDE = real && real.osm.side || [];
+let SIDE = real && real.osm.side || [];
 const sideHash = new Map(), SCELL = 20, skey = (cx, cz) => cx * 8192 + cz;
-for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
+const fillSide = () => { for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
   const key = skey(Math.floor(f[k] / SCELL), Math.floor(f[k + 2] / SCELL));
   (sideHash.get(key) || sideHash.set(key, []).get(key)).push([f[k], f[k + 1], f[k + 2], w / 2]);
-}
+} };
+fillSide();
 const sideAt = { d: 0, y: 0 };
 function nearSide(x, z) {             // how far from the edge of a side road (negative: on it), and its height there
   if (!sideHash.size) return null;
@@ -669,7 +705,7 @@ const onBridge = new Uint8Array(N), bridgeRuns = [];
 // The bridges come in the order the route meets them. Each is looked for after the last one, and its far end only
 // within its own length: a route that comes back the same way passes every bridge twice, and the nearest point of the
 // far end may lie on the way back (that once made one short bridge kilometres long).
-if (real && real.bridges) {
+const fillBridges = () => { if (real && real.bridges) {
   let from = 0;
   const d2 = (i, x, z) => (P[i].x - x) ** 2 + (P[i].z - z) ** 2;
   for (const [x0, z0, x1, z1] of real.bridges) {
@@ -684,12 +720,20 @@ if (real && real.bridges) {
     for (let k = 0; k <= win; k++) { const i = LOOPED ? (a + k) % N : a + k; onBridge[i] = 1; run.push(i); if (i === b) break; }
     bridgeRuns.push(run); from = LOOPED ? 0 : b;
   }
-}
+} };
+fillBridges();
 
 /* ---------- terrain ---------- */
 // the ground beside the road at 1 m survey detail (survey courses since map data 17): 35 heights across each road point,
 // every 2 m from 34 m left to 34 m right, relative to the road, in 5 cm
-const BK = real && real.banks ? new Int16Array(Uint8Array.from(atob(real.banks), c => c.charCodeAt(0)).buffer) : null, BKR = BK ? BK.length / 35 : 0;
+let BK = real && real.banks ? new Int16Array(Uint8Array.from(atob(real.banks), c => c.charCodeAt(0)).buffer) : null, BKR = BK ? BK.length / 35 : 0;
+// the road data worked out again from the course (the live upgrade: new heights, bridges, side roads, streams, banks)
+function deriveRoadData() {
+  waterHash.clear(); fillWater();
+  SIDE = real && real.osm.side || []; sideHash.clear(); fillSide();
+  onBridge.fill(0); bridgeRuns.length = 0; fillBridges();
+  BK = real && real.banks ? new Int16Array(Uint8Array.from(atob(real.banks), c => c.charCodeAt(0)).buffer) : null; BKR = BK ? BK.length / 35 : 0;
+}
 function bankH(x, z, nr) {             // the surveyed ground here, or null (too far out, on a bridge, no survey)
   if (!BK || !nr || nr.d > 33 || onBridge[nr.i]) return null;
   const sd = (x - P[nr.i].x) * R[nr.i].x + (z - P[nr.i].z) * R[nr.i].z, fr = LOOPED ? nr.i / N * BKR : nr.i / (N - 1) * (BKR - 1);
@@ -765,7 +809,7 @@ const terrainCache = (() => {
 const TKEY = real && !XMAS && !COURSE_INFO.vintage ? (() => { let hs = 0; for (let i = 0; i < real.h.length; i += 997) hs = (hs * 31 + Math.round(real.h[i] * 10)) | 0;
   return ['tiles1', window.RIDE_BUILD, tileList.length, real.demMin, real.demMax, real.h.length, hs, (real.road || []).length, (real.osm && real.osm.buildings || []).length,
     COURSE_INFO.quality || '', (real.banks || '').length, sunDir.toArray().map(v => v.toFixed(3)).join(',')].join('|'); })() : null;
-const tCache = TKEY ? await terrainCache.get(TKEY) : null; window.__groundCached = !!tCache;
+let tCache = TKEY ? await terrainCache.get(TKEY) : null; window.__groundCached = !!tCache;
 // Built all at once for the invented valley and the old Leckhampton course; on a real course a tile's heights are worked
 // out when first asked for, and its ground (and trees) built as the rider comes near (tileStream, below)
 const EAGER = !real || !!COURSE_INFO.vintage || XMAS;
@@ -799,7 +843,7 @@ function tileAttr(x, z) {
   return { t, k };
 }
 // the ground's colour at a point (grass, the land use, rock and snow), without the baked shade
-const HMAX = EAGER ? Math.max(...tileList.map(t => Math.max(...ensureH(t)))) : Math.max(real.demMax || 0, ...(real.tiles || []).map(t => t[3])) + 30;
+let HMAX = EAGER ? Math.max(...tileList.map(t => Math.max(...ensureH(t)))) : Math.max(real.demMax || 0, ...(real.tiles || []).map(t => t[3])) + 30;
 const groundColour = (() => {
   const col = new THREE.Color();
   const LU_SOIL = new THREE.Color(1.1, 0.8, 0.55), LU_CROP = new THREE.Color(0.7, 1.05, 0.55), LU_STUBBLE = new THREE.Color(1.45, 1.2, 0.7), LU_MEADOW = new THREE.Color(0.85, 1.15, 0.65), LU_VINE = new THREE.Color(1.1, 1.05, 0.65), LU_LAWN = new THREE.Color(0.75, 1.1, 0.6), LU_SCRUB = new THREE.Color(0.7, 0.8, 0.5);
@@ -884,7 +928,7 @@ function speckleTex(size, base, spread, count) {
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
-let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null; const treeAt = { x: 0, z: 0 };
+let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null, reloadTreeData = () => {}, rebuildWater = () => {}, waterWorld = new THREE.Group(); const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -924,6 +968,28 @@ const tileMesh = (() => {
       t.attr = g0.attributes;
       t.chunk = { x: t.x0 + TILE / 2, z: t.z0 + TILE / 2, fine, coarse, far }; tChunks.push(t.chunk);
     },
+    // built again with new heights (the live upgrade), the new mesh in before the old goes. prev: the old heights, colours
+    // and shade; where keep(x, z) and the ground has not moved, its colours and shade are kept (so nothing near the rider
+    // changes, not even the shadow a far ridge casts)
+    // shadeOnly (the sun has moved): the same ground and colours, only the shadows of the ridges worked out again
+    rebuild(t, prev, keep, shadeOnly) {
+      const old = t.chunk; if (!old) return;
+      t.chunk = null; t.attr = null;
+      if (shadeOnly) t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null;
+      ensureH(t); tileGround(t);
+      if (shadeOnly && prev && prev.col) { t.col = prev.col; t.mix = prev.mix; }
+      else if (prev && prev.H && prev.col) {
+        t.col = t.col.slice(); t.mix = t.mix.slice(); t.shade = t.shade.slice();
+        for (let k = 0; k < TV * TV; k++) if (Math.abs(t.H[k] - prev.H[k]) < 0.01 && keep(t.pos[k * 3], t.pos[k * 3 + 2])) {
+          t.col[k * 3] = prev.col[k * 3]; t.col[k * 3 + 1] = prev.col[k * 3 + 1]; t.col[k * 3 + 2] = prev.col[k * 3 + 2];
+          t.mix[k * 2] = prev.mix[k * 2]; t.mix[k * 2 + 1] = prev.mix[k * 2 + 1]; t.shade[k] = prev.shade[k];
+        }
+      }
+      this.build(t);
+      for (const m of [t.chunk.fine, t.chunk.coarse, t.chunk.far]) m.visible = old.fine.visible ? m === t.chunk.fine : old.coarse.visible ? m === t.chunk.coarse : m === t.chunk.far;
+      for (const m of [old.fine, old.coarse, old.far]) { terrain.remove(m); m.geometry.dispose(); }
+      tChunks.splice(tChunks.indexOf(old), 1);
+    },
     drop(t) {                                 // taken down when far behind: its heights stay, the rest is built again if needed
       if (!t.chunk) return;
       for (const m of [t.chunk.fine, t.chunk.coarse, t.chunk.far]) { terrain.remove(m); m.geometry.dispose(); }
@@ -936,10 +1002,13 @@ if (EAGER) tileList.forEach(t => tileMesh.build(t));
 scene.add(terrain);
 
 /* ---------- road ---------- */
+// Everything along the road is built by buildRoadWorld into a group of its own; when better data come in while riding,
+// it is built again into a new group and the two are swapped in one frame (materials and textures are made once).
 const TILES = Math.round(LEN / 12);
+const MEMO = new Map(), once = (k, f) => { if (!MEMO.has(k)) MEMO.set(k, f()); return MEMO.get(k); };
 // the road is as wide as the map says (4.2 to 11 m; 7 to 8.5 m for main roads where it says nothing): everything built from the edge outwards
 // (kerbs, pavements, verges) moves with it
-const RW = (typeof real !== 'undefined' && real && real.rwide) || null;
+let RW = null, RM = null, RP = null, HOUSES_NEAR = null, mouth = new Uint8Array(N * 2), road = null, shoulderMat = null, PAVE = null;
 const at01 = (a, i) => a[Math.max(0, Math.min(a.length - 1, Math.round(i / N * (a.length - 1))))];
 const halfW = i => RW ? at01(RW, i) / 20 : 3.5;
 function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
@@ -957,68 +1026,7 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
   g.computeVertexNormals();
   return g;
 }
-const RM = (typeof real !== 'undefined' && real && real.rmeta) || null;
-// a pavement at the kerb only where there are houses: two within 45 m (older map data put one out in the fields, beside a cycle path)
-const HOUSES_NEAR = (() => {
-  if (!RM || !real) return null;
-  const cells = new Map(), ck = (x, z) => Math.floor(x / 50) * 8192 + Math.floor(z / 50);
-  for (const b of real.osm.buildings || []) { const k = ck(b[0], b[1]); (cells.get(k) || cells.set(k, []).get(k)).push(b); }
-  return Uint8Array.from(RM, (_, r) => {
-    const p = P[Math.min(N - 1, Math.round(r / Math.max(1, RM.length - 1) * (N - 1)))]; let n = 0;
-    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (const b of cells.get(ck(p.x + a * 50, p.z + c * 50)) || []) if (Math.hypot(b[0] - p.x, b[1] - p.z) < 45) n++;
-    return n >= 2 ? 1 : 0;
-  });
-})();
 const meta = i => { if (!RM) return 0; const r = Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1)))), m = RM[r]; return m & 8 && (!HOUSES_NEAR || HOUSES_NEAR[r]) ? m : m & ~6; };
-
-/* ---------- the banks beside the road at 1 m survey detail: cuttings and embankments as they are ---------- */
-// A strip of ground each side, from the edge of the verge (or pavement) out to 33 m, drawn over the coarse 10 m ground
-// (which is kept well below it). Close in it starts at the verge's foot; by 26 to 33 m out it has blended into the coarse
-// ground. Side roads keep their own level, and on bridges and in tunnels there is none.
-if (BK) {
-  const inTun = new Uint8Array(N);
-  for (const [r0, r1] of real.tunnels || []) for (let i = Math.max(0, Math.round(r0 / real.road.length * N) - 4); i <= Math.min(N - 1, Math.round(r1 / real.road.length * N) + 4); i++) inTun[i] = 1;
-  const inner = i => halfW(i) + 3.3;               // where the verge (or the pavement's bank) ends
-  stripAt = (x, z, coarse) => {
-    const nr = nearRoad(x, z); if (!nr || nr.d > 33 || onBridge[nr.i] || inTun[nr.i]) return null;
-    const i0 = nr.i, d = nr.d, y = nr.y, sd = (x - P[i0].x) * R[i0].x + (z - P[i0].z) * R[i0].z;
-    const st0 = halfW(i0) + (meta(i0) & (sd > 0 ? 4 : 2) ? 3.4 : 3.3);
-    if (d < st0 - 0.5) return null;
-    const b = bankH(x, z, nr); if (b === null) return null;
-    let h = y - 0.72 + (b - (y - 0.72)) * smooth(st0, st0 + 3, d);      // from the verge's foot up (or down) to the survey
-    h = h + (coarse - h) * smooth(26, 33, d);                            // and out into the coarse ground
-    const sv = nearSide(x, z);
-    if (sv && sv.d < 9) h = (sv.y - 0.35) + (h - (sv.y - 0.35)) * smooth(0.5, 9, sv.d);   // side roads keep their level
-    return h;
-  };
-  const stripMat = terrainMat.clone(); stripMat.onBeforeCompile = terrainMat.onBeforeCompile;
-  stripMat.polygonOffset = true; stripMat.polygonOffsetFactor = -1; stripMat.polygonOffsetUnits = -1; stripMat.side = THREE.DoubleSide;
-  const ST = 6, CH = 360;                          // a row every 9 m; pieces of about 540 m
-  for (let c0 = 0; c0 < N; c0 += CH) for (const side of [-1, 1]) {
-    const pos = [], uv = [], cl = [], mx = [], sh = [], idx = [];
-    let rows = 0, cols = 0;
-    for (let i = c0; i <= Math.min(LOOPED ? c0 + CH : N - 1, c0 + CH); i += ST) {
-      const ii = i % N, offs = [];
-      for (let o = 3; o <= 33; o += 1.5) offs.push(o);
-      cols = offs.length;
-      for (const o of offs) {
-        const off = Math.max(o, inner(ii) - 0.3) + (o - 3) * 0, x = P[ii].x + R[ii].x * side * off, z = P[ii].z + R[ii].z * side * off;
-        let h = meshH(x, z);
-        if (onBridge[ii] || inTun[ii]) h = meshCoarse(x, z) - 3;      // none here: tucked under the ground
-        pos.push(x, h, z); uv.push(x / 4, z / 4);
-        const ta = tileAttr(x, z); if (ta) { const { t, k } = ta; cl.push(t.col[k * 3], t.col[k * 3 + 1], t.col[k * 3 + 2]); mx.push(t.mix[k * 2], t.mix[k * 2 + 1]); sh.push(t.shade[k]); } else { cl.push(0.8, 0.95, 0.7); mx.push(0, 0); sh.push(1); }
-      }
-      if (rows) { const b = rows * cols; for (let j = 0; j + 1 < cols; j++) { const a0 = b - cols + j, a1 = a0 + 1, b0 = b + j, b1 = b0 + 1; side > 0 ? idx.push(a0, b0, a1, a1, b0, b1) : idx.push(a0, a1, b0, a1, b1, b0); } }
-      rows++;
-    }
-    if (!idx.length) continue;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mx, 2)); g.setAttribute('aShade', new THREE.Float32BufferAttribute(sh, 1));
-    g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, stripMat); m.receiveShadow = true; m.castShadow = true; scene.add(m);
-  }
-}
 function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
@@ -1083,11 +1091,93 @@ function wetTex() {   // roughness: mostly damp, with glassy standing water in t
   t.repeat.set(1, Math.round(TILES / 3) / TILES);
   return t;
 }
-const asphaltMap = asphaltTex();
-const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);   // (used gently: the scan's deep cracks are not this road's)
+function shoulderTex() {
+  const [c, g] = canvas2d(512, 512);
+  g.drawImage(imgGravel, 0, 0, 512, 512);
+  const gr = g.createLinearGradient(0, 0, 512, 0);       // gravel at the road edge, overgrown further out
+  gr.addColorStop(0, 'rgba(40,38,28,0.35)'); gr.addColorStop(0.3, 'rgba(46,58,24,0.8)'); gr.addColorStop(1, 'rgba(44,62,22,1)');
+  g.fillStyle = gr; g.fillRect(0, 0, 512, 512);
+  if (XMAS) {                                          // a snowbank
+    g.fillStyle = '#b4bccb'; g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 1500; i++) { const l = 168 + rnd() * 40 | 0; g.fillStyle = `rgba(${l},${l + 5},${l + 16},0.5)`; g.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 10, 2 + rnd() * 6); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+  return t;
+}
+function* buildRoadWorld(scene) {          // (scene: the group it all goes into)
+// the road is as wide as the map says (4.2 to 11 m; 7 to 8.5 m for main roads where it says nothing): everything built from the edge outwards
+// (kerbs, pavements, verges) moves with it
+RW = (typeof real !== 'undefined' && real && real.rwide) || null;
+RM = (typeof real !== 'undefined' && real && real.rmeta) || null;
+// a pavement at the kerb only where there are houses: two within 45 m (older map data put one out in the fields, beside a cycle path)
+HOUSES_NEAR = (() => {
+  if (!RM || !real) return null;
+  const cells = new Map(), ck = (x, z) => Math.floor(x / 50) * 8192 + Math.floor(z / 50);
+  for (const b of real.osm.buildings || []) { const k = ck(b[0], b[1]); (cells.get(k) || cells.set(k, []).get(k)).push(b); }
+  return Uint8Array.from(RM, (_, r) => {
+    const p = P[Math.min(N - 1, Math.round(r / Math.max(1, RM.length - 1) * (N - 1)))]; let n = 0;
+    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (const b of cells.get(ck(p.x + a * 50, p.z + c * 50)) || []) if (Math.hypot(b[0] - p.x, b[1] - p.z) < 45) n++;
+    return n >= 2 ? 1 : 0;
+  });
+})();
+
+yield;
+/* ---------- the banks beside the road at 1 m survey detail: cuttings and embankments as they are ---------- */
+// A strip of ground each side, from the edge of the verge (or pavement) out to 33 m, drawn over the coarse 10 m ground
+// (which is kept well below it). Close in it starts at the verge's foot; by 26 to 33 m out it has blended into the coarse
+// ground. Side roads keep their own level, and on bridges and in tunnels there is none.
+stripAt = null;
+if (BK) {
+  const inTun = new Uint8Array(N);
+  for (const [r0, r1] of real.tunnels || []) for (let i = Math.max(0, Math.round(r0 / real.road.length * N) - 4); i <= Math.min(N - 1, Math.round(r1 / real.road.length * N) + 4); i++) inTun[i] = 1;
+  const inner = i => halfW(i) + 3.3;               // where the verge (or the pavement's bank) ends
+  stripAt = (x, z, coarse) => {
+    const nr = nearRoad(x, z); if (!nr || nr.d > 33 || onBridge[nr.i] || inTun[nr.i]) return null;
+    const i0 = nr.i, d = nr.d, y = nr.y, sd = (x - P[i0].x) * R[i0].x + (z - P[i0].z) * R[i0].z;
+    const st0 = halfW(i0) + (meta(i0) & (sd > 0 ? 4 : 2) ? 3.4 : 3.3);
+    if (d < st0 - 0.5) return null;
+    const b = bankH(x, z, nr); if (b === null) return null;
+    let h = y - 0.72 + (b - (y - 0.72)) * smooth(st0, st0 + 3, d);      // from the verge's foot up (or down) to the survey
+    h = h + (coarse - h) * smooth(26, 33, d);                            // and out into the coarse ground
+    const sv = nearSide(x, z);
+    if (sv && sv.d < 9) h = (sv.y - 0.35) + (h - (sv.y - 0.35)) * smooth(0.5, 9, sv.d);   // side roads keep their level
+    return h;
+  };
+  const stripMat = once('stripMat', () => { const m = terrainMat.clone(); m.onBeforeCompile = terrainMat.onBeforeCompile;
+  m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -1; m.side = THREE.DoubleSide; return m; });
+  const ST = 6, CH = 360;                          // a row every 9 m; pieces of about 540 m
+  for (let c0 = 0; c0 < N; c0 += CH) for (const side of [-1, 1]) {
+    const pos = [], uv = [], cl = [], mx = [], sh = [], idx = [];
+    let rows = 0, cols = 0;
+    for (let i = c0; i <= Math.min(LOOPED ? c0 + CH : N - 1, c0 + CH); i += ST) {
+      const ii = i % N, offs = [];
+      for (let o = 3; o <= 33; o += 1.5) offs.push(o);
+      cols = offs.length;
+      for (const o of offs) {
+        const off = Math.max(o, inner(ii) - 0.3) + (o - 3) * 0, x = P[ii].x + R[ii].x * side * off, z = P[ii].z + R[ii].z * side * off;
+        let h = meshH(x, z);
+        if (onBridge[ii] || inTun[ii]) h = meshCoarse(x, z) - 3;      // none here: tucked under the ground
+        pos.push(x, h, z); uv.push(x / 4, z / 4);
+        const ta = tileAttr(x, z); if (ta) { const { t, k } = ta; cl.push(t.col[k * 3], t.col[k * 3 + 1], t.col[k * 3 + 2]); mx.push(t.mix[k * 2], t.mix[k * 2 + 1]); sh.push(t.shade[k]); } else { cl.push(0.8, 0.95, 0.7); mx.push(0, 0); sh.push(1); }
+      }
+      if (rows) { const b = rows * cols; for (let j = 0; j + 1 < cols; j++) { const a0 = b - cols + j, a1 = a0 + 1, b0 = b + j, b1 = b0 + 1; side > 0 ? idx.push(a0, b0, a1, a1, b0, b1) : idx.push(a0, a1, b0, a1, b1, b0); } }
+      rows++;
+    }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mx, 2)); g.setAttribute('aShade', new THREE.Float32BufferAttribute(sh, 1));
+    g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, stripMat); m.receiveShadow = true; m.castShadow = true; scene.add(m);
+  }
+}
+yield;
+const asphaltMap = once('asphaltMap', () => asphaltTex());
+const asphaltNormal = once('asphaltNormal', () => { const t = imgTex(imgAsphaltN); t.repeat.set(7 / 3, 4); return t; });   // (used gently: the scan's deep cracks are not this road's)
 // where a side road leaves the route: [i * 2] on the left, [i * 2 + 1] on the right. The edge line stops across its mouth,
 // and the verge folds away, so the side road meets the asphalt directly.
-const mouth = new Uint8Array(N * 2);
+mouth = new Uint8Array(N * 2);
 for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
   const nr = nearRoad(f[k], f[k + 2]);
   if (!nr || nr.d < 3.3) continue;
@@ -1110,9 +1200,9 @@ const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
   for (let i = 0; i <= N; i++) { const j = i % N; m.set([mouth[j * 2], mouth[j * 2 + 1], mouth[j * 2], mouth[j * 2 + 1]], i * 4); }
   roadGeo.setAttribute('aMouth', new THREE.BufferAttribute(m, 2));
 }
-const asphaltPlain = asphaltTex(false), asphaltCentre = asphaltTex('centre'), asphaltEdges = asphaltTex('edges');
-const road = new THREE.Mesh(roadGeo,
-  new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 }));
+const asphaltPlain = once('asphaltPlain', () => asphaltTex(false)), asphaltCentre = once('asphaltCentre', () => asphaltTex('centre')), asphaltEdges = once('asphaltEdges', () => asphaltTex('edges'));
+road = new THREE.Mesh(roadGeo, once('roadMat', () =>
+  new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 })));
 road.receiveShadow = true;
 scene.add(road);
 road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
@@ -1137,21 +1227,8 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     }`);
 };
 
-function shoulderTex() {
-  const [c, g] = canvas2d(512, 512);
-  g.drawImage(imgGravel, 0, 0, 512, 512);
-  const gr = g.createLinearGradient(0, 0, 512, 0);       // gravel at the road edge, overgrown further out
-  gr.addColorStop(0, 'rgba(40,38,28,0.35)'); gr.addColorStop(0.3, 'rgba(46,58,24,0.8)'); gr.addColorStop(1, 'rgba(44,62,22,1)');
-  g.fillStyle = gr; g.fillRect(0, 0, 512, 512);
-  if (XMAS) {                                          // a snowbank
-    g.fillStyle = '#b4bccb'; g.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 1500; i++) { const l = 168 + rnd() * 40 | 0; g.fillStyle = `rgba(${l},${l + 5},${l + 16},0.5)`; g.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 10, 2 + rnd() * 6); }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
-  return t;
-}
-const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
+yield;
+shoulderMat = once('shoulderMat', () => new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 }));
 for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [strip(3.5, 0.005, 6.8, -0.72, 0, 1, LEN / 5), 1]]) {
   const pos = g.attributes.position.array;
   for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || meta(i % N) & (outer ? 4 : 2)) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];   // fold the verge away over a bridge, and across a junction
@@ -1159,9 +1236,10 @@ for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
-let PAVE = null;                 // the pavement's materials, also used where it turns into a side road
+yield;
 // pavements where OpenStreetMap maps them: a granite kerb, a paved strip 1.6 m wide, then the verge falls away
 {
+  PAVE = once('pave', () => {
   // paving: small concrete setts in rows (20 x 10 cm), each a slightly different shade, a row of cobbles along the kerb
   const [pc, pg2] = canvas2d(256, 512);
   pg2.fillStyle = '#6f6a63'; pg2.fillRect(0, 0, 256, 512);
@@ -1171,7 +1249,9 @@ let PAVE = null;                 // the pavement's materials, also used where it
   for (let y = 0; y < 512; y += 16) { const l = 120 + rnd() * 30 | 0; pg2.fillStyle = `rgb(${l},${l - 3},${l - 8})`; pg2.fillRect(1, y + 1, 22, 14); }   // the gutter row
   const pt = new THREE.CanvasTexture(pc); pt.wrapS = pt.wrapT = THREE.RepeatWrapping; pt.colorSpace = THREE.SRGBColorSpace; pt.anisotropy = 8;
   const kerbMat = new THREE.MeshStandardMaterial({ color: 0x8a8882, roughness: 0.9 }), paveMat = new THREE.MeshStandardMaterial({ map: pt, color: 0xd8d4cc, roughness: 0.95 });
-  PAVE = { kerbMat, paveMat };
+  return { kerbMat, paveMat };
+  });
+  const { kerbMat, paveMat } = PAVE;
   for (const outer of [0, 1]) {
     const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
     if (!any) continue;
@@ -1186,15 +1266,18 @@ let PAVE = null;                 // the pavement's materials, also used where it
   }
 }
 
+yield;
 // cycle and foot paths alongside the road with grass between, where the map has them: 2.5 m of asphalt lying on the
 // ground at the distance the map gives
-const RP = (real && real.rpath) || null;
+RP = (real && real.rpath) || null;
 if (RP) for (const sd of [0, 1]) {
+  if (sd) yield;
   const dist = i => RP[Math.min(RP.length / 2 - 1, Math.round(i / N * (RP.length / 2 - 1))) * 2 + sd] / 4;
   let any = false; for (let i = 0; i < N; i += 5) if (dist(i)) { any = true; break; }
   if (!any) continue;
   const pos = new Float32Array((N + 1) * 6), uv = new Float32Array((N + 1) * 4), idx = [], sg = sd ? 1 : -1;
   for (let i = 0; i <= N; i++) {
+    if (i % 6000 === 5999) yield;
     const j = i % N, D = dist(j), p = P[j], r = R[j];
     for (const [k, o] of [[0, D - 1.25], [1, D + 1.25]]) {
       const x = p.x + r.x * sg * Math.abs(o), z = p.z + r.z * sg * Math.abs(o);
@@ -1209,6 +1292,7 @@ if (RP) for (const sd of [0, 1]) {
   m.receiveShadow = true; scene.add(m);
 }
 
+yield;
 /* ---------- bridges: a concrete deck with parapets and a steel rail, piers down to the valley floor ---------- */
 if (bridgeRuns.length) {
   const conc = [], steel = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), zAxis = new V3(0, 0, 1), up = new V3(0, 1, 0);
@@ -1244,7 +1328,7 @@ if (bridgeRuns.length) {
     }
   }
   const box = new THREE.BoxGeometry(1, 1, 1);
-  for (const [list, mat] of [[conc, new THREE.MeshStandardMaterial({ map: speckleTex(256, 128, 46, 2600), color: 0xb9b4aa, roughness: 0.95 })],
+  for (const [list, mat] of [[conc, once('concMat', () => new THREE.MeshStandardMaterial({ map: speckleTex(256, 128, 46, 2600), color: 0xb9b4aa, roughness: 0.95 }))],
                              [steel, new THREE.MeshStandardMaterial({ color: 0x6a6f75, roughness: 0.45, metalness: 0.6 })]]) {
     const m = new THREE.InstancedMesh(box, mat, list.length);
     list.forEach((mm, i) => m.setMatrixAt(i, mm));
@@ -1253,6 +1337,7 @@ if (bridgeRuns.length) {
   st0.bridges = bridgeRuns.map(r => Math.round(r.length * LEN / N));
 }
 
+yield;
 /* ---------- chevron boards (Leitmale) on the outside of sharp bends out of town, red with a white arrow ---------- */
 if (real && COURSE_INFO.drive !== 'left') {
   const mk = dir => {
@@ -1283,13 +1368,14 @@ if (real && COURSE_INFO.drive !== 'left') {
   }
   const plane = new THREE.PlaneGeometry(1, 1), bx = new THREE.BoxGeometry(1, 1, 1);
   for (const dir of [-1, 1]) if (boards[dir].length) {
-    const m = new THREE.InstancedMesh(plane, new THREE.MeshStandardMaterial({ map: mk(dir), roughness: 0.5, side: THREE.DoubleSide }), boards[dir].length);
+    const m = new THREE.InstancedMesh(plane, once('chevron' + dir, () => new THREE.MeshStandardMaterial({ map: mk(dir), roughness: 0.5, side: THREE.DoubleSide })), boards[dir].length);
     boards[dir].forEach((mm, k) => m.setMatrixAt(k, mm)); m.castShadow = true; m.frustumCulled = false; scene.add(m);
   }
   if (posts.length) { const m = new THREE.InstancedMesh(bx, new THREE.MeshStandardMaterial({ color: 0x9a9da0, roughness: 0.6, metalness: 0.4 }), posts.length); posts.forEach((mm, k) => m.setMatrixAt(k, mm)); m.castShadow = true; m.frustumCulled = false; scene.add(m); }
   st0.chevrons = boards[-1].length + boards[1].length;
 }
 
+yield;
 /* ---------- railways, the bridges that carry railways and roads over the route, and tunnels on the route ---------- */
 // Track: a ballast bed with sleepers and two rails, on the ground as the survey has it, overhead masts where the line is
 // electrified. A bridge (a railway's or another road's) is a concrete deck from one end to the other, at least 5 m above
@@ -1364,11 +1450,12 @@ if (real && ((real.osm.rail || []).length || (real.osm.over || []).length || (re
     }
   }
   if (bal.idx.length) {
+    const t = once('ballast', () => {
     const [cv, g] = canvas2d(128, 64);                  // gravel, a sleeper across it
     g.fillStyle = '#7d766c'; g.fillRect(0, 0, 128, 64);
     for (let i = 0; i < 900; i++) { const l = 90 + rnd() * 70 | 0; g.fillStyle = `rgb(${l},${l - 6},${l - 14})`; g.fillRect(rnd() * 128, rnd() * 64, 2, 2); }
     g.fillStyle = '#4e4438'; g.fillRect(6, 22, 116, 18); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(6, 38, 116, 2);
-    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t; });
     const gb = new THREE.BufferGeometry(); gb.setAttribute('position', new THREE.Float32BufferAttribute(bal.pos, 3)); gb.setAttribute('uv', new THREE.Float32BufferAttribute(bal.uv, 2)); gb.setIndex(bal.idx); gb.computeVertexNormals();
     const mb = new THREE.Mesh(gb, new THREE.MeshStandardMaterial({ map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 })); mb.receiveShadow = true; scene.add(mb);
     const gr = new THREE.BufferGeometry(); gr.setAttribute('position', new THREE.Float32BufferAttribute(rails.pos, 3)); gr.setIndex(rails.idx); gr.computeVertexNormals();
@@ -1408,7 +1495,7 @@ if (real && ((real.osm.rail || []).length || (real.osm.over || []).length || (re
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x4a4844, roughness: 0.95, side: THREE.DoubleSide })); m.castShadow = m.receiveShadow = true; scene.add(m);
   }
   const bx = new THREE.BoxGeometry(1, 1, 1);
-  for (const [list, mat] of [[conc, new THREE.MeshStandardMaterial({ map: speckleTex(256, 128, 46, 2600), color: 0xb9b4aa, roughness: 0.95 })],
+  for (const [list, mat] of [[conc, once('concMat', () => new THREE.MeshStandardMaterial({ map: speckleTex(256, 128, 46, 2600), color: 0xb9b4aa, roughness: 0.95 }))],
                              [steel, new THREE.MeshStandardMaterial({ color: 0x6d7176, roughness: 0.5, metalness: 0.6 })],
                              [dark, new THREE.MeshStandardMaterial({ color: 0x3d3d3f, roughness: 0.9 })],
                              [lamps, new THREE.MeshStandardMaterial({ color: 0xfff1d0, emissive: 0xffd9a0, emissiveIntensity: 3 })]]) {
@@ -1420,6 +1507,7 @@ if (real && ((real.osm.rail || []).length || (real.osm.over || []).length || (re
   st0.rail = (real.osm.rail || []).length; st0.over = (real.osm.over || []).length; st0.tunnels = (real.tunnels || []).length;
 }
 
+yield;
 /* ---------- paint at junctions and crossings: stop lines, zebras, the give-way line across side roads ---------- */
 const paint = [];               // quads: centre x, y, z, along-direction x, z, length along, width across
 const paintQuad = (x, y, z, ux, uz, len, wid) => paint.push([x, y, z, ux, uz, len, wid]);
@@ -1437,10 +1525,11 @@ if (real) for (const [x, z, kind] of real.signs || []) {
   }
 }
 
+yield;
 /* ---------- side roads: the first stretch of each road that meets the route ---------- */
 const cornerWalks = [];
 if (SIDE.length) {
-  const gravelMap = imgTex(imgGravel, true);
+  const gravelMap = once('gravelMap', () => imgTex(imgGravel, true));
   const bufs = [[], []].map(() => ({ pos: [], uv: [], idx: [] })), bank = { pos: [], uv: [], idx: [] };   // bank: the earth under a way that rides above the ground
   for (const [w, kind, f0] of SIDE) {
     // The stretch starts where the side road leaves the route's centre line by 3.5 m; where it meets at a slant that
@@ -1518,6 +1607,7 @@ if (SIDE.length) {
   st0.side = SIDE.length; st0.sideBufs = bufs;
 }
 
+yield;
 // the paint, and the pavements turning the corner into side roads (1.6 m of paving behind a kerb on each side)
 if (paint.length) {
   const pos = [], idx = [];
@@ -1530,6 +1620,7 @@ if (paint.length) {
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   m.receiveShadow = true; scene.add(m);
 }
+yield;
 // arrows in the rider's lane where the map gives its lanes' directions, painted mini roundabouts, and the kerbed
 // splitter islands where the route meets a roundabout
 {
@@ -1622,6 +1713,7 @@ if (cornerWalks.length && PAVE) {
   }
 }
 
+yield;
 /* ---------- front yards of the houses along the route: a few plain rules for what lies between pavement and house ----------
    OpenStreetMap says "residential" and little more, so the yard in front of each house is laid out by rule:
    - a drive, 3 m wide, from the street to the side of the house (to its garage, if the map has one close by);
@@ -1667,11 +1759,13 @@ if (real && (real.osm.buildings || []).length) {
   }
 }
 
+yield;
 /* ---------- car parks and the rest of roundabout rings: asphalt laid over the ground, 2 m squares ---------- */
 if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] of [[real.pavedSet, false], [real.sqSet, true]]) {
   if (!cells.size) continue;
-  const pos = [], uv = [], idx = [];
+  const pos = [], uv = [], idx = []; let nc = 0;
   for (const key of cells) {
+    if (++nc % 1200 === 0) yield;
     if (paving && real.pavedSet.has(key)) continue;
     const x = (Math.floor(key / 65536) - 32768) * 2, z = (key % 65536 - 32768) * 2;
     const cx = x + 1, cz = z + 1, nr = nearRoad(cx, cz);
@@ -1699,6 +1793,20 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
     const kg = new THREE.CylinderGeometry(ri, ri + 0.05, 0.45, 32, 1, true), km = new THREE.Mesh(kg, kerb);
     km.position.set(cx, meshH(cx, cz) - 0.06, cz); km.material.side = THREE.DoubleSide; km.receiveShadow = true; scene.add(km);
   }
+}
+
+}
+let roadWorld = new THREE.Group();
+for (const _ of buildRoadWorld(roadWorld)); scene.add(roadWorld);
+// the old group taken down: its meshes, and what was made for them alone (not the shared materials and textures)
+function dropGroup(g) {
+  const keep = new Set(MEMO.values());
+  g.parent && g.parent.remove(g);
+  g.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.isInstancedMesh) o.dispose();
+    for (const m of [].concat(o.material || [])) if (!keep.has(m)) { for (const k of ['map', 'roughnessMap', 'normalMap']) if (m[k] && !keep.has(m[k])) m[k].dispose(); m.dispose(); }
+  });
 }
 
 /* ---------- grass along the verge (chunks, only the near ones are drawn) ---------- */
@@ -1735,9 +1843,10 @@ grassMat.onBeforeCompile = s => {
 };
 const chunks = [];
 {
-  const PER = 40, COUNT = QL.grass, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
+  const PER = 40, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const build = c0 => {
-    const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
+    const COUNT = QL.grass, mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
+    const keep = seed; reseed(c0, 0, 11);
     for (let k = 0; k < COUNT; k++) {
       const i0 = c0 + Math.floor(rnd() * PER), i = Math.min(N - 1, i0), side = rnd() < 0.5 ? -1 : 1, hw = halfW(i), d = hw + 0.1 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
       const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
@@ -1753,10 +1862,23 @@ const chunks = [];
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
     }
+    seed = keep;
     mesh.computeBoundingSphere(); mesh.receiveShadow = true; scene.add(mesh);     // drawn only when in view
     return mesh;
   };
   if (!XMAS) for (let c0 = 0; c0 + PER <= N; c0 += PER) chunks.push({ c: P[c0 + PER / 2], mesh: null, build: () => build(c0) });
+  // a new detail level: the tufts that stand are sown again with the new count, one patch a frame, nearest first
+  let sown = QL.grass;
+  qlHooks.push(async () => {
+    if (sown === QL.grass) return; sown = QL.grass;
+    const near = chunks.filter(c => c.mesh), at0 = camera.position;
+    near.sort((a, b) => Math.hypot(a.c.x - at0.x, a.c.z - at0.z) - Math.hypot(b.c.x - at0.x, b.c.z - at0.z));
+    for (const c of near) {
+      await new Promise(ok => requestAnimationFrame(() => ok()));
+      if (!c.mesh || c.mesh.count === QL.grass) continue;
+      const old = c.mesh; c.mesh = c.build(); scene.remove(old); old.dispose();
+    }
+  });
 }
 
 /* ---------- 19th-century touches (Leckhampton): sheep on the hill, hay stooks in the vale ---------- */
@@ -1852,19 +1974,23 @@ const frameHooks = [];            // called every frame (add-ons, and things tha
     const cx = uMeadow.value.x, cz = uMeadow.value.y, o = fieldO.value;
     if (Math.abs(cx - (o.x + 480)) > 250 || Math.abs(cz - (o.y + 480)) > 250) fill(Math.round(cx / 10) * 10 - 480, Math.round(cz / 10) * 10 - 480);
   });
-  const S = 260, COUNT = QL.meadow, WIDEN = Math.sqrt(260000 / QL.meadow) ** 0.6, inst = new Float32Array(COUNT * 4), tall = new Float32Array(COUNT), tint = new Float32Array(COUNT * 3), col = new THREE.Color();
+  const S = 260, MAXC = Math.max(...Object.values(QLS).map(q => q.meadow)), inst = new Float32Array(MAXC * 4), tall = new Float32Array(MAXC), tint = new Float32Array(MAXC * 3), col = new THREE.Color();
+  const meadowFill = () => { const COUNT = QL.meadow, WIDEN = Math.sqrt(260000 / QL.meadow) ** 0.6;
   for (let i = 0; i < COUNT; i++) {
     inst.set([rnd() * S, rnd() * S, rnd() * 6.283, (0.6 + rnd() * 0.6) * WIDEN], i * 4);
     tall[i] = 0.3 + rnd() * 0.6;
     col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25); tint.set([col.r, col.g, col.b], i * 3);
-  }
+  } };
+  meadowFill();
   const geo = new THREE.InstancedBufferGeometry();
   geo.index = tuftGeo.index;
   for (const a of ['position', 'normal', 'uv']) geo.setAttribute(a, tuftGeo.attributes[a]);
   geo.setAttribute('aInst', new THREE.InstancedBufferAttribute(inst, 4));
   geo.setAttribute('aTall', new THREE.InstancedBufferAttribute(tall, 1));
   geo.setAttribute('color', new THREE.InstancedBufferAttribute(tint, 3));
-  geo.instanceCount = COUNT;
+  geo.instanceCount = QL.meadow;
+  qlHooks.push(() => { if (geo.instanceCount === QL.meadow) return; const keep = seed; reseed(QL.meadow, 0, 12); meadowFill(); seed = keep;
+    for (const a of ['aInst', 'aTall', 'color']) geo.attributes[a].needsUpdate = true; geo.instanceCount = QL.meadow; });
   const mat = new THREE.MeshStandardMaterial({ map: grassMat.map, alphaTest: 0.45, roughness: 1, vertexColors: true });
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uTime, uField: { value: field }, uFieldO: fieldO, uMeadowC: uMeadow, uGrassTint, uSnowCover });
@@ -1977,7 +2103,7 @@ if (XMAS) {
   smokeAt.forEach((p, k) => { for (let i = 0; i < PUFFS; i++) { sp.set(p, (k * PUFFS + i) * 3); ph[k * PUFFS + i] = rnd(); } });
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
   const smoke = new THREE.Points(sg, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)) }, uCol: { value: new V3(0.5, 0.52, 0.6) } },
+    transparent: true, depthWrite: false, uniforms: { uTime, uPx: pxQ(), uCol: { value: new V3(0.5, 0.52, 0.6) } },
     vertexShader: `uniform float uTime, uPx; attribute float aPh; varying float vA;
       void main(){
         float age = fract(uTime * 0.07 + aPh);
@@ -2097,6 +2223,8 @@ if (XMAS) {
   const tk2 = (x, z) => tkey(Math.floor(x / TILE), Math.floor(z / TILE)), put = (m, k, v) => (m.get(k) || m.set(k, []).get(k)).push(v);
   const treesB = new Map(), houseB = new Map(), bankB = new Map(), pathB = new Map();
   const occ = new Set(), okG = (x, z) => !occ.has((Math.floor(x / 3) + 8192) * 16384 + Math.floor(z / 3) + 8192);
+  const loadTreeData = () => {
+  built.clear(); occ.clear(); treesB.clear(); houseB.clear(); bankB.clear();
   if (real) {
     for (const [bx, bz, w] of real.osm.buildings) for (let dx = -w / 2 - 4; dx <= w / 2 + 4; dx += 10) for (let dz = -w / 2 - 4; dz <= w / 2 + 4; dz += 10) built.add(cellKey(bx + dx, bz + dz));
     for (const [x, z, w, d, a] of real.osm.buildings) {
@@ -2111,10 +2239,13 @@ if (XMAS) {
       for (let k = 0; k < n; k++) { const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1); let dx = c[b * 2] - c[a * 2], dz = c[b * 2 + 1] - c[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1; put(bankB, tk2(c[k * 2], c[k * 2 + 1]), [c[k * 2], c[k * 2 + 1], dx / l, dz / l, w]); }
     }
   }
+  };
+  loadTreeData(); reloadTreeData = loadTreeData;
   for (let i = 0; i < N; i++) if (i % 3 === 0 || i % 5 === 0) {      // which bits of the route reach into which tile (out to 430 m)
     const seen = new Set();
     for (const [a, b] of [[-430, -430], [430, -430], [-430, 430], [430, 430], [0, 0], [-430, 0], [430, 0], [0, -430], [0, 430]]) { const k = tk2(P[i].x + a, P[i].z + b); if (!seen.has(k)) { seen.add(k); put(pathB, k, i); } }
   }
+  const buildWater = scene => {
   if (real) {
     // ponds, lakes and rivers mapped as areas: a flat water surface at the level of their lowest shore
     for (const c of real.osm.ponds || []) {
@@ -2149,6 +2280,8 @@ if (XMAS) {
       water.receiveShadow = true; scene.add(water);
     }
   }
+  };
+  buildWater(waterWorld); scene.add(waterWorld); rebuildWater = buildWater;
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
   const fh2 = (x, z) => { const v = Math.sin(Math.floor(x) * 12.9898 + Math.floor(z) * 78.233) * 43758.5453; return v - Math.floor(v); };     // the same tree for the same spot, every time
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
@@ -2173,6 +2306,7 @@ if (XMAS) {
       // orchards (Streuobstwiesen) and scrub as the map draws them: fruit trees in loose rows about 10 m apart, low bushes
       if (real.lu) for (let z = t.z0 + 5; z < t.z0 + TILE; z += 10) for (let x = t.x0 + 5; x < t.x0 + TILE; x += 10) {
         const u = real.landuse(x, z); if (u !== 4 && u !== 7) continue;
+        reseed(x, z, 1);
         const jx = x + (rnd() - 0.5) * 4, jz = z + (rnd() - 0.5) * 4, nr = nearRoad(jx, jz), close = nr && nr.d < 60;
         if ((nr && nr.d < 8) || built.has(cellKey(jx, jz))) continue;
         const sd = nearSide(jx, jz); if (sd && sd.d < 3) continue;
@@ -2183,6 +2317,7 @@ if (XMAS) {
       }
       // right beside the road, finer than the 10 m grid above: thickets on the banks and trees in the gardens and parks
       for (const i of path) if (i % 3 === 0) for (const sd of [-1, 1]) for (let off2 = 6; off2 < 45; off2 += 3) {
+        reseed(i, sd * off2, 2);
         const x = P[i].x + R[i].x * sd * off2 + (rnd() - 0.5) * 2.5, z = P[i].z + R[i].z * sd * off2 + (rnd() - 0.5) * 2.5;
         if (!inT(x, z)) continue;
         const u = real.landuse(x, z); if (u !== 7 && u !== 6) continue;
@@ -2196,6 +2331,7 @@ if (XMAS) {
       for (const [x, z, w, d, , , , kind] of houseB.get(key) || []) {
         if (kind === 3 || kind === 5 || w * d > 450 || w * d < 40) continue;
         const nr0 = nearRoad(x, z); if (!nr0 || nr0.d > 220) continue;
+        reseed(x, z, 3);
         const k = rnd() < 0.45 ? 0 : rnd() < 0.7 ? 1 : 2;
         for (let j = 0; j < k; j++) {
           const a = rnd() * Math.PI * 2, r = Math.max(w, d) / 2 + 3 + rnd() * 6, gx = x + Math.cos(a) * r, gz = z + Math.sin(a) * r;
@@ -2208,6 +2344,7 @@ if (XMAS) {
       }
       // the banks of streams: alders, willows and bushes, with gaps
       for (const [x, z, dx, dz, w] of bankB.get(key) || []) for (const sd of [1, -1]) {
+        reseed(x, z, 4 + sd);
         if (rnd() < 0.6) continue;
         const off2 = w / 2 + 1 + rnd() * 3, bx = x + sd * -dz * off2 + (rnd() - 0.5) * 3, bz = z + sd * dx * off2 + (rnd() - 0.5) * 3;
         const nr = nearRoad(bx, bz); if ((nr && nr.d < 7) || built.has(cellKey(bx, bz))) continue;
@@ -2217,6 +2354,7 @@ if (XMAS) {
       // the woods by the road as a closed stand: a tree about every 7 m out to 130 m (that is what you see of a wood), thinner
       // further out; and the fringe of bushes where a wood meets open land
       for (const i of path) if (i % 5 === 0) for (const sd of [-1, 1]) for (let off0 = 11; off0 < 420; off0 += off0 < 130 ? 7 : 16) {
+        reseed(i, sd * off0, 6);
         const off2 = off0 + (rnd() - 0.5) * 5, x = P[i].x + R[i].x * sd * off2 + (rnd() - 0.5) * 7, z = P[i].z + R[i].z * sd * off2 + (rnd() - 0.5) * 7;
         if (!inT(x, z)) continue;
         const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
@@ -2228,6 +2366,7 @@ if (XMAS) {
     }
     // the woods further out (and the valley's own woods): trees where there is woodland, never on a building
     for (let n = 0; n < (real ? 1800 : 2600); n++) {
+      if (real) reseed(t.i * 7919 + t.j, n, 7);
       const x = t.x0 + rnd() * TILE, z = t.z0 + rnd() * TILE, nr = nearRoad(x, z), d = nr ? nr.d : 999;
       if (d < 11) continue;
       const sd = nearSide(x, z); if (sd && sd.d < 4) continue;
@@ -2301,6 +2440,7 @@ if (XMAS) {
   const birch = kind === 2 && fh2(list[0][0] + 7, list[0][2]) < 0.5;
   const fol = new THREE.InstancedMesh(kind === 1 ? pineGeo : folGeo, kind === 1 ? pineMat : folMat, list.length), trunk = new THREE.InstancedMesh(kind === 1 ? pineTrunk : trunkGeo, birch ? birchMat : trunkMat, list.length);
   list.forEach(([x, y, z, small], i) => {
+    if (real) reseed(x, z, 8);
     const s = small ? small * (0.85 + rnd() * 0.3) : 0.9 + rnd() * 0.9;
     const [kx, ky] = [[1, 1], [kind === 1 ? 0.9 : 1, kind === 1 ? 1.15 : 1], [0.55, 1.3], [1.3, 0.72]][kind];
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * kx * (0.85 + rnd() * 0.3), s * ky, s * kx * (0.85 + rnd() * 0.3));
@@ -2358,7 +2498,7 @@ if (xl.p.length) {         // every Christmas light is one glowing point; bright
   g.setAttribute('position', new THREE.Float32BufferAttribute(xl.p, 3)); g.setAttribute('aCol', new THREE.Float32BufferAttribute(xl.c, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
   const lights = new THREE.Points(g, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime, uPx: { value: innerHeight * Math.min(devicePixelRatio, QL.pr) / (2 * Math.tan(0.6)) } },
+    uniforms: { uTime, uPx: pxQ() },
     vertexShader: `uniform float uTime, uPx; attribute vec3 aCol; attribute float aPh; varying vec3 vCol;
       void main(){
         vec4 mv = viewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv;
@@ -2395,6 +2535,10 @@ if (!EAGER) {
     for (const [, t, d] of todo) { tileMesh.build(t); treesFor(t); if (!all || d > 1500) break; }
   };
 }           // builds the squares of land the rider can see (set below for real courses)
+// The houses, hedges, walls, lamps, signs and posts: built by buildHouses into a group of their own, built again into a
+// new group when better data come in while riding
+let houseApply = null, houseUi = false;
+function* buildHouses(scene) {           // (scene: the group it all goes into)
 if (real && real.osm) {                 // (also with no houses yet: walls, rails, posts and signs along the road)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
@@ -2560,6 +2704,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     -.5, 0, .5, .5, 0, .5, .25, 1, 0,     -.5, 0, .5, .25, 1, 0, -.25, 1, 0,
     -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
   hip.computeVertexNormals();
+  yield;
   const B = real.osm.buildings, box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   // the old village cores lie round their churches: there half-timbered houses are common, in the new streets rare
   const CHURCH = B.filter(b => b[7] === 3).map(b => [b[0], b[1]]);
@@ -2587,7 +2732,9 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     }
     const near = !farFromRoad(x, z); (near ? into.close : into.far).push(b); return b;
   };
+  let nb = 0;
   if (SHOW_TOWN) for (let b of B) {
+    if (++nb % 1500 === 0) yield;                    // (rebuilt during a ride: a share of them a frame)
     const [x, z, w, d, ang] = b, c = Math.cos(ang), sn = Math.sin(ang);
     if (!clearOfRoads(x, z, w, d, c, sn)) {
       // the map's outline is drawn as its bounding box, which for an L-shaped church or farm reaches further than the
@@ -2609,6 +2756,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     // the nearest place on the map caps it: a village's dense core is still a village
     const CAP = { city: 1, suburb: 0.9, town: 0.75, village: 0.3, hamlet: 0.15 }, places = (real.osm.places || []).filter(p => CAP[p[3]]);
     for (const b of B) {
+      if (++nb % 4000 === 0) yield;
       let n = 0; const cx = Math.floor(b[0] / UB), cz = Math.floor(b[1] / UB);
       for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (const o of ub.get((cx + dx) * 65536 + cz + dz) || []) if (Math.hypot(o[0] - b[0], o[1] - b[1]) < 90) n++;
       let cap = 0.4, best = 2500;
@@ -2672,6 +2820,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     const solar = inst(box, solarMat, n), q2 = new THREE.Quaternion(), qx = new THREE.Quaternion(), xAxis = new V3(1, 0, 0);
     for (const b of list) {
       let [x, z, w, d, ang, h, roof, kind = 0, bcol = '', rcol = '', rshape = 0] = b;
+      reseed(x, z, 9);
       const c = Math.cos(ang), sn = Math.sin(ang);
       let lo = 1e9, hi = -1e9;
       for (const [u, v] of [[0, 0], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]]) { const y = meshH(x + u * c - v * sn, z + u * sn + v * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
@@ -2785,6 +2934,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   // ---------- what is built where: the land is cut into 600 m squares, and only the squares the rider can see are built.
   // Ahead of him (a half circle, 2 km out) the houses; within about 1 km the hedges, walls, rails, fences, lamps and signs
   // too. Behind him only a little, with less detail; squares that fall well behind are taken down again.
+  yield;
   const BOX = 600, cells = new Map(), L = real.osm.lines;
   const cellOf = (x, z) => {
     const a = Math.floor(x / BOX), b = Math.floor(z / BOX), k = a + ',' + b;
@@ -2846,6 +2996,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     window.__barriers = [...cells.values()].reduce((a, c) => { for (const l of c.L) if (l.length > 5) a[l[4]] = (a[l[4]] || 0) + 1; return a; }, {});
   }
 
+  yield;
   // the materials are shared by all squares
   const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 500; i++) { const l = 30 + rnd() * 50 | 0; hg.fillStyle = `rgb(${l * 0.7 | 0},${l + 20},${l * 0.4 | 0})`; hg.fillRect(rnd() * 64, rnd() * 64, 2 + rnd() * 3, 2 + rnd() * 3); }
@@ -2886,6 +3037,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     }
     for (const m of [hm, wm]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
+  yield;
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, metalness: 0.75, roughness: 0.42 }), postMat = new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.6, roughness: 0.5 });
   const [fc, fg] = canvas2d(64, 32); fg.fillStyle = '#7a5f3c';
   fg.fillRect(0, 0, 4, 32); fg.fillRect(30, 4, 4, 28); fg.fillRect(60, 0, 4, 32); fg.fillRect(0, 7, 64, 3); fg.fillRect(0, 17, 64, 3);
@@ -2931,6 +3083,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     const n = c.L.length, hedges = im(box, hedgeMat, n), walls = im(box, stoneWallMat, n), rails = im(box, steel, n), posts = im(box, postMat, n), fences = im(fenceGeo, fenceMat, n);
     const guards = im(box, guardStoneMat, n), retain = im(box, real.alpine ? graniteWallMat : stoneWallMat, n);
     for (const [x1, z1, x2, z2, kind, hgt, ry0] of c.L) {
+      reseed(x1, z1, 10);
       const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, len = Math.hypot(x2 - x1, z2 - z1), a = -Math.atan2(z2 - z1, x2 - x1), ry = ry0 ?? meshH(mx, mz), y = ry0 ?? meshH(mx, mz);
       if (kind === 0) put(hedges, mx, y - 0.5, mz, a, len + 0.5, 2.1 + rnd() * 0.3, 1.3 + rnd() * 0.3);
       else if (kind === 1) put(walls, mx, y - 0.5, mz, a, len + 0.3, 1.6, 0.55);
@@ -2992,20 +3145,21 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     btn.textContent = 'Houses: ' + MODES.find(([k]) => k === mode)[1].toLowerCase();
     try { localStorage.setItem(HOUSES_KEY, mode); } catch {}
   };
-  if (far.length || close.length) {
-    btn.hidden = false; apply(mode);
-    choiceMenu(btn, () => MODES.map(([id, label]) => ({ id, label, on: id === mode })), apply);
-    btn.onclick = () => apply(MODES[(MODES.findIndex(([k]) => k === mode) + 1) % MODES.length][0]);
-  }
+  houseApply = apply;
+  if ((far.length || close.length) && !houseUi) {
+    houseUi = true; btn.hidden = false; apply(mode);
+    choiceMenu(btn, () => { let cur = mode; try { cur = localStorage.getItem(HOUSES_KEY) || mode; } catch {} return MODES.map(([id, label]) => ({ id, label, on: id === cur })); }, m => houseApply(m));
+    btn.onclick = () => { let m = mode; try { m = localStorage.getItem(HOUSES_KEY) || mode; } catch {} houseApply(MODES[(MODES.findIndex(([k]) => k === m) + 1) % MODES.length][0]); };
+  } else if (houseUi) { try { const m = localStorage.getItem(HOUSES_KEY); if (m) mode = m; } catch {} apply(mode); }
 
   const take = grp => { if (!grp) return null; scene.remove(grp); grp.traverse(o => { if (o.isInstancedMesh) { o.dispose(); if (o.geometry.attributes.aFac) o.geometry.dispose(); } }); return null; };
   const cull = grp => { grp.traverse(o => { if (o.isInstancedMesh) { o.frustumCulled = true; o.computeBoundingSphere(); } }); return grp; };
-  const FULL = 1000, FAR = QL.far, HALF = BOX * 0.71;
+  const FULL = 1000, HALF = BOX * 0.71;
   // how much of a square is wanted, seen from where the rider is and where he looks: 2 everything, 1 the houses, 0 nothing
   const want = (c, px, pz, tx, tz) => {
     const dx = c.cx - px, dz = c.cz - pz, d = Math.hypot(dx, dz) - HALF, ahead = dx * tx + dz * tz + HALF;
     if (ahead > 0 && d < FULL) return 2;
-    if (ahead > 0 && d < FAR) return 1;
+    if (ahead > 0 && d < QL.far) return 1;
     if (d < 350) return 1;                         // behind him, close by: the houses only
     return 0;
   };
@@ -3022,7 +3176,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       if (w >= 1 && !c.far3 && (c.far.length || c.close.length)) todo.push([dd, c, 1]);
       if (w >= 2 && !c.lines3 && (c.L.length || c.lamps.length || c.signs.length || c.posts.length)) todo.push([dd + 300, c, 2]);
       // taken down only well outside what is wanted, so nothing flickers at the edges
-      if (w === 0 && dd > 700 && (c.far3 || c.close3) && (dd > FAR + 800 || (c.cx - px) * tx + (c.cz - pz) * tz < -900)) { c.far3 = take(c.far3); c.close3 = take(c.close3); }
+      if (w === 0 && dd > 700 && (c.far3 || c.close3) && (dd > QL.far + 800 || (c.cx - px) * tx + (c.cz - pz) * tz < -900)) { c.far3 = take(c.far3); c.close3 = take(c.close3); }
       if (w < 2 && c.lines3 && dd > FULL + 600) c.lines3 = take(c.lines3);
     }
     todo.sort((a, b) => a[0] - b[0]);
@@ -3055,8 +3209,12 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     return n;
   };
 }
+}
+let houseWorld = new THREE.Group();
+for (const _ of buildHouses(houseWorld)); scene.add(houseWorld);
 
 /* ---------- power lines where the map has them: steel lattice masts for the big ones, wooden poles for the small ---------- */
+function buildPower(scene) {
 if (real && (real.osm.power || []).length) {
   const big = [], small = [], wires = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3();
   const ARMS = { 1: [[-4.5, 24], [4.5, 24], [-3, 29], [3, 29]], 0: [[-0.75, 8.6], [0, 9.1], [0.75, 8.6]] };
@@ -3094,6 +3252,9 @@ if (real && (real.osm.power || []).length) {
   }
   if (wires.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3)); scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x33363a, transparent: true, opacity: 0.8 }))); }
 }
+}
+let powerWorld = new THREE.Group();
+buildPower(powerWorld); scene.add(powerWorld);
 
 /* ---------- clouds and dust motes ---------- */
 const hazeLum = (hazeCol.r + hazeCol.g + hazeCol.b) / 3;
@@ -3388,22 +3549,24 @@ function drawHeadUnit(kmh, w) {
 
 /* ---------- lens ---------- */
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * pixelRatio(), innerHeight * pixelRatio(), { type: THREE.HalfFloatType, samples: QL.msaa }));
+const MAX_TAPS = Math.max(...Object.values(QLS).map(q => q.taps));
 composer.setPixelRatio(pixelRatio());
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.6, 3.5);
-if (QL.bloom) composer.addPass(bloom);
+bloom.enabled = QL.bloom; composer.addPass(bloom);
 const rays = new ShaderPass({      // light shafts: smear the bright sky outward from the sun
-  uniforms: { tDiffuse: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) }, uAmt: { value: 0 }, uThr: { value: hazeLum * 2.0 } },
+  uniforms: { tDiffuse: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) }, uAmt: { value: 0 }, uThr: { value: hazeLum * 2.0 }, uTaps: { value: QL.taps } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform vec2 uSunUv; uniform float uAmt, uThr; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform vec2 uSunUv; uniform float uAmt, uThr, uTaps; varying vec2 vUv;
     void main(){
       vec3 base = texture2D(tDiffuse, vUv).rgb;
       vec2 d = uSunUv - vUv;
       float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
       vec3 acc = vec3(0.); float w = 1., tot = 0.;
-      for (int i = 0; i < ${QL.taps}; i++) {
-        vec2 uv = vUv + d * ((float(i) + j) / ${QL.taps}.) * 0.92;
+      for (int i = 0; i < ${MAX_TAPS}; i++) {
+        if (float(i) >= uTaps) break;
+        vec2 uv = vUv + d * ((float(i) + j) / uTaps) * 0.92;
         float inb = step(0., uv.x) * step(uv.x, 1.) * step(0., uv.y) * step(uv.y, 1.);
         vec3 c = texture2D(tDiffuse, uv).rgb;
         acc += c * smoothstep(uThr, uThr * 2.5, dot(c, vec3(0.3, 0.6, 0.1))) * w * inb;
@@ -3466,16 +3629,21 @@ const lens = new ShaderPass({
     }`
 });
 composer.addPass(lens);
-const fxaa = QL.msaa ? null : new ShaderPass(FXAAShader);          // Low: a cheap edge filter instead of multisampling
-if (fxaa) composer.addPass(fxaa);
+const fxaa = new ShaderPass(FXAAShader);          // Low: a cheap edge filter instead of multisampling
+fxaa.enabled = !QL.msaa; composer.addPass(fxaa);
 function applyRes() {
   const pr = pixelRatio();
   renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight);
   composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
-  if (fxaa) fxaa.material.uniforms.resolution.value.set(1 / (innerWidth * pr), 1 / (innerHeight * pr));
+  fxaa.material.uniforms.resolution.value.set(1 / (innerWidth * pr), 1 / (innerHeight * pr));
   uPx.value = innerHeight * pr / (2 * Math.tan(0.6));
 }
 applyRes();
+qlHooks.push(() => {
+  bloom.enabled = QL.bloom; fxaa.enabled = !QL.msaa; rays.uniforms.uTaps.value = QL.taps;
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) if (rt.samples !== QL.msaa) { rt.samples = QL.msaa; rt.dispose(); }
+  applyRes();
+});
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   applyRes();
@@ -3492,7 +3660,7 @@ try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); session
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
 else if (CHOICE && CHOICE.s != null) st.s = CHOICE.s;               // ride on from the spot of last time
-window.ride = st; st.cloudSh = CLOUD_SH; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
+window.ride = st; st.cloudSh = CLOUD_SH; st.sunDir = sunDir; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
@@ -3781,7 +3949,7 @@ function waitAtStart() {
   }, 300);
 }
 let resumeDemo = true; try { resumeDemo = (JSON.parse(localStorage.getItem('golden-hour-ride-next') || '{}') || {}).mode === 'demo'; } catch {}
-if (resume && resume.hold) waitAtStart();                                     // it was waiting before the page reloaded (map or detail): it still waits
+if (resume && resume.hold) waitAtStart();                                     // it was waiting before the page reloaded (graphics reset, Strava sign-in): it still waits
 else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
   waitAtStart();
 } else if (!resume && SCENERY === null && !CHOICE) {
@@ -3800,7 +3968,7 @@ else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
   $('sc-hr').onclick = () => { if ($('hrbtn')) $('hrbtn').click(); };
   // signed in with Strava: your rides go there (and, soon, your routes and settings follow you to any device)
   $('sc-sv').onclick = () => st.stravaConnect && st.stravaConnect();
-  setTimeout(() => { if (st.stravaConnect && !st.stravaSignedIn()) $('sc-sv').hidden = false; }, 1500);
+  setTimeout(() => { if ($('sc-sv') && st.stravaConnect && !st.stravaSignedIn()) $('sc-sv').hidden = false; }, 1500);     // (the card may be gone already)
   $('sc-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('sc-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); close(); };
   // the trainer's power, the slider or the arrow keys set off as well
   if (navigator.bluetooth && !navigator.bluetooth.getDevices) $('sc-wait').innerHTML = '<small style="opacity:.75">To have Chrome find your trainer by itself next time: chrome://flags → “Use the new permissions backend for Web Bluetooth” → on.</small>';
@@ -3980,7 +4148,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   // a route with no map yet: its houses come in small squares from where you stand, while the full map is fetched
   if (real && real.liveHouses && real.origin && addHousesLive && SCENERY === null) import('./js/livehouses.js')
     .then(m => { const c = document.createElement('div'); c.id = 'housechip'; c.textContent = 'Houses round you: asking the map…'; document.body.append(c); setTimeout(() => c.remove(), 120000);
-      return m.start({ real, st, at, mkPose, LEN, addHouses: addHousesLive, onReady: () => liveReady(), onCount: (n, sq) => { const c = $('housechip'); if (c) c.textContent = `Houses round you: ${n} (${sq} squares)`; } }); })
+      return (liveHousesCtl = m.start({ real, st, at, mkPose, LEN, addHouses: l => addHousesLive ? addHousesLive(l) : 0, onReady: () => liveReady(), onCount: (n, sq) => { const c = $('housechip'); if (c) c.textContent = `Houses round you: ${n} (${sq} squares)`; } })); })
     .catch(err => { console.warn('live houses:', err); liveReady(); });
   // what was picked on the start screen
   if (CHOICE && !resume) {
@@ -4064,6 +4232,7 @@ if (real && real.origin && !COURSE_INFO.vintage) {
   hz.busy = false;
   };
   build(0, 0);
+  rebuildHorizon = () => { if (!hz.busy) build(hz.cx, hz.cz); };
   const hp = mkPose();
   frameHooks.push(() => {
     if (hz.busy || (uTime.value % 2) > 0.06) return;
@@ -4075,27 +4244,57 @@ if (real && real.origin && !COURSE_INFO.vintage) {
 
 $('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });      // back to 0 and stand there until you set off
 
-// sun by the clock: kept in this browser, the page reloads with it
+// sun by the clock: kept in this browser. Switched during a ride the sun moves to its new place over a few seconds, then
+// what was worked out from it follows: the sky the road and walls reflect, and the shadows of the far ridges on the ground
+// (a tile a frame, nearest first). By the clock it goes on moving with the time, a step every quarter hour.
+let sunGlide = null;
+function setSunTo(now) {
+  SUN_NOW = now;
+  const [e1, a1] = sunAim(now), e0 = SUN_ELEV, a0 = SUN_AZ, da = ((a1 - a0) % 360 + 540) % 360 - 180;
+  if (Math.abs(e1 - e0) < 0.2 && Math.abs(da) < 0.2) return;
+  const my = sunGlide = {}, t0 = performance.now(), D = 6000, rad = THREE.MathUtils.degToRad;
+  const step = () => {
+    if (sunGlide !== my) return;
+    const f = Math.min(1, (performance.now() - t0) / D), k = f * f * (3 - 2 * f);
+    SUN_ELEV = e0 + (e1 - e0) * k; SUN_AZ = a0 + da * k;
+    sunDir.setFromSphericalCoords(1, rad(90 - SUN_ELEV), rad(SUN_AZ));
+    sunFlat.set(sunDir.x, 0, sunDir.z).normalize();
+    sky.material.uniforms.sunPosition.value.copy(sunDir);
+    if (f < 1) requestAnimationFrame(step); else reshade();
+  };
+  const reshade = async () => {
+    setWeather(wxName);                                  // bakes what the road and walls reflect again, from the new sky
+    tCache = null;
+    for (const t of tileList) if (!t.chunk) t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null;
+    const c = camera.position, near = tileList.filter(t => t.chunk).sort((a, b) => Math.hypot(a.x0 + 500 - c.x, a.z0 + 500 - c.z) - Math.hypot(b.x0 + 500 - c.x, b.z0 + 500 - c.z));
+    for (const t of near) {
+      await frame();
+      if (sunGlide !== my) return;
+      if (t.chunk && !t.prev && t.col) tileMesh.rebuild(t, { H: t.H, col: t.col, mix: t.mix, shade: t.shade }, null, true);
+    }
+  };
+  requestAnimationFrame(step);
+}
 {
   const btn = $('sunclock');
-  btn.textContent = SUN_NOW ? (SUN_NOW.night ? 'Sun: by the clock (night)' : `Sun: by the clock (${Math.round(SUN_ELEV)}°)`) : 'Sun: weather';
+  const label = () => { btn.textContent = SUN_NOW ? (SUN_NOW.night ? 'Sun: by the clock (night)' : `Sun: by the clock (${Math.round(sunAim(SUN_NOW)[0])}°)`) : 'Sun: weather'; };
+  label();
   btn.addEventListener('click', () => {
     try { localStorage.setItem(SUNCLOCK_KEY, SUN_NOW ? '0' : '1'); } catch {}
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
-      logT: st.logRide.t, secs: st.logRide.s }));
-    (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
+    setSunTo(sunClock()); label();
   });
+  setInterval(() => { if (SUN_NOW) { setSunTo(sunClock()); label(); } }, 60e3);
 }
-// detail level: kept in this browser, the page reloads with it and you ride on from the same spot
+// detail level: kept in this browser and put into the running ride (the soft shadow edges alone follow on the next start)
 {
   const LBL = { low: 'Low', medium: 'Medium', high: 'High' }, btn = $('detail');
   btn.textContent = 'Detail: ' + LBL[QUALITY];
   const pick = q => {
-    if (q === QUALITY) return;
+    if (q === QUALITY || !QLS[q]) return;
     try { localStorage.setItem(QUALITY_KEY, q); } catch {}
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
-      logT: st.logRide.t, secs: st.logRide.s }));
-    (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
+    QUALITY = q; Object.assign(QL, QLS[q]);
+    for (const h of qlHooks) try { h(); } catch (e) { console.warn('detail:', e); }
+    btn.textContent = 'Detail: ' + LBL[QUALITY];
   };
   choiceMenu(btn, () => Object.keys(LBL).map(id => ({ id, label: LBL[id], on: id === QUALITY })), pick);
   btn.addEventListener('click', () => pick({ low: 'medium', medium: 'high', high: 'low' }[QUALITY]));
@@ -4191,70 +4390,164 @@ $('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });     
   window.closeMenu = close;
 }
 
-/* ---------- a route planned in a hurry: its survey heights are built while you ride ---------- */
-// Only map details missing (an older builder laid it out, or the map server failed last time): that goes on quietly
-// and the next ride has them; nothing to restart for. After a failed try it waits half an hour before asking again.
-const MAP_TRIED = 'golden-hour-ride-maptried-' + COURSE, mapOnly = COURSE_INFO.quality === 'nomap';
-if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part' || (mapOnly && Date.now() - (+localStorage.getItem(MAP_TRIED) || 0) > 30 * 60e3))) {
-  // a route started in a hurry first gets its houses and map for the next km (no survey heights yet), then the survey
-  const mapStep = COURSE_INFO.quality === 'quick' && !(real.osm.buildings || []).length;
-  const what = mapStep ? 'Houses and map' : COURSE_INFO.quality === 'quick' ? 'Survey heights' : COURSE_INFO.quality === 'part' ? 'Survey heights, rest of the route' : 'Map details';
-  const chip = document.createElement('div'); chip.id = 'refine'; chip.classList.toggle('quiet', mapOnly); document.body.append(chip);
-  const failed = () => { if (mapOnly) { localStorage.setItem(MAP_TRIED, Date.now()); setTimeout(() => chip.remove(), 8000); } };
-  chip.textContent = what + ': starting…';
-  chip.title = 'This route was built from quick terrain tiles so you could set off. The 1 m state survey is loading in the background.';
-  let pct = 0; const mapDone = [0, 0];
-  const w = new Worker(new URL('./js/refine-worker.js', location.href), { type: 'module' });
-  w.onmessage = e => {
-    const m = e.data;
-    if (m.total) { pct = Math.round(m.tile / m.total * 60); chip.textContent = `${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`; }
-    else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(mapStep ? (mapDone[0] + mapDone[1]) * 50 : 60 + (mapDone[0] + mapDone[1]) * 20); chip.textContent = `${what}: ${pct} % (map area ${a} of ${t})`; }
-    else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) chip.textContent = `${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…';
-    else if (m.error) { freeLock(); chip.textContent = what + ' failed: ' + m.error + ' (tried again later)'; failed(); }
-    else if (m.done) {
-      w.terminate(); freeLock();
-      if (m.already) { chip.remove(); return; }
-      if (m.quality !== 'nomap') localStorage.removeItem(MAP_TRIED);
-      const parts = m.quality === 'quickmap' ? ['houses and map'] : m.quality === 'part' ? ['survey heights and map for the next 3 km'] : [(COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part') && 'survey heights', m.quality !== 'nomap' && 'map details'].filter(Boolean);
-      if (!parts.length) { chip.textContent = 'Map details: the map server is busy, tried again later'; failed(); setTimeout(() => chip.remove(), 12000); return; }
-      chip.innerHTML = mapOnly ? '<span>Map details saved: the next ride shows them</span><button class="go">Switch now</button><button>OK</button>'
-        : `<span>${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready${m.quality === 'nomap' ? ' (map details next ride)' : ''}</span><button class="go">Switch now</button><button>Later</button>`;
-      const [go, later] = chip.querySelectorAll('button');
-      let timer = 0;
-      later.onclick = () => { clearInterval(timer); chip.remove(); };     // the next ride uses them anyway
-      if (mapOnly) setTimeout(() => chip.remove(), 20000);
-      go.onclick = () => {
-        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
-          logT: st.logRide.t, secs: st.logRide.s }));
-        (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
-      };
-      // switch by itself after a few seconds, you carry on where you are. With a trainer only where the browser can join it
-      // again by itself after the reload (it remembers trainers it was allowed to use); otherwise it waits for you.
-      const devicesOn = !!bike.dev || /^Sensor:/.test(($('hrbtn') || {}).textContent || '');
-      if (devicesOn) {                    // switching reloads the page, and the browser drops the trainer and the strap with it
-        // riding with the trainer: nothing to press, nothing reloads; the better data come with the next start
-        chip.innerHTML = `<span>${parts.join(' and ').replace(/^./, c => c.toUpperCase())} saved for your next start</span>`;
-        setTimeout(() => chip.remove(), 8000);
+/* ---------- better data while riding: put into the ride as it goes on, never a reload ---------- */
+// A route planned in a hurry (quick heights, the map still to come), a route whose map failed last time, or a shipped
+// course being brought up to date: the refine worker builds the better version in the background, job after job (the
+// houses and map near you first, then the 1 m survey), and each result is put into the running ride (liveUpgrade): the
+// road, the ground, houses, trees and side roads change only well away from you, at least 500 m ahead, and the rest
+// follows once you have ridden on. A reload would drop the trainer and the heart rate strap, so nothing here reloads.
+// Only map details missing: after a failed try it waits half an hour before asking again.
+const MAP_TRIED = 'golden-hour-ride-maptried-' + COURSE;
+const live = { busy: false, target: null, complete: true, at: 0, n: 0, pending: null, chip: null };
+const frame = () => new Promise(ok => requestAnimationFrame(() => ok()));
+// what the ride has now, as course data
+const rawCourse = () => ({ road: real.road, tiles: real.tiles, banks: real.banks, bridges: real.bridges, tunnels: real.tunnels, origin: real.origin, zone: real.zone,
+  loop: real.loop, demMin: real.demMin, demMax: real.demMax, credit: real.credit, country: real.country, name: real.name });
+// the stretch round the rider that must not change: 300 m behind to 500 m ahead, a point every 10 m
+const guardPts = () => { const p = mkPose(), out = []; for (let d = -300; d <= 500; d += 10) { const s = st.s + d; if (!LOOPED && (s < 0 || s > LEN)) continue; at(s, p); out.push([p.p.x, p.p.z]); } return out; };
+const LIVE_KEEP = 250, LIVE_BLEND = 250;
+// returns 'applied', 'nothing', 'later' (merged, more to come when the rider is further on) or 'next start'
+async function liveUpgrade(rec) {
+  if (!real || !rec || !rec.course) return 'nothing';
+  if (live.busy) { live.pending = rec; return 'later'; }
+  live.busy = true;
+  try {
+    const { mergeCourse, weightField, sameLine } = await import('./js/livemerge.js');
+    if (!sameLine(rawCourse(), rec.course)) { live.target = null; live.complete = true; return 'next start'; }
+    const w = weightField(guardPts(), LIVE_KEEP, LIVE_BLEND);
+    const m = mergeCourse({ course: rawCourse(), osm: real.osm }, { course: rec.course, osm: rec.osm }, w);
+    live.target = rec; live.complete = m.complete; live.at = st.dist;
+    if (!m.changed.any) return m.complete ? 'nothing' : 'later';
+    await applyMerged(m, w);
+    live.n++; st0.liveUpgrades = live.n;
+    return m.complete ? 'applied' : 'later';
+  } catch (err) { console.warn('live upgrade:', err); return 'nothing'; }
+  finally {
+    live.busy = false;
+    if (live.pending) { const r = live.pending; live.pending = null; setTimeout(() => liveUpgrade(r), 0); }
+  }
+}
+async function applyMerged(m, w) {
+  const t0 = performance.now(), oldRoad = real.road, C = m.course, cost = {}; let tm = performance.now();
+  const peak = {}, lap = k => { const n = performance.now(); cost[k] = Math.round((cost[k] || 0) + n - tm); peak[k] = Math.max(peak[k] || 0, Math.round(n - tm)); tm = n; };
+  // the data: course, map, what is worked out from them, the road's heights
+  Object.assign(real, { road: C.road, tiles: C.tiles, bridges: C.bridges, tunnels: C.tunnels, demMin: C.demMin, demMax: C.demMax, credit: C.credit });
+  if (C.banks) real.banks = C.banks; else delete real.banks;
+  real.osm = m.osm;
+  deriveReal(real);
+  lap('data'); await frame(); tm = performance.now();
+  const y0 = P.map(p => p.y);
+  liftRoad(oldRoad, real.road);
+  if (/[?&]debug/.test(location.search)) { const i0 = Math.floor(((st.s % LEN) + LEN) % LEN / LEN * N); let near = 0, far = 0; for (let i = 0; i < N; i++) { const d = ((i - i0) * LEN / N); if (Math.abs(P[i].y - y0[i]) > 1e-3) { if (d > -300 && d < 500) near++; else far++; } } console.log('live: road points moved near', near, 'far', far, 's', Math.round(st.s)); }
+  lap('road line'); await frame(); tm = performance.now();
+  deriveRoadData();
+  // the ground: new tiles are added; the built ones whose ground changes get their new heights now (so everything set on
+  // the ground below stands on the new ground) and their new meshes one a frame (further down)
+  for (const [i, j] of real.tileKeys) if (!tiles.has(tkey(i, j))) { const t = { i, j, x0: i * TILE, z0: j * TILE, n: tileList.length }; tiles.set(tkey(i, j), t); tileList.push(t); }
+  tCache = null; HMAX = Math.max(real.demMax || 0, ...(real.tiles || []).map(t => t[3])) + 30;
+  const redo = [], reachOf = t => w.dist(t.x0 + TILE / 2, t.z0 + TILE / 2) + TILE * 0.71 > LIVE_KEEP;
+  for (const t of tileList) {
+    if (!reachOf(t)) continue;                           // wholly inside the part round the rider: nothing in it changes
+    if (t.chunk) { t.prev = { H: t.H, col: t.col, mix: t.mix, shade: t.shade }; t.H = null; t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null; redo.push(t); }
+    else { t.H = null; t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null; }
+  }
+  lap('data'); await frame(); tm = performance.now();
+  for (const t of redo) { ensureH(t); lap('heights'); await frame(); tm = performance.now(); }
+  // along the road: asphalt, kerbs, verges, banks, bridges, side roads, paint, car parks
+  { const g = new THREE.Group(); let rk = 0; for (const _ of buildRoadWorld(g)) { lap('road ' + rk++); await frame(); tm = performance.now(); } scene.add(g); dropGroup(roadWorld); roadWorld = g; }
+  lap('road'); for (const c of chunks) if (c.mesh && w(c.c.x, c.c.z) > 0) { const old = c.mesh; c.mesh = c.build(); scene.remove(old); old.dispose(); }
+  lap('grass'); await frame(); tm = performance.now();
+  // streams, ponds, and what the trees need to know (houses, mapped trees)
+  reloadTreeData();
+  { const g = new THREE.Group(); rebuildWater(g); scene.add(g); dropGroup(waterWorld); waterWorld = g; }
+  lap('water');
+  // houses, hedges, walls, lamps, signs: what is in view built at once into the new group, then the two swapped
+  { const g = new THREE.Group(); let hk = 0; for (const _ of buildHouses(g)) { lap('houses setup ' + hk++); await frame(); tm = performance.now(); } lap('houses setup ' + hk); if (houseStream) houseStream(st.s, true); scene.add(g); dropGroup(houseWorld); houseWorld = g; }
+  lap('houses');
+  { const g = new THREE.Group(); buildPower(g); scene.add(g); dropGroup(powerWorld); powerWorld = g; }
+  if (liveHousesCtl && liveHousesCtl.know) liveHousesCtl.know(real.osm.buildings);
+  setSeason(season);
+  lap('power+season'); await frame(); tm = performance.now();
+  // the ground's meshes and their trees, one tile a frame; round the rider its colours and shade stay as they were
+  redo.sort((a, b) => w.dist(a.x0 + 500, a.z0 + 500) - w.dist(b.x0 + 500, b.z0 + 500));
+  for (const t of redo) {
+    if (!t.prev) continue;
+    const prev = t.prev; t.prev = null;
+    if (!t.chunk) continue;                              // taken down meanwhile (far behind): built afresh when needed
+    tileMesh.rebuild(t, prev, (x, z) => w(x, z) < 0.5);
+    lap('tiles'); if (t.trees) { treesDrop(t); treesFor(t); }
+    lap('trees'); await frame(); tm = performance.now();
+  }
+  if (rebuildHorizon) rebuildHorizon();
+  dispatchEvent(new CustomEvent('ghr-world'));
+  console.log(`live upgrade: ${Math.round(performance.now() - t0)} ms, work ${JSON.stringify(cost)}, longest step ${JSON.stringify(peak)}, ${redo.length} tiles, ${m.complete ? 'complete' : 'more when you have ridden on'}`);
+}
+// the rest, once the rider has gone on 1.5 km from where the last part went in (the part round him then has changed)
+setInterval(() => { if (!live.busy && !live.complete && live.target && Math.abs(st.dist - live.at) > 1500) liveUpgrade(live.target); }, 5000);
+window.__live = { live, liveUpgrade, guardPts };
+
+if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part' || (COURSE_INFO.quality === 'nomap' && Date.now() - (+localStorage.getItem(MAP_TRIED) || 0) > 30 * 60e3))) {
+  const chip = document.createElement('div'); chip.id = 'refine'; document.body.append(chip); live.chip = chip;
+  chip.title = 'This route was built from quick terrain tiles or without its map so you could set off. The better data load in the background and go into the ride ahead of you.';
+  let freeLock = () => {}, worker = null, stopped = false, tries = 0;
+  const say = (t, quiet) => { chip.textContent = t; chip.classList.toggle('quiet', !!quiet); };
+  const fade = ms => setTimeout(() => { if (chip.isConnected && !worker) chip.remove(); }, ms);
+  const stageOf = async () => { const rec = await (await import('./js/store.js')).getCourse(COURSE).catch(() => null); return rec; };
+  const whatFor = rec => { const q = rec.info.quality || 'survey'; return q === 'quick' && !(rec.osm?.buildings || []).length ? 'Houses and map' : q === 'quick' ? 'Survey heights' : q === 'part' ? 'Survey heights, rest of the route' : 'Map details'; };
+  // one job of the refine worker; resolves with its last message
+  const runJob = what => new Promise(ok => {
+    let pct = 0; const mapDone = [0, 0], mapStep = what === 'Houses and map';
+    worker = new Worker(new URL('./js/refine-worker.js', location.href), { type: 'module' });
+    const end = m => { if (worker) { worker.terminate(); worker = null; } freeLock(); ok(m); };
+    worker.onmessage = e => {
+      const m = e.data;
+      if (m.total) { pct = Math.round(m.tile / m.total * 60); say(`${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`); }
+      else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(mapStep ? (mapDone[0] + mapDone[1]) * 50 : 60 + (mapDone[0] + mapDone[1]) * 20); say(`${what}: ${pct} % (map area ${a} of ${t})`); }
+      else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) say(`${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…');
+      else if (m.error || m.done) end(m);
+    };
+    worker.onerror = async e => {
+      // a worker that fails to load says nothing about why: load its parts here, where the reason shows
+      let why = e.message;
+      if (!why) why = await import('./js/builder.js').then(() => import('./js/store.js')).then(() => '', err => err.message);
+      console.warn('refine worker:', e, why);
+      end({ error: why || 'worker error, see the console' });
+    };
+    // one builder per route at a time, also across windows (the start screen of another window may be on it)
+    const post = () => worker && worker.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
+    if (navigator.locks) navigator.locks.request('ghr-refine-' + COURSE, () => { post(); return new Promise(f => { freeLock = f; }); }).catch(() => end({ error: 'lock' }));
+    else post();
+  });
+  (async () => {
+    if (window.__nearHouses) { say('Better data: after the houses round you…', true); await window.__nearHouses; }
+    for (let job = 0; job < 6 && !stopped; job++) {
+      const rec0 = await stageOf(); if (!rec0) break;
+      const q0 = rec0.info.quality || 'survey', what = whatFor(rec0);
+      // what this ride shows is older than what is saved (another window built it meanwhile): put that in first
+      if (job === 0 && (q0 !== COURSE_INFO.quality || (rec0.info.mapVersion || 1) !== (COURSE_INFO.mapVersion || rec0.info.mapVersion || 1))) await liveUpgrade(rec0);
+      if (q0 === 'survey' && rec0.osm?.buildings?.length && (rec0.info.mapVersion || 1) >= (await import('./js/builder.js')).MAP_VERSION) break;
+      if (q0 === 'nomap' && job > 0) break;              // the map servers did not answer: tried again on a later ride
+      say(what + ': starting…', q0 === 'nomap');
+      const m = await runJob(what);
+      if (m.error) {
+        console.warn('refine:', m.error);
+        if (q0 === 'nomap') { localStorage.setItem(MAP_TRIED, Date.now()); say('Map details: the map servers are busy, tried again later', true); fade(8000); return; }
+        if (++tries >= 3) { say(what + ' failed (' + m.error + '): tried again on the next ride', true); fade(15000); return; }
+        say(what + ': the servers did not answer, trying again in a minute…', true);
+        await new Promise(r => setTimeout(r, 60000)); job--; continue;
       }
-      if (!mapOnly && !devicesOn) {
-        let left = 8; const say = () => { chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: switching in ${left} s`; };
-        say(); timer = setInterval(() => { if (--left <= 0) { clearInterval(timer); go.onclick(); } else say(); }, 1000);
-      }
+      if (m.already) break;
+      const rec = await stageOf(); if (!rec) break;
+      if (rec.info.quality !== 'nomap') localStorage.removeItem(MAP_TRIED);
+      say(what + ': putting it into the ride ahead of you…', true);
+      const r = await liveUpgrade(rec);
+      if (r === 'next start') { say(what + ': saved, the next start has it', true); fade(10000); return; }
+      say(what + (r === 'later' ? ': in, ahead of you (the part round you follows)' : ': in'), true);
+      if ((rec.info.quality || 'survey') === 'nomap') { say('Map details: the map servers are busy, tried again on a later ride', true); localStorage.setItem(MAP_TRIED, Date.now()); fade(10000); return; }
     }
-  };
-  w.onerror = async e => {
-    // a worker that fails to load says nothing about why: load its parts here, where the reason shows
-    let why = e.message;
-    if (!why) why = await import('./js/builder.js').then(() => import('./js/store.js')).then(() => '', err => err.message);
-    console.warn('refine worker:', e, why);
-    freeLock(); chip.textContent = what + ' could not start (' + (why || 'worker error, see the console') + ') – tried again next ride';
-    failed();
-  };
-  // one builder per route at a time, also across windows (the start screen of another window may be on it)
-  let freeLock = () => {};
-  const job = () => navigator.locks ? navigator.locks.request('ghr-refine-' + COURSE, () => { w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) }); return new Promise(f => { freeLock = f; }); }).catch(() => {})
-    : w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
-  if (window.__nearHouses) { chip.textContent = what + ': after the houses round you…'; window.__nearHouses.then(job); } else job();
+    fade(10000);
+  })().catch(err => { console.warn('refine:', err); say('Better data: ' + err.message, true); fade(15000); });
+  addEventListener('pagehide', () => { stopped = true; if (worker) { worker.terminate(); worker = null; } freeLock(); });
 }
 
 // At most 60 (or 30) pictures a second: a 120 Hz screen would otherwise draw everything twice as often for nothing.
@@ -4265,7 +4558,8 @@ const fpsBox = /[?&](fps|debug)/.test(location.search) ? Object.assign(document.
 if (fpsBox) fpsBox.style.cssText = 'position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:30;font:600 11px system-ui;color:#fff;background:rgba(0,0,0,.5);padding:3px 8px;border-radius:8px;pointer-events:none';
 let lastFrame = 0, frameN = 0, slowT = 0, fastT = 0, resAt = 0, fpsAcc = 0, fpsN = 0;
 window.__fps = 0; renderer.info.autoReset = false;
-if (QL.shadowEvery > 1) renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.autoUpdate = QL.shadowEvery <= 1;
+qlHooks.push(() => { renderer.shadowMap.autoUpdate = QL.shadowEvery <= 1; renderer.shadowMap.needsUpdate = true; });
 function frameBudget(now) {
   const gap = now - lastFrame;
   if (lastFrame && gap < 1000 / FPS - 2) return false;                // too early for the next picture

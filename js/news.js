@@ -100,8 +100,16 @@ export async function init(ctx) {
     }
     b.traverse(m => { if (m.isMesh && m !== panel) { m.castShadow = true; m.receiveShadow = true; } });     // no shadow speckle on the poster itself
     group.add(b);
-    boards.push({ canvas, tex, s: i * LEN / N });
+    boards.push({ canvas, tex, s: i * LEN / N, g: b, i, x, z });
   }
+  // better heights went into the ride: the boards away from the rider stand on the new ground (those near him stay put,
+  // as the ground round him does)
+  addEventListener('ghr-world', () => {
+    for (const bd of boards) {
+      let d = Math.abs(bd.s - ((ctx.st.s % LEN) + LEN) % LEN); d = Math.min(d, LEN - d);
+      if (d > 600) bd.g.position.y = Math.min(meshH(bd.x, bd.z), P[bd.i].y);
+    }
+  });
 
   ctx.st.boards = boards;                                // for checking
   let items = [], fetched = 0;

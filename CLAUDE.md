@@ -46,6 +46,9 @@ er ist der einzige Tester.
 
 ## Offen
 
-- **Stufe 2:** Nachladen und Einsetzen während der Fahrt ohne Neuladen (Häuser, Bäume, Straßen weich einblenden;
-  bessere Höhen nur ≥ 500 m voraus). Der alte Weg über Neuladen („Switch now“, `RESUME_KEY` in `index.html`) fliegt raus.
+- **Stufe 2 (gebaut, Dez 2026):** Bessere Baustände kommen während der Fahrt ohne Neuladen in die Szene
+  (`js/livemerge.js` mischt, `applyMerged` in `index.html` baut über viele Frames um). Geschützt ist die Strecke
+  300 m hinter bis 500 m vor dem Fahrer (+250 m Übergang); der Rest folgt nach je 1,5 km. Detail-Stufe und
+  „Sun: by the clock“ wirken sofort. Neu geladen wird nur noch nach dem Verlust der Grafik (Fahrt geht weiter)
+  und für die Strava-Anmeldung (`keepResume`). Zusatzmodule hören auf das Ereignis `ghr-world`.
 - Danach ein großer Robustheits-Check der ganzen App.

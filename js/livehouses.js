@@ -136,5 +136,13 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
   };
   look();
   const timer = setInterval(look, 3000);
-  return { stop: () => { stopped = true; clearInterval(timer); } };
+  // houses that came into the ride another way (the live upgrade put the full map in): not added a second time, and
+  // squares that have them need no asking
+  const know = list => {
+    for (const b of list || []) {
+      seen.add(key(b[0], b[1]));
+      const k = squareOf(b[0] + o0, o1 - b[1]).join(','); have.set(k, (have.get(k) || 0) + 1);
+    }
+  };
+  return { stop: () => { stopped = true; clearInterval(timer); }, know };
 }

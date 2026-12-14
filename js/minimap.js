@@ -216,6 +216,12 @@ export function init(ctx) {
   }
   layout();
   if (real) loadPlaces(COURSE_INFO.id, real).then(p => { places = p; layout(); draw(); }).catch(() => {});
+  // better heights or a fuller map went into the ride: the profile and the places drawn again
+  addEventListener('ghr-world', () => {
+    y0 = Infinity; y1 = -Infinity; for (const p of P) { y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    if (real && real.osm && real.osm.places && real.osm.places.length) places = real.osm.places;
+    layout(); draw();
+  });
   const zb = document.createElement('button'); zb.id = 'minimap-zoom'; zb.title = 'Zoom the map: whole course, a few kilometres around you, or a few hundred metres';
   const zlabel = () => { zb.textContent = ['Zoom: all', 'Zoom: 2 km', 'Zoom: 1 km'][zoom]; };
   zb.addEventListener('click', e => {
