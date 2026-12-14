@@ -394,7 +394,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 110 · 14.12. 19:00';
+  const BUILD = 'build 111 · 14.12. 19:04';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -4230,8 +4230,9 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       // again by itself after the reload (it remembers trainers it was allowed to use); otherwise it waits for you.
       const devicesOn = !!bike.dev || /^Sensor:/.test(($('hrbtn') || {}).textContent || '');
       if (devicesOn) {                    // switching reloads the page, and the browser drops the trainer and the strap with it
-        chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: shown from your next start`;
-        go.textContent = 'Switch now (reconnect devices)'; later.textContent = 'OK';
+        // riding with the trainer: nothing to press, nothing reloads; the better data come with the next start
+        chip.innerHTML = `<span>${parts.join(' and ').replace(/^./, c => c.toUpperCase())} saved for your next start</span>`;
+        setTimeout(() => chip.remove(), 8000);
       }
       if (!mapOnly && !devicesOn) {
         let left = 8; const say = () => { chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: switching in ${left} s`; };

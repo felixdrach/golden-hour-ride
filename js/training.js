@@ -242,14 +242,21 @@ export async function init(ctx) {
 
   /* ----- sensors: heart rate strap, or a cadence sensor; cadence also from the trainer's crank data ----- */
   const sens = { hr: null, hrAt: 0, cad: null, cadAt: 0 };
-  const crank = { revs: null, time: 0 };
-  const cadFrom = (revs, time) => {           // cumulative crank revolutions and their time in 1/1024 s
-    if (crank.revs !== null) {
-      const dr = (revs - crank.revs) & 0xFFFF, dt = ((time - crank.time) & 0xFFFF) / 1024;
-      if (dt > 0) { sens.cad = Math.min(200, Math.round(dr / dt * 60)); sens.cadAt = performance.now(); }
-      else if (performance.now() - sens.cadAt > 2500) sens.cad = 0;
+  // cadence from cumulative crank revolutions and their event time (1/1024 s): over the last few seconds of events, not
+  // from one event to the next (some trainers repeat or bunch events, which read as 200 rpm); a new event only when
+  // the count moved, and nothing above 180 rpm is believed
+  const crank = { ev: [] };
+  const cadFrom = (revs, time) => {
+    const ev = crank.ev, last = ev[ev.length - 1];
+    if (last && last.revs === revs) { if (performance.now() - sens.cadAt > 2500) sens.cad = 0; return; }
+    let t = time;
+    if (last) { const dt = ((time - last.time) & 0xFFFF) / 1024; t = last.t + dt; } else t = 0;
+    ev.push({ revs, time, t, at: performance.now() });
+    while (ev.length > 2 && t - ev[0].t > 4) ev.shift();
+    if (ev.length >= 2) {
+      const a = ev[0], b = ev[ev.length - 1], dr = (b.revs - a.revs) & 0xFFFF, dt = b.t - a.t;
+      if (dt >= 0.8) { const c = Math.round(dr / dt * 60); if (c <= 180) { sens.cad = c; sens.cadAt = performance.now(); } }
     }
-    crank.revs = revs; crank.time = time;
   };
   st.powerData = dv => {                      // the trainer's Cycling Power Measurement: crank revolutions if it sends them
     try {
