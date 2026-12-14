@@ -47,7 +47,9 @@ export function readGpx(text) {
 }
 
 /* ---------- route ---------- */
-function cutSpurs(pts) {          // the router likes to dip into a village centre and back out: cut those out-and-back stretches
+// keep: the places asked for (lat, lon): a stretch that reaches one of them is never cut (an out-and-back to the place
+// you want to ride to is the point of the route, not a detour)
+function cutSpurs(pts, keep = []) {          // the router likes to dip into a village centre and back out: cut those out-and-back stretches
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
   const total = cum[cum.length - 1], LIMIT = Math.min(3500, total * 0.3), out = [];
@@ -59,9 +61,22 @@ function cutSpurs(pts) {          // the router likes to dip into a village cent
       const run = cum[j] - cum[i], d = haversine(pts[i], pts[j]);
       if ((run > 20 && d < 8) || (run > 150 && d < 25 && d < run * 0.06)) skip = j;
     }
+    if (skip > 0 && keep.length) for (let k = i + 1; k < skip && skip > 0; k++) if (keep.some(w => haversine(w, pts[k]) < 80)) skip = -1;
     i = skip > 0 ? skip + 1 : i + 1;
   }
   return out;
+}
+
+// The route as it would be built, for the planner to show before building: the places found, the line, its length, and
+// how close it comes to each place (a place the road cannot reach, or found somewhere else, shows here)
+export async function planRoute(names, loop, routing = 'bike', log = () => {}) {
+  const places = [];
+  for (const n of names) { places.push({ ...(await findPlace(n)), name: n }); await sleep(1100); }
+  const r = await route(places, loop, routing, log);
+  const pts = cutSpurs(r.pts, places.map(p => [p.lat, p.lon]));
+  let km = 0; for (let i = 1; i < pts.length; i++) km += haversine(pts[i - 1], pts[i]) / 1000;
+  const checks = places.map(p => { let off = 1e9; for (const q of pts) off = Math.min(off, haversine([p.lat, p.lon], q)); return { name: p.name, label: p.label, off: Math.round(off) }; });
+  return { places, pts, km, checks };
 }
 
 // Routing: BRouter's road-bike profile ('fastbike': asphalt, quiet roads, no unpaved tracks, no roads closed to
@@ -331,7 +346,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let ll = track;
   if (!ll) {
     log(routing === 'bike' ? 'Routing for a road bike (BRouter)…' : 'Routing along the roads…');
-    try { ll = cutSpurs((await route(places, loop, routing, log)).pts); }
+    try { ll = cutSpurs((await route(places, loop, routing, log)).pts, places.map(p => [p.lat, p.lon])); }
     catch (err) { if (!fallback) throw err; log(`  routing failed (${err.message}), keeping the stored line`); ll = fallback; }
   }
   const COUNTRY = countryOf(places[0].lat, places[0].lon, places[0].cc);

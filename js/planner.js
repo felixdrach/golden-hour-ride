@@ -7,6 +7,8 @@ const CSS = `
   #planner { box-sizing: border-box; }
   #planner.embed { position: static; width: auto; max-height: none; z-index: auto; background: none; border: 0; backdrop-filter: none; padding: 0; font-size: 14px; }
   #planner.embed .listpart, #planner.embed #pl-list { display: none; }
+  #planner .prevmap { margin: 10px 0 6px; } #planner .found { margin: 6px 0; padding-left: 20px; font-size: 13px; } #planner .found li { margin: 3px 0; }
+  #planner .found li.bad { color: #ff9a8a; } #planner .warn { color: #ffb0a0; font-size: 13px; }
   #planner.embed .top h3 { visibility: hidden; } #planner.embed .top { margin-top: -34px; }
   #planner.embed input[type=text] { font-size: 15px; padding: 10px 12px; }
   @media (max-width: 480px) { #planner { top: 8px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 12px; }
@@ -52,7 +54,8 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
     <div class="row"><input type="text" id="pl-name" placeholder="Name (optional)"></div>
     <div class="row"><label><input type="checkbox" id="pl-wait"> wait for the full detail before riding (a few minutes longer, with progress)</label></div>
     <div class="row"><span class="muted">Roads:</span><label><input type="radio" name="pl-how" value="bike"> road bike (quiet, paved)</label><label><input type="radio" name="pl-how" value="car"> main roads</label></div>
-    <div class="row"><button class="go" id="pl-build">Build the course</button><span class="muted">Germany, Austria, Switzerland, Italy, France · places or “lat, lon”</span></div>
+    <div class="row"><button class="go" id="pl-check">Check the route</button><button id="pl-build" disabled title="Check the route first">Build the course</button><span class="muted">places, addresses or “lat, lon”</span></div>
+    <div id="pl-prev"></div>
     <div class="muted" style="font-size:11px">For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px" class="listpart">Your routes</h3>
@@ -87,14 +90,55 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
     lines.push(msg); logBox.textContent = lines.join('\n'); logBox.scrollTop = 1e9;
   };
 
+  const hx = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // First the check: what was found for each place, the route on a map, its length, and a warning where it does not
+  // reach a place. Only a checked route is built (any change to the places asks for a new check).
+  let plan = null;
+  const names = () => [...places.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);
+  const unplan = () => { plan = null; $('pl-build').disabled = true; $('pl-prev').innerHTML = ''; };
+  panel.addEventListener('input', e => { if (e.target.closest('#pl-places') || e.target.id === 'pl-loop' || e.target.name === 'pl-how') unplan(); });
+  panel.addEventListener('change', e => { if (e.target.id === 'pl-loop' || e.target.name === 'pl-how') unplan(); });
+  $('pl-check').onclick = async () => {
+    const n = names();
+    if (n.length < 2) { $('pl-prev').innerHTML = '<p class="warn">Give at least two places: a start and somewhere to ride to.</p>'; return; }
+    $('pl-check').disabled = true; $('pl-prev').innerHTML = '<p class="muted">Finding the places and the roads…</p>'; unplan();
+    try {
+      const { planRoute } = await import('./builder.js');
+      const r = await planRoute(n, $('pl-loop').checked, how());
+      const far = r.checks.filter(c => c.off > 150);
+      $('pl-prev').innerHTML = `<div class="prevmap">${mapOf(r)}</div>
+        <p><b>${r.km.toFixed(1)} km</b>${$('pl-loop').checked ? ' · back to the start' : ''}</p>
+        <ol class="found">${r.checks.map(c => `<li class="${c.off > 150 ? 'bad' : ''}"><b>${hx(c.name)}</b> → ${hx(c.label)}${c.off > 150 ? ` <span>· the route stays ${c.off >= 1000 ? (c.off / 1000).toFixed(1) + ' km' : c.off + ' m'} away</span>` : ' ✓'}</li>`).join('')}</ol>
+        ${far.length ? '<p class="warn">⚠ The route does not reach every place (marked red). Check the address, or add a place nearer the road; build anyway only if that is what you want.</p>' : '<p class="muted">Looks right? Then build it.</p>'}`;
+      plan = { r, names: n, loop: $('pl-loop').checked, how: how() };
+      $('pl-build').disabled = false;
+    } catch (err) { $('pl-prev').innerHTML = `<p class="warn">⚠ ${hx(err.message)}</p>`; }
+    $('pl-check').disabled = false;
+  };
+  // the checked route on an OpenStreetMap map: the line, the start (green) and each place (red where it is not reached)
+  const mapOf = r => {
+    const W = 560, H = 300, all = [...r.pts, ...r.places.map(p => [p.lat, p.lon])];
+    const M = ([la, lo], z) => { const n = 256 * 2 ** z, sn = Math.sin(la * Math.PI / 180); return [(lo + 180) / 360 * n, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * n]; };
+    let z = 17, xs, ys;
+    for (; z > 3; z--) { const pp = all.map(q => M(q, z)); xs = pp.map(q => q[0]); ys = pp.map(q => q[1]); if (Math.max(...xs) - Math.min(...xs) < W - 40 && Math.max(...ys) - Math.min(...ys) < H - 40) break; }
+    const ox = (Math.min(...xs) + Math.max(...xs)) / 2 - W / 2, oy = (Math.min(...ys) + Math.max(...ys)) / 2 - H / 2;
+    let tiles = '';
+    for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + W) / 256); tx++) for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + H) / 256); ty++)
+      tiles += `<image href="https://tile.openstreetmap.org/${z}/${tx}/${ty}.png" x="${tx * 256 - ox}" y="${ty * 256 - oy}" width="256" height="256"/>`;
+    const P = q => { const [x, y] = M(q, z); return [(x - ox).toFixed(1), (y - oy).toFixed(1)]; };
+    const step = Math.max(1, Math.floor(r.pts.length / 800)), line = r.pts.filter((_, i) => i % step === 0).map(q => P(q).join(',')).join(' L');
+    const marks = r.places.map((p, i) => { const [x, y] = P([p.lat, p.lon]), bad = r.checks[i].off > 150; return `<circle cx="${x}" cy="${y}" r="6" fill="${i === 0 ? '#53d17a' : bad ? '#e5484d' : '#ffcf8f'}" stroke="#1b140c" stroke-width="2"/><text x="${+x + 9}" y="${+y + 4}" font-size="12" font-weight="700" fill="#1b140c" stroke="#fff" stroke-width="3" paint-order="stroke">${i + 1}</text>`; }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;border-radius:10px;display:block"><rect width="${W}" height="${H}" fill="#ddd"/>${tiles}<path d="M${line}" fill="none" stroke="#ff6a2b" stroke-width="4" stroke-linejoin="round"/>${marks}<text x="${W - 6}" y="${H - 6}" text-anchor="end" font-size="9" fill="#333">© OpenStreetMap</text></svg>`;
+  };
+
   $('pl-build').onclick = async () => {
-    const names = [...places.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);
-    if (names.length < 2) { logBox.textContent = 'Give at least two places: a start and somewhere to ride to.'; return; }
-    localStorage.setItem('golden-hour-ride-plan', JSON.stringify({ names, loop: $('pl-loop').checked, how: how() }));
+    if (!plan) return;
+    const n = plan.names;
+    localStorage.setItem('golden-hour-ride-plan', JSON.stringify({ names: n, loop: plan.loop, how: plan.how }));
     $('pl-build').disabled = true; logBox.textContent = '';
     try {
       const { buildCourse } = await import('./builder.js');
-      const { id, warnings, quality: built } = await buildCourse({ names, loop: $('pl-loop').checked, name: $('pl-name').value.trim(), quality: $('pl-wait').checked ? 'survey' : 'quick', routing: how() }, log);
+      const { id, warnings, quality: built } = await buildCourse({ places: plan.r.places, track: plan.r.pts, loop: plan.loop, name: $('pl-name').value.trim(), quality: $('pl-wait').checked ? 'survey' : 'quick', routing: plan.how }, log);
       log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
       for (const w of warnings) { const s = document.createElement('div'); s.className = 'warn'; s.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(s); }
       await drawList();

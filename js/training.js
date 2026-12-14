@@ -716,7 +716,7 @@ export async function init(ctx) {
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
       place(nx);
-      sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), hhmm(Date.now()));
+      sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), '−' + clock(Math.max(0, total - now)));      // ridden | still to go
       // (the gradient stands at the marker in the minimap's height profile)
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
