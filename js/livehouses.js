@@ -5,7 +5,8 @@ import { overpass, footprint, height, kindOf, colourOf } from './builder.js';
 import { llToUtm, utmToLl } from './geo.js';
 
 // the busiest server last: it lets each address ask only two things at a time
-const SERVERS = ['https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+// kumi is a pool: a broken machine in it answers with an error, the next try often reaches a good one
+const SERVERS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const SQ = 500;                        // the squares, in metres
 const AHEAD = 4000, BEHIND = 600;      // how far along the road they are fetched
 
@@ -15,7 +16,8 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
   const ll = (x, z) => utmToLl(x + o0, o1 - z, zone);
   // the houses there already (say the shipped ones standing in), so none is put in twice
   const seen = new Set(), key = (x, z) => Math.round(x / 6) * 100003 + Math.round(z / 6);
-  for (const b of real.osm.buildings || []) seen.add(key(b[0], b[1]));
+  const have = new Map();                   // houses the course already has, per square: such squares need no asking
+  for (const b of real.osm.buildings || []) { seen.add(key(b[0], b[1])); const k = Math.floor(b[0] / SQ) + ',' + Math.floor(b[1] / SQ); have.set(k, (have.get(k) || 0) + 1); }
   const done = new Set(), busy = new Set(), ids = new Set(), pose = mkPose();
   let total = 0, running = 0;
 
@@ -25,6 +27,7 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
       let s = s0 + d; if (real.loop !== false) s = ((s % LEN) + LEN) % LEN; else if (s < 0 || s > LEN) continue;
       at(s, pose);
       const k = Math.floor(pose.p.x / SQ) + ',' + Math.floor(pose.p.z / SQ);
+      if ((have.get(k) || 0) >= 5) done.add(k);
       if (!done.has(k) && !busy.has(k) && !out.some(o => o.k === k)) out.push({ k, d: Math.abs(d) + (d < 0 ? 400 : 0), i: Math.floor(pose.p.x / SQ), j: Math.floor(pose.p.z / SQ) });
     }
     return out.sort((a, b) => a.d - b.d);

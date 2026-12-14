@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 112 · 14.12. 19:07';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 113 · 14.12. 19:27';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -405,7 +405,8 @@ if (COURSE !== 'valley') {
     MAPV = rec.info.mapVersion || 1;
     // no houses here yet (a route just planned, or the map servers failed): the houses that came with the app stand in at
     // once wherever this route runs through a shipped course's area (moved into this route's frame); the full map follows
-    rec.course.liveHouses = !rec.osm?.buildings?.length;              // no map yet: houses fetched square by square while riding
+    // houses fetched square by square while riding wherever the course has none yet (no map, or only part of it)
+    rec.course.liveHouses = !(rec.info.quality === 'survey' && rec.osm?.buildings?.length && (rec.info.mapVersion || 1) >= 20);
     if (!rec.osm?.buildings?.length && rec.course.origin) try {
       const mine = rec.course, xs = mine.road.map(p => p[0]), zs = mine.road.map(p => p[2]);
       const x0 = Math.min(...xs) - 400, x1 = Math.max(...xs) + 400, z0 = Math.min(...zs) - 400, z1 = Math.max(...zs) + 400;

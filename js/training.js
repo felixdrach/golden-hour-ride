@@ -504,12 +504,21 @@ export async function init(ctx) {
   ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
   // in a workout the power slider gives way to − and + : the whole workout harder or easier, 2 % a tap, from now on
   const bias = document.createElement('div'); bias.id = 'wobias';
-  bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button>';
+  bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button><button class="skip" title="Skip to the next step (the warm-up to the first block)">⏭</button>';
   $('pwr').after(bias);
   const biasLabel = () => { const v = Math.round((wo.bias || 1) * 100); bias.querySelector('b').textContent = v + ' %'; bias.querySelector('small').textContent = v === 100 ? 'WORKOUT' : `FTP ${Math.round(FTP * (wo.bias || 1))} W`; };
   const nudge = d => { wo.bias = Math.max(0.5, Math.min(1.5, Math.round(((wo.bias || 1) + d) * 100) / 100)); biasLabel(); draw(); };
   const [bMinus, bPlus] = bias.querySelectorAll('button');
   bMinus.onclick = e => { e.stopPropagation(); nudge(-0.02); }; bPlus.onclick = e => { e.stopPropagation(); nudge(0.02); };
+  // skip: in the warm-up straight to the first real block, otherwise to the start of the next step
+  bias.querySelector('.skip').onclick = e => {
+    e.stopPropagation(); if (!wo.plan || !wo.steps) return;
+    const warmN = wo.plan.warm && WU[wo.plan.warm] ? expand({ steps: WU[wo.plan.warm] }).length : 0;
+    let acc = 0, k = 0; while (k < wo.steps.length - 1 && acc + wo.steps[k][0] <= wo.t) acc += wo.steps[k++][0];
+    let to = k + 1; if (k < warmN) to = warmN;
+    let t = 0; for (let i = 0; i < Math.min(to, wo.steps.length - 1); i++) t += wo.steps[i][0];
+    wo.t = t + 0.01; draw();
+  };
   { const c = document.createElement('style'); c.textContent = `#wobias { display: none; align-items: center; gap: 8px; } body.in-workout #ctl > #wobias { display: flex; }
       #wobias button { width: 42px; height: 40px; border-radius: 20px; font: inherit; font-size: 20px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
@@ -679,8 +688,8 @@ export async function init(ctx) {
     const narrow = W < 500, mx = Math.round(W * (narrow ? 0.5 : 0.62));
     const pTop = 22, pBot = H * 0.42, hTop = H * 0.4, hBot = H * 0.72;
     const pMax = Math.max(400, FTP * 1.6), py = p => pBot - Math.max(0, Math.min(1, p / pMax)) * (pBot - pTop);
-    // cadence, 50 to 130 rpm over the power's band, light blue like its number
-    const cyy = c => pBot - Math.max(0, Math.min(1, (c - 50) / 80)) * (pBot - pTop) * 0.85;
+    // cadence, light blue like its number
+    const cyy = c => py(c);                     // cadence on the power's scale (90 rpm sits low, under the other lines)
     const cadLine = (xs, cs) => { if (cs.some(c => c)) { g.globalAlpha = 0.85; line(xs, cs.map(c => c ? cyy(c) : null), '#9fd3ff', 1.3); g.globalAlpha = 1; } };
     const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;

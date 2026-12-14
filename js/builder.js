@@ -9,7 +9,9 @@ import { get, getJSON, sleep } from './net.js';
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
 const OSRM = 'https://routing.openstreetmap.de/routed-car/route/v1/driving/';
 const DGM_API = 'https://api.hoehendaten.de:14444/v1/rawtif';
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+// kumi.systems answers fast and has room; overpass-api.de lets each address ask two things at a time; private.coffee answered
+// with a broken database (Dec 2026) and is left out
+const OVERPASS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
 const STEP = 5, CELL = 10, MARGIN = 900, CORRIDOR = 1100;
 
