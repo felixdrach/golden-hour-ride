@@ -45,3 +45,13 @@ export const getTile = key => tx('tiles', 'readonly', s => s.get(key));
 export const putTile = t => tx('tiles', 'readwrite', s => s.put(t));
 export async function tileCount() { return tx('tiles', 'readonly', s => s.count()); }
 export async function clearTiles() { return tx('tiles', 'readwrite', s => s.clear()); }
+
+// house squares of the map grid (js/livehouses.js), kept beside the terrain tiles under 'h_…': the oldest go when there
+// are more than `keep`, so the browser's store stays a few hundred MB at most
+export async function pruneSquares(keep = 30000) {
+  const d = await db(), all = await req(d.transaction('tiles').objectStore('tiles').getAll(IDBKeyRange.bound('h_', 'h_￿')));
+  if (all.length <= keep) return 0;
+  const old = all.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(0, all.length - keep), s = d.transaction('tiles', 'readwrite').objectStore('tiles');
+  for (const t of old) s.delete(t.key);
+  return old.length;
+}

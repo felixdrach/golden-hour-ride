@@ -524,7 +524,7 @@ export async function init(ctx) {
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));

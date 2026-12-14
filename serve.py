@@ -39,6 +39,7 @@ def sql(query, params=()):
         for q in ('create table if not exists users (id bigint primary key, name text, created timestamptz default now(), seen timestamptz default now())',
                   'create table if not exists settings (uid bigint primary key, data jsonb not null, at bigint not null)',
                   'create table if not exists rides (uid bigint not null, id text not null, data jsonb not null, at bigint not null, primary key (uid, id))',
+                  'create table if not exists traces (uid bigint not null, id text not null, data jsonb not null, primary key (uid, id))',      # every second of a ride, read one at a time
                   'alter table users add column if not exists strava jsonb',
                   'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))'):
             sql(q)
@@ -176,9 +177,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, {'ok': True})
             if path == '/api/ride' and method == 'POST':
                 if not j.get('id'): return self._json(400, {'error': 'no id'})
-                if j.get('gone'): sql('delete from rides where uid = $1 and id = $2', (uid, str(j['id'])[:40])); return self._json(200, {'ok': True})
+                if j.get('gone'):
+                    sql('delete from rides where uid = $1 and id = $2', (uid, str(j['id'])[:40])); sql('delete from traces where uid = $1 and id = $2', (uid, str(j['id'])[:40]))
+                    return self._json(200, {'ok': True})
                 sql('insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set data = excluded.data, at = excluded.at', (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
                 return self._json(200, {'ok': True})
+            if path == '/api/trace' and method == 'POST':
+                if not j.get('id') or not isinstance(j.get('samples'), dict): return self._json(400, {'error': 'no ride'})
+                sql('insert into traces (uid, id, data) values ($1, $2, $3::jsonb) on conflict (uid, id) do update set data = excluded.data', (uid, str(j['id'])[:40], j))
+                return self._json(200, {'ok': True})
+            if path.startswith('/api/trace/'):
+                r = sql('select data from traces where uid = $1 and id = $2', (uid, urllib.parse.unquote(path[11:])[:40]))
+                return self._json(200, J(r[0]['data'])) if r else self._json(404, {'error': 'not found'})
             if path == '/api/route' and method == 'POST':
                 if not j.get('id'): return self._json(400, {'error': 'no id'})
                 sql('insert into routes (uid, id, meta, track, at, gone) values ($1, $2, $3::jsonb, $4::jsonb, $5, $6) on conflict (uid, id) do update set meta = excluded.meta, track = coalesce(excluded.track, routes.track), at = excluded.at, gone = excluded.gone',

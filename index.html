@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 114 · 14.12. 19:32';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 115 · 14.12. 20:48';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -392,7 +392,7 @@ const COURSE = COURSE_INFO.id;
 // Scenery mode (?scenery): the ride drifts along on its own at a gentle pace with nothing on screen and the weather
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
 const SCENERY = new URLSearchParams(location.search).get('scenery');
-let real = null;
+let real = null, liveReady = () => {};       // liveReady: the houses round you are in (js/livehouses.js), the map may come
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
@@ -884,7 +884,7 @@ function speckleTex(size, base, spread, count) {
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
-let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null, liveReady = () => {}; const treeAt = { x: 0, z: 0 };
+let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null; const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -4210,9 +4210,9 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     if (m.total) { pct = Math.round(m.tile / m.total * 60); chip.textContent = `${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`; }
     else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(mapStep ? (mapDone[0] + mapDone[1]) * 50 : 60 + (mapDone[0] + mapDone[1]) * 20); chip.textContent = `${what}: ${pct} % (map area ${a} of ${t})`; }
     else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) chip.textContent = `${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…';
-    else if (m.error) { chip.textContent = what + ' failed: ' + m.error + ' (tried again later)'; failed(); }
+    else if (m.error) { freeLock(); chip.textContent = what + ' failed: ' + m.error + ' (tried again later)'; failed(); }
     else if (m.done) {
-      w.terminate();
+      w.terminate(); freeLock();
       if (m.already) { chip.remove(); return; }
       if (m.quality !== 'nomap') localStorage.removeItem(MAP_TRIED);
       const parts = m.quality === 'quickmap' ? ['houses and map'] : m.quality === 'part' ? ['survey heights and map for the next 3 km'] : [(COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part') && 'survey heights', m.quality !== 'nomap' && 'map details'].filter(Boolean);
@@ -4247,10 +4247,13 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     let why = e.message;
     if (!why) why = await import('./js/builder.js').then(() => import('./js/store.js')).then(() => '', err => err.message);
     console.warn('refine worker:', e, why);
-    chip.textContent = what + ' could not start (' + (why || 'worker error, see the console') + ') – tried again next ride';
+    freeLock(); chip.textContent = what + ' could not start (' + (why || 'worker error, see the console') + ') – tried again next ride';
     failed();
   };
-  const job = () => w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
+  // one builder per route at a time, also across windows (the start screen of another window may be on it)
+  let freeLock = () => {};
+  const job = () => navigator.locks ? navigator.locks.request('ghr-refine-' + COURSE, () => { w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) }); return new Promise(f => { freeLock = f; }); }).catch(() => {})
+    : w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
   if (window.__nearHouses) { chip.textContent = what + ': after the houses round you…'; window.__nearHouses.then(job); } else job();
 }
 

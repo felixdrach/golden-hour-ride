@@ -1,0 +1,151 @@
+// One ride, looked at again: the numbers, the route on a map, and power (with the workout's targets), heart rate,
+// cadence, speed and height over the ride. Moving over a chart shows that moment everywhere, the map included.
+// The samples are one per riding second: { t, d, s, v, p, hr, cad, alt, lat, lon, tr, wt } (js/training.js).
+
+const W = 1000;
+const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+
+// a line of at most ~1200 points (the mean of each bucket), so a long ride draws quickly
+function line(vals, lo, hi, H, n) {
+  const B = Math.max(1, Math.ceil(n / 1200)), out = [];
+  for (let i = 0; i < n; i += B) {
+    let a = 0, k = 0; for (let j = i; j < Math.min(n, i + B); j++) if (vals[j] != null) { a += vals[j]; k++; }
+    if (!k) { out.push(null); continue; }
+    out.push(`${((i + B / 2) / Math.max(1, n - 1) * W).toFixed(1)},${(H - 2 - (a / k - lo) / Math.max(1e-6, hi - lo) * (H - 6)).toFixed(1)}`);
+  }
+  let d = '', pen = false;
+  for (const p of out) { if (p == null) { pen = false; continue; } d += (pen ? ' L' : ' M') + p; pen = true; }
+  return d;
+}
+const range = (vals, pad = 0.08, floor = null) => {
+  let lo = Infinity, hi = -Infinity; for (const v of vals) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (!isFinite(lo)) return null;
+  if (floor != null) lo = Math.min(lo, floor);
+  const p = (hi - lo || 10) * pad; return [lo - (floor != null ? 0 : p), hi + p];
+};
+const roll = (a, w) => { const out = new Array(a.length); let s = 0, k = 0; for (let i = 0; i < a.length; i++) { s += a[i] || 0; k++; if (i >= w) { s -= a[i - w] || 0; k--; } out[i] = s / k; } return out; };
+
+export function stats(r) {
+  const S = r.samples, n = S.t.length, k = r.step || 1;     // k: seconds per sample (2 for a very long ride from the cloud)
+  let up = 0, ref = null; for (const a of S.alt) if (a != null) { if (ref == null) ref = a; else if (a > ref + 2) { up += a - ref; ref = a; } else if (a < ref - 2) ref = a; }
+  const p30 = roll(S.p, Math.round(30 / k)), np = Math.pow(p30.reduce((a, v) => a + v ** 4, 0) / n, 0.25);
+  const hrs = S.hr.filter(v => v != null), cads = (S.cad || []).filter(v => v > 0);
+  const km = (S.d[n - 1] - S.d[0]) / 1000;
+  return { secs: n * k, km, up, pw: S.p.reduce((a, v) => a + (v || 0), 0) / n, np, max: Math.max(...S.p.map(v => v || 0)), kj: S.p.reduce((a, v) => a + (v || 0), 0) * k / 1000,
+    hr: hrs.length ? hrs.reduce((a, v) => a + v, 0) / hrs.length : null, hrMax: hrs.length ? Math.max(...hrs) : null,
+    cad: cads.length ? cads.reduce((a, v) => a + v, 0) / cads.length : null, kmh: km / (n * k / 3600) };
+}
+
+// el: where it goes. r: the ride (with samples). opt: { tileUrl(z, x, y) or null, workout (from WORKOUTS) or null, expand, zoneCol, esc }
+export function drawRide(el, r, opt) {
+  const S = r.samples, n = S.t.length, st = stats(r), esc = opt.esc, k = r.step || 1;
+  const wo = opt.workout, ftp = (r.workout && r.workout.ftp) || opt.ftp;
+  // the workout's target at each second (from the seconds into it that were recorded)
+  let target = null;
+  if (wo && S.wt && S.wt.some(v => v != null)) {
+    const steps = opt.expand(wo), ends = []; let acc = 0; for (const [sec, f] of steps) { acc += sec; ends.push([acc, f]); }
+    target = S.wt.map(t => { if (t == null) return null; const e = ends.find(x => t < x[0]); return e ? e[1] * ftp : null; });
+  }
+  const has = { hr: S.hr.some(v => v != null), cad: (S.cad || []).some(v => v > 0), geo: S.lat.some(v => v != null) };
+  const fact = (b, s, col) => `<div class="fact"><b${col ? ` style="color:${col}"` : ''}>${b}</b><span>${s}</span></div>`;
+  const day = new Date(S.t[0]);
+  el.innerHTML = `
+    <div class="glass sec"><div class="facts rv-facts">
+      ${fact(fmt(st.secs), 'riding time')}${fact(st.km.toFixed(1) + ' km', 'distance')}${fact(Math.round(st.up) + ' HM', 'climbing')}${fact(st.kmh.toFixed(1) + ' km/h', 'average speed')}
+      ${fact(Math.round(st.pw) + ' W', 'average power')}${fact(Math.round(st.np) + ' W', 'normalised power')}${fact(Math.round(st.max) + ' W', 'best second')}${fact(Math.round(st.kj) + ' kJ', 'work')}
+      ${has.hr ? fact('♥ ' + Math.round(st.hr), 'average heart rate', '#ff8a80') + fact('♥ ' + st.hrMax, 'highest heart rate', '#ff8a80') : ''}
+      ${has.cad ? fact(Math.round(st.cad) + ' rpm', 'average cadence') : ''}
+      ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
+    </div></div>
+    <div class="rv-top">${has.geo ? '<div class="glass sec rv-map" id="rv-map"></div>' : ''}<div class="glass sec rv-read" id="rv-read"><h3>THIS MOMENT</h3><div id="rv-now" class="note">Move over the charts to see any moment of the ride.</div></div></div>
+    <div class="glass sec rv-charts" id="rv-charts"></div>`;
+
+  // the charts, one under the other, all over the same time
+  const charts = [];
+  const add = (name, col, vals, H, { lo0 = null, unit = '', fill = false, under = '' } = {}) => {
+    const rg = range(vals, 0.08, lo0); if (!rg) return;
+    const d = line(vals, rg[0], rg[1], H, n);
+    charts.push({ name, col, vals, unit, html: `<div class="rv-c"><div class="rv-l"><b style="color:${col}">${name}</b><span>${Math.round(rg[1])} ${unit}</span><span>${Math.round(rg[0])}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${under}${fill ? `<path d="${d} L${W},${H} L0,${H} Z" fill="${col}" fill-opacity=".18" stroke="none"/>` : ''}<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div>` });
+    return rg;
+  };
+  add('Height', '#ffcf8f', S.alt, 70, { unit: 'm', fill: true });
+  // power: 3 s average over the workout's targets (its blocks in their zone colours)
+  const p3 = roll(S.p, 3);
+  const pr = range([...p3, ...(target || [])], 0.08, 0);
+  let under = '';
+  if (target && pr) {
+    const H = 120; let i = 0;
+    while (i < n) {
+      if (target[i] == null) { i++; continue; }
+      let j = i; while (j < n && target[j] === target[i]) j++;
+      const y = H - 2 - (target[i] - pr[0]) / (pr[1] - pr[0]) * (H - 6);
+      under += `<rect x="${(i / (n - 1) * W).toFixed(1)}" y="${y.toFixed(1)}" width="${((j - i) / (n - 1) * W).toFixed(1)}" height="${(H - y).toFixed(1)}" fill="${opt.zoneCol(target[i] / ftp)}" opacity=".35"/>`;
+      i = j;
+    }
+  }
+  if (pr) charts.push({ name: 'Power', col: '#ffffff', vals: S.p, unit: 'W', html: `<div class="rv-c"><div class="rv-l"><b>Power</b><span>${Math.round(pr[1])} W</span><span>0</span>${wo ? `<span class="wo">${esc(wo.name)}</span>` : ''}</div>
+    <svg viewBox="0 0 ${W} 120" preserveAspectRatio="none" style="height:120px">${under}<path d="${line(p3, pr[0], pr[1], 120, n)}" fill="none" stroke="#fff" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg></div>` });
+  if (has.hr) add('Heart rate', '#ff8a80', S.hr, 80, { unit: 'bpm' });
+  if (has.cad) add('Cadence', '#8fd3ff', roll(S.cad.map(v => v || null), 5), 70, { unit: 'rpm' });
+  add('Speed', '#9be39b', S.v.map(v => v * 3.6), 70, { unit: 'km/h', lo0: 0 });
+  const box = el.querySelector('#rv-charts');
+  box.innerHTML = charts.map(c => c.html).join('') + `<div class="rv-x"><span>0:00</span><span>${fmt(n * k / 2)}</span><span>${fmt(n * k)}</span></div><div class="rv-cur" hidden></div>`;
+
+  // the map, drawn from tiles of the chosen style (plain: on a dark ground)
+  let mark = () => {};
+  if (has.geo) {
+    const mw = 560, mh = 340, ll = []; for (let i = 0; i < n; i++) if (S.lat[i] != null) ll.push([S.lat[i], S.lon[i], i]);
+    const M = ([la, lo], z) => { const k = 256 * 2 ** z, s = Math.sin(la * Math.PI / 180); return [(lo + 180) / 360 * k, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * k]; };
+    let z = 17, xs, ys;
+    for (; z > 3; z--) { const p = ll.map(q => M(q, z)); xs = p.map(q => q[0]); ys = p.map(q => q[1]); if (Math.max(...xs) - Math.min(...xs) < mw - 30 && Math.max(...ys) - Math.min(...ys) < mh - 30) break; }
+    const ox = (Math.min(...xs) + Math.max(...xs)) / 2 - mw / 2, oy = (Math.min(...ys) + Math.max(...ys)) / 2 - mh / 2;
+    const P = q => { const m = M(q, z); return [m[0] - ox, m[1] - oy]; };
+    let tiles = '';
+    if (opt.tileUrl) for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + mw) / 256); tx++) for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + mh) / 256); ty++)
+      tiles += `<image href="${opt.tileUrl(z, tx, ty)}" x="${tx * 256 - ox}" y="${ty * 256 - oy}" width="256" height="256"/>`;
+    const step = Math.max(1, Math.floor(ll.length / 1500)), pts = ll.filter((_, k) => k % step === 0).map(q => P(q).map(v => v.toFixed(1)).join(',')).join(' L');
+    const s0 = P(ll[0]);
+    el.querySelector('#rv-map').innerHTML = `<svg viewBox="0 0 ${mw} ${mh}"><clipPath id="rvclip"><rect width="${mw}" height="${mh}" rx="10"/></clipPath><g clip-path="url(#rvclip)"><rect width="${mw}" height="${mh}" fill="${opt.tileUrl ? '#ddd' : '#26332a'}"/>${tiles}
+      <path d="M${pts}" fill="none" stroke="#1b140c" stroke-width="6" stroke-linejoin="round" opacity=".35"/><path d="M${pts}" fill="none" stroke="#ff6a2b" stroke-width="3.5" stroke-linejoin="round"/>
+      <circle cx="${s0[0].toFixed(1)}" cy="${s0[1].toFixed(1)}" r="5" fill="#53d17a" stroke="#fff" stroke-width="1.5"/><circle id="rv-dot" r="7" fill="#ffcf8f" stroke="#1b140c" stroke-width="2" visibility="hidden"/>
+      ${opt.tileUrl ? `<text x="${mw - 6}" y="${mh - 6}" text-anchor="end" font-size="9" fill="#333">© OpenStreetMap</text>` : ''}</g></svg>`;
+    const dot = el.querySelector('#rv-dot');
+    mark = i => {
+      let k = 0, lo = 0, hi = ll.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (ll[m][2] < i) lo = m + 1; else hi = m; } k = lo;
+      const p = P(ll[k]); dot.setAttribute('cx', p[0].toFixed(1)); dot.setAttribute('cy', p[1].toFixed(1)); dot.setAttribute('visibility', 'visible');
+    };
+  }
+
+  // one moment: a line through every chart, its numbers on the side, the dot on the map
+  const cur = box.querySelector('.rv-cur'), now = el.querySelector('#rv-now');
+  const show = clientX => {
+    const rc = box.querySelector('svg').getBoundingClientRect(), f = Math.max(0, Math.min(1, (clientX - rc.left) / rc.width)), i = Math.round(f * (n - 1));
+    cur.hidden = false; cur.style.left = (rc.left - box.getBoundingClientRect().left + f * rc.width) + 'px';
+    const j = Math.max(0, i - Math.round(10 / k)), grade = S.d[i] - S.d[j] > 5 ? (S.alt[i] - S.alt[j]) / (S.d[i] - S.d[j]) * 100 : 0;
+    const row = (k, v, col) => `<div class="row"><span>${k}</span><b${col ? ` style="color:${col}"` : ''}>${v}</b></div>`;
+    now.className = 'rv-rows';
+    now.innerHTML = row('time', fmt(i * k)) + row('distance', ((S.d[i] - S.d[0]) / 1000).toFixed(2) + ' km') + row('height', Math.round(S.alt[i]) + ' m · ' + grade.toFixed(1) + ' %')
+      + row('power', Math.round(p3[i]) + ' W' + (target && target[i] != null ? ` <small>(target ${Math.round(target[i])})</small>` : ''))
+      + (has.hr ? row('heart rate', S.hr[i] != null ? '♥ ' + S.hr[i] : '–', '#ff8a80') : '') + (has.cad ? row('cadence', (S.cad[i] || 0) + ' rpm', '#8fd3ff') : '')
+      + row('speed', (S.v[i] * 3.6).toFixed(1) + ' km/h', '#9be39b');
+    mark(i);
+  };
+  box.addEventListener('pointermove', e => show(e.clientX));
+  box.addEventListener('pointerdown', e => show(e.clientX));
+}
+
+export const CSS = `
+  #home .rv-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) !important; }
+  #home .rv-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; }
+  #home .rv-map svg { display: block; width: 100%; height: auto; }
+  #home .rv-rows .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 14px; }
+  #home .rv-rows .row span { opacity: .65; } #home .rv-rows small { opacity: .6; font-weight: 400; }
+  #home .rv-charts { position: relative; touch-action: pan-y; }
+  #home .rv-c { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: stretch; margin-bottom: 8px; }
+  #home .rv-c svg { display: block; width: 100%; background: rgba(255,255,255,.03); border-radius: 6px; }
+  #home .rv-l { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; opacity: .85; } #home .rv-l b { font-size: 13px; font-weight: 600; } #home .rv-l .wo { opacity: .7; }
+  #home .rv-x { display: flex; justify-content: space-between; margin-left: 102px; font-size: 11px; opacity: .6; }
+  #home .rv-cur { position: absolute; top: 16px; bottom: 30px; width: 1px; background: #fff; opacity: .7; pointer-events: none; }
+  @media (max-width: 760px) { #home .rv-top { grid-template-columns: 1fr; } #home .rv-c { grid-template-columns: 64px minmax(0, 1fr); } #home .rv-x { margin-left: 74px; } }
+`;

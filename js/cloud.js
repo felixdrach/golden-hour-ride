@@ -6,8 +6,10 @@ import { allRides, stravaAccess } from './training.js';
 
 const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
-const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides';
+const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides2';   // (2: since the seconds of each ride go up too)
 export const cloud = { ok: false, user: null, rides: [], routes: [] };
+// a ride ridden on another device, every second of it (null: not up yet, or not signed in)
+cloud.trace = async id => { if (!cloud.ok) return null; const r = await get('/api/trace/' + encodeURIComponent(id), 10000); return r.ok ? r.json() : null; };
 
 const snap = () => { const o = {}; for (const k of KEYS) { const v = localStorage.getItem(k); if (v != null && v.length < 4000) o[k] = v; } return o; };
 async function get(url, ms = 3000) {
@@ -79,6 +81,10 @@ export async function pushRides() {
     if (n++ >= 20) break;
     const sum = rideSum(r), ok = await post('/api/ride', sum).then(x => x.ok).catch(() => false);
     if (!ok) break;
+    // every second of it as well, so the ride can be looked at on another device (js/rideview.js)
+    let samples = r.samples, step = 1;          // a very long ride goes up as every 2nd second (the server takes 1.5 MB at most)
+    while (JSON.stringify(samples).length > 1.3e6) samples = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, Array.isArray(v) ? v.filter((_, i) => i % 2 === 0) : v])), step *= 2;
+    if (!(await post('/api/trace', { id: r.id, course: r.course, name: r.name, workout: r.workout || null, strava: !!r.strava, step, samples }).then(x => x.ok).catch(() => false))) break;
     sent[r.id] = sig;
     const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; else cloud.rides.unshift(sum);
   }

@@ -6,6 +6,8 @@ import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide } from './cloud.js';
 import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide, WARM_TEXT } from './training.js';
 import { utmToLl } from './geo.js';
+import { prepare } from './prepare.js';
+import * as RV from './rideview.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -42,7 +44,9 @@ export async function run() {
     from: NEXT.from || 'last', workout: WORKOUTS.some(w => w.id === NEXT.workout) ? NEXT.workout : null,
     mode: NEXT.mode === 'demo' ? 'demo' : 'trainer',
   };
-  const keep = () => ls(K('next'), JSON.stringify(sel));
+  // the chosen route is got ready in the background as soon as it is chosen (js/prepare.js); another choice calls it off
+  let prep = null;
+  const keep = () => { ls(K('next'), JSON.stringify(sel)); if (prep && prep.key !== prepKey()) ensurePrep(); };
   const devs = { trainer: null, hr: null };
   const course = () => COURSES.find(c => c.id === sel.course) || { id: sel.course, name: sel.course };
   const lastAt = () => { const c = course(); return LAST && LAST.course === c.id && LAST.s > 100 && (!c.km || LAST.s < c.km * 1000 - 100) ? LAST.s : null; };
@@ -50,6 +54,26 @@ export async function run() {
   // the ride you were on before the page went (a new version, the browser closed): carry on with it, the same recording
   const contOf = () => LAST && LAST.logT && LAST.course === sel.course && (LAST.dist > 50 || LAST.secs > 60) && Date.now() - LAST.at < 45 * 60e3 ? LAST : null;
   if (contOf()) sel.from = 'cont';
+  const startS = () => { const cont = sel.from === 'cont' ? contOf() : null; return (cont ? cont.s : sel.from !== 'start' ? lastAt() : null) || 0; };
+  const prepKey = () => sel.course + '@' + Math.round(startS() / 500);
+  function ensurePrep() {
+    const k = prepKey(); if (prep && prep.key === k) return;
+    if (prep) prep.cancel();
+    const p = prepare(sel.course, startS(), showPrep); prep = { key: k, ...p }; showPrep();
+  }
+  // the Start button says how far it is; it starts only once the start is ready (or you choose to start anyway)
+  function showPrep() {
+    const go = $('s-go'), bar = $('s-prep'); if (!go || !prep) return;
+    const st = prep.state, ready = st.ready;
+    go.disabled = !ready; go.classList.toggle('wait', !ready);
+    go.textContent = ready ? '▶ Start' : `Getting ready ${st.pct} %`;
+    if (bar) {
+      bar.hidden = ready;
+      bar.querySelector('i').style.width = st.pct + '%';
+      bar.querySelector('span').textContent = st.line + (st.step && !st.failed ? ' · ' + st.step : '');
+      const any = bar.querySelector('button'); any.hidden = !st.slow;
+    }
+  }
 
   const css = document.createElement('style');
   css.textContent = `
@@ -76,6 +100,15 @@ export async function run() {
   #home .sec { padding: 16px; }
   #home .b { all: unset; white-space: nowrap; cursor: pointer; font-size: 14px; color: #fff; padding: 10px 16px; border-radius: 11px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); text-align: center; }
   #home .b.pri { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
+  #home [hidden] { display: none !important; }
+  #home tr.open { cursor: pointer; } #home tr.open:hover td { background: rgba(255,255,255,.04); }
+  #home .col { display: flex; flex-direction: column; gap: 16px; }
+  ${RV.CSS}
+  #home .b.pri.wait { background: rgba(255,207,143,.25); color: #ffe7c6; cursor: default; font-weight: 500; }
+  #home .startbar { flex-wrap: wrap; } #home .startbar .prep { flex-basis: 100%; }
+  #home .prep { display: flex; flex-direction: column; gap: 6px; font-size: 12px; opacity: .85; }
+  #home .prep .bar { height: 4px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; } #home .prep .bar i { display: block; height: 100%; width: 0; background: #ffcf8f; transition: width .4s; }
+  #home .prep button { align-self: flex-start; }
   #home .b.red { border-color: rgba(255,120,100,.5); color: #ffb0a0; }
   #home .back { all: unset; cursor: pointer; color: #ffcf8f; font-size: 14px; }
   #home .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: rgba(255,255,255,.05); padding: 3px; border-radius: 10px; }
@@ -97,6 +130,11 @@ export async function run() {
   #home .pill.ok { border-color: #53d17a; color: #9be7b0; }
   #home .wattin { all: unset; width: 56px; text-align: right; font-size: 16px; border-bottom: 1px solid rgba(255,255,255,.4); padding: 2px 4px; }
   #home .startbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; }
+  /* the Start bar stays in sight at the bottom, however long the page is; the last ride is one slim row */
+  #home .startbar { position: sticky; bottom: 12px; z-index: 2; background: #221b15; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  #home .lastride { padding: 10px 14px; } #home .lastride h3 { margin: 0 0 6px; }
+  #home .lastride .facts { display: flex !important; flex-wrap: wrap; gap: 6px 18px; }
+  #home .lastride .fact { background: none; padding: 0; } #home .lastride .fact b { display: inline; font-size: 15px; margin-right: 5px; } #home .lastride .fact span { font-size: 12px; }
   #home .startbar .info { opacity: .75; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #home .note { font-size: 12px; opacity: .6; }
   /* lists */
@@ -153,13 +191,13 @@ export async function run() {
 
   let resolve, planner = null, view = 'start', arg = null;
   const done = new Promise(r => { resolve = r; });
-  const TAB_OF = { route: 'routes', plan: 'routes', workout: 'train' };
+  const TAB_OF = { route: 'routes', plan: 'routes', workout: 'train', ride: 'rides' };
   const show = (v, a = null) => {
     if (planner && v !== 'plan') planner.togglePlanner({});
     view = v; arg = a;
     for (const b of home.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === (TAB_OF[v] || v));
     // a view that fails says so (with what failed) instead of staying empty
-    try { ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, set: drawSet })[v](a); }
+    try { ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, ride: drawRide, set: drawSet })[v](a); }
     catch (err) {
       console.error('start screen', v, err);
       body().innerHTML = `<div class="glass sec"><h3>THIS PAGE DID NOT DRAW</h3><p>${esc(err.message)}</p><p class="note">${esc(String(err.stack || '').split('\n').slice(0, 4).join(' · '))}</p>
@@ -265,9 +303,10 @@ export async function run() {
           <div class="row"><span>Heart rate / cadence</span><div id="s-hr" class="dev"></div></div></div>
         </div>
       </div>
-      <div class="glass startbar"><span class="info">${strava ? '' : '<button class="link" id="s-sv">Not on Strava: sign in</button> · '}${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button></div>
+      <div class="glass startbar"><span class="info">${strava ? '' : '<button class="link" id="s-sv">Not on Strava: sign in</button> · '}${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button>
+        <div class="prep" id="s-prep" hidden><div class="bar"><i></i></div><span></span><button class="link" id="s-any" hidden>Start anyway: the rest comes while you ride</button></div></div>
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
-    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 200, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
+    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 36, at && c.km ? at / (c.km * 1000) : null); });
     wireSeg('s-ms', drawStart);
     if ($('s-from')) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
     if (w) $('s-nowo').onclick = () => { sel.workout = null; keep(); drawStart(); };
@@ -277,7 +316,11 @@ export async function run() {
     if ($('lr-x')) $('lr-x').onclick = () => { ls(K('lastride'), null); drawStart(); };
     if ($('lr-sv')) $('lr-sv').onclick = signIn;
     if ($('s-sv')) $('s-sv').onclick = signIn;
+    ensurePrep(); showPrep();
+    $('s-any').onclick = () => { if (prep) prep.state.ready = true; $('s-go').disabled = false; $('s-go').click(); };
     $('s-go').onclick = () => {
+      if (prep && !prep.state.ready) return;
+      if (prep) { prep.cancel(); prep = null; }          // what is not in yet is fetched while riding
       if (planner) planner.togglePlanner({});
       const W = Math.max(50, Math.min(600, +(ls(K('demo-w')) || 180)));
       try { history.replaceState(null, '', '?course=' + encodeURIComponent(sel.course)); } catch {}
@@ -349,6 +392,7 @@ export async function run() {
     };
     if ($('d-del')) $('d-del').onclick = async () => {
       const b = $('d-del'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Really delete? Tap again'; return; }
+      if (prep && sel.course === c.id) { prep.cancel(); prep = null; }      // its preparation must not write the route back
       if (!c.away) await store.deleteCourse(c.id).catch(() => {});
       await forgetRoute(c.id); gone.add(c.id);
       if (chosen) { sel.course = (COURSES.find(x => !x.away && !gone.has(x.id)) || { id: 'valley' }).id; keep(); }
@@ -398,11 +442,12 @@ export async function run() {
       <div class="fact"><b>${wk.length}</b><span>rides</span></div><div class="fact"><b>${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km</b><span>distance</span></div>
       <div class="fact"><b>${clock(wk.reduce((a, x) => a + x.secs, 0))} h</b><span>time</span></div><div class="fact"><b>${Math.round(wk.reduce((a, x) => a + x.up, 0))} m</b><span>climbing</span></div></div>` : '';
     if (weekOnly) list = list.slice(0, n);
-    const rows = list.slice(0, n).map(x => `<tr><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
+    const rows = list.slice(0, n).map(x => `<tr class="open" data-ride="${esc(x.id)}"><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
       <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
       <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? `<button class="pill" data-up="${esc(x.id)}">↑ to Strava</button>` : '<span style="opacity:.6;color:#fff;font-weight:400">☁ other device</span>'}</td><td><button class="pill" data-del="${esc(x.id)}" title="Delete this ride">🗑</button></td></tr>`).join('');
     if (!box.isConnected) return;
     box.innerHTML = sum + (rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>');
+    for (const tr of box.querySelectorAll('tr[data-ride]')) tr.onclick = e => { if (!e.target.closest('button')) show('ride', tr.dataset.ride); };
     for (const b of box.querySelectorAll('[data-del]')) b.onclick = async () => {   // twice: once to ask, once to delete
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '🗑'; } }, 4000); return; }
       await deleteRide(b.dataset.del).catch(() => {}); await forgetRide(b.dataset.del);
@@ -416,6 +461,18 @@ export async function run() {
       if (ok) { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === b.dataset.up) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} b.outerHTML = '✓ Strava'; }
       else { b.disabled = false; b.textContent = 'failed: try again'; }
     };
+  }
+  // one ride again: from this browser (every second of it) or, ridden elsewhere, from the cloud
+  async function drawRide(id) {
+    const name = x => esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course || 'Ride');
+    body().innerHTML = `<div><button class="back" data-tab="rides">‹ Rides</button><h1 id="rv-h">Ride</h1><p class="sub" id="rv-sub"></p></div><div id="rv" class="col"><div class="glass sec note">Loading the ride…</div></div>`;
+    let r = (await allRides().catch(() => [])).find(x => x.id === id);
+    if (!r || !r.samples) r = await cloud.trace(id).catch(() => null);
+    if (view !== 'ride' || arg !== id || !$('rv')) return;
+    if (!r || !r.samples || r.samples.t.length < 2) { $('rv').innerHTML = '<div class="glass sec note">The seconds of this ride are on the device it was ridden on, and not in the cloud yet: open it there once and they come over.</div>'; return; }
+    $('rv-h').innerHTML = name(r); $('rv-sub').textContent = new Date(r.samples.t[0]).toLocaleString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) + (r.strava ? ' · ✓ on Strava' : '');
+    const wo = r.workout && WORKOUTS.find(w => w.id === r.workout.id);
+    RV.drawRide($('rv'), r, { tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
   }
   function drawRides() {
     body().innerHTML = `<div><h1>Rides</h1><p class="sub">From all your devices. Rides on the trainer go to Strava by themselves.</p></div><div class="glass sec" id="rd"></div>`;

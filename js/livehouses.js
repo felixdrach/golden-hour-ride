@@ -1,76 +1,140 @@
-// Houses while riding, for a route whose map has not come yet: the map server is asked for small squares (about 500 m),
-// the one the rider stands in first, then the next ones along the road ahead. Each square's houses go into the picture as
-// soon as they arrive (index.html: addHousesLive), long before the whole map is fetched and the course built again.
+// Houses in squares of the map grid (500 m, in UTM, the same for every route), fetched from the map servers and kept in
+// this browser: a route through an area ridden before has its houses at once. Used twice: on the start screen for the
+// area round the start (js/prepare.js), and while riding for the squares ahead (index.html: addHousesLive).
 import { overpass, footprint, height, kindOf, colourOf } from './builder.js';
 import { llToUtm, utmToLl } from './geo.js';
+import * as store from './store.js';
 
-// the busiest server last: it lets each address ask only two things at a time
 // kumi is a pool: a broken machine in it answers with an error, the next try often reaches a good one
 const SERVERS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-const SQ = 500;                        // the squares, in metres
-const AHEAD = 4000, BEHIND = 600;      // how far along the road they are fetched
+export const SQ = 500;                       // the squares, in metres
+const FRESH = 90 * 86400e3;                  // after that a square is asked for again (houses change slowly)
+const AHEAD = 4000, BEHIND = 600;            // how far along the road they are fetched while riding
 
+// a house kept as [E, -N, w, d, ang, h, roof, kind, bc, rc, rs]: E and -N run like the ride's x and z, so a route moves
+// it into its own frame by adding, and the angle stays as it is
+const sqKey = (zone, i, j) => `h_${zone}_${i}_${j}`;
+export const squareOf = (E, N) => [Math.floor(E / SQ), Math.floor(N / SQ)];
+const pending = new Map();                   // squares being fetched now, so two askers wait for the same answer
+let pruned = false;
+
+async function cached(zone, i, j) {
+  const t = await store.getTile(sqKey(zone, i, j)).catch(() => null);
+  return t && Date.now() - (t.at || 0) < FRESH ? t.houses : null;
+}
+
+// fetch a block of squares in one ask (fewer asks are kinder to the servers and quicker), each kept on its own
+async function fetchBlock(zone, sqs) {
+  const i0 = Math.min(...sqs.map(q => q[0])), i1 = Math.max(...sqs.map(q => q[0])) + 1, j0 = Math.min(...sqs.map(q => q[1])), j1 = Math.max(...sqs.map(q => q[1])) + 1;
+  const [la0, lo0] = utmToLl(i0 * SQ - 20, j0 * SQ - 20, zone), [la1, lo1] = utmToLl(i1 * SQ + 20, j1 * SQ + 20, zone);
+  const [la2, lo2] = utmToLl(i0 * SQ - 20, j1 * SQ + 20, zone), [la3, lo3] = utmToLl(i1 * SQ + 20, j0 * SQ - 20, zone);
+  const box = [Math.min(la0, la1, la2, la3), Math.min(lo0, lo1, lo2, lo3), Math.max(la0, la1, la2, la3), Math.max(lo0, lo1, lo2, lo3)].map(v => v.toFixed(6)).join(',');
+  const els = await overpass(`[out:json][timeout:40];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 45000, 2, SERVERS);
+  const frame = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E, -N]; };
+  const per = new Map(sqs.map(q => [q[0] + ',' + q[1], []]));
+  for (const e of els) {
+    const t = e.tags || {};
+    let rings = [];
+    if (e.type === 'way' && e.geometry && e.geometry.length >= 4) rings = [e.geometry.map(p => frame(p.lat, p.lon))];
+    else if (e.type === 'relation') rings = (e.members || []).filter(m => m.type === 'way' && m.geometry && m.geometry.length >= 4)
+      .sort((a, b) => (a.role === 'inner') - (b.role === 'inner')).map(m => m.geometry.map(p => frame(p.lat, p.lon)));
+    if (!rings.length) continue;
+    const h = height(t), kind = kindOf(t), bc = colourOf(t['building:colour'] || t.colour), rc = colourOf(t['roof:colour']), rs = { flat: 1, hipped: 2, gabled: 3, half_hipped: 2, skillion: 3 }[t['roof:shape']] || 0;
+    for (let [x, z, w, d, ang, whole] of footprint(rings)) {
+      if (w < d) { [w, d] = [d, w]; ang += Math.PI / 2; }
+      if (w > 150 || w < 2 || d < 2) continue;
+      const [i, j] = squareOf(x, -z), list = per.get(i + ',' + j);
+      if (list) list.push([+x.toFixed(1), +z.toFixed(1), +w.toFixed(1), +d.toFixed(1), +ang.toFixed(3), +h.toFixed(1), (!whole || h < 3.5 || d > 22) ? 0 : 1, kind, bc, rc, rs]);
+    }
+  }
+  const at = Date.now();
+  for (const [k, houses] of per) { const [i, j] = k.split(',').map(Number); await store.putTile({ key: sqKey(zone, i, j), at, houses }).catch(() => {}); }
+  if (!pruned) { pruned = true; store.pruneSquares().catch(() => {}); }
+  return per;
+}
+
+// the houses of these squares: from the browser where it has them, the rest from the map servers in blocks of up to 3 × 3.
+// onSquare(i, j, houses) as each square comes; a block the servers fail is left out (the caller asks again later)
+export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
+  const missing = [];
+  await Promise.all(sqs.map(async ([i, j]) => {
+    const k = sqKey(zone, i, j);
+    if (pending.has(k)) { const r = await pending.get(k); if (signal?.aborted) return; if (r) onSquare(i, j, r); else missing.push([i, j]); return; }
+    const h = await cached(zone, i, j);
+    if (signal?.aborted) return;
+    if (h) onSquare(i, j, h); else missing.push([i, j]);
+  }));
+  const blocks = new Map();
+  for (const [i, j] of missing) { const b = Math.floor(i / 3) + ',' + Math.floor(j / 3); if (!blocks.has(b)) blocks.set(b, []); blocks.get(b).push([i, j]); }
+  let failed = 0;
+  for (const sqsIn of [...blocks.values()]) {
+    if (signal?.aborted) return failed;
+    const p = fetchBlock(zone, sqsIn);
+    for (const [i, j] of sqsIn) pending.set(sqKey(zone, i, j), p.then(per => per.get(i + ',' + j), () => null));   // (a failed block: the other asker tries again itself)
+    try { const per = await p; if (!signal?.aborted) for (const [i, j] of sqsIn) onSquare(i, j, per.get(i + ',' + j)); }
+    catch (err) { failed += sqsIn.length; console.warn('houses block', err.message); }
+    finally { for (const [i, j] of sqsIn) pending.delete(sqKey(zone, i, j)); }
+  }
+  return failed;
+}
+
+// the squares within r metres of a point (UTM)
+export function squaresRound(E, N, r) {
+  const out = [], [ci, cj] = squareOf(E, N), n = Math.ceil(r / SQ);
+  for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) {
+    const dx = Math.max(i * SQ - E, 0, E - (i + 1) * SQ), dy = Math.max(j * SQ - N, 0, N - (j + 1) * SQ);
+    if (Math.hypot(dx, dy) <= r) out.push([i, j]);
+  }
+  return out;
+}
+
+// while riding: the squares along the road ahead, a few at a time, each one's houses into the picture as it comes
 export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}, onReady = () => {} }) {
   const [o0, o1] = real.origin, zone = real.zone;
-  const local = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E - o0, o1 - N]; };
-  const ll = (x, z) => utmToLl(x + o0, o1 - z, zone);
-  // the houses there already (say the shipped ones standing in), so none is put in twice
   const seen = new Set(), key = (x, z) => Math.round(x / 6) * 100003 + Math.round(z / 6);
   const have = new Map();                   // houses the course already has, per square: such squares need no asking
-  for (const b of real.osm.buildings || []) { seen.add(key(b[0], b[1])); const k = Math.floor(b[0] / SQ) + ',' + Math.floor(b[1] / SQ); have.set(k, (have.get(k) || 0) + 1); }
-  const done = new Set(), busy = new Set(), ids = new Set(), pose = mkPose();
-  let total = 0, running = 0;
-
+  for (const b of real.osm.buildings || []) {
+    seen.add(key(b[0], b[1]));
+    const k = squareOf(b[0] + o0, o1 - b[1]).join(','); have.set(k, (have.get(k) || 0) + 1);
+  }
+  const done = new Set(), busy = new Set(), pose = mkPose();
+  let total = 0, running = 0, stopped = false, readyAt = 0;
+  const put = (i, j, houses) => {
+    const list = [];
+    for (const h of houses || []) {
+      const x = +(h[0] - o0).toFixed(1), z = +(h[1] + o1).toFixed(1);
+      if (seen.has(key(x, z))) continue; seen.add(key(x, z));
+      list.push([x, z, ...h.slice(2)]);
+    }
+    if (list.length && !stopped) total += addHouses(list) || 0;
+    done.add(i + ',' + j); onCount(total, done.size);
+  };
   const squaresAhead = () => {
     const out = [], s0 = st.s;
     for (let d = -BEHIND; d <= AHEAD; d += SQ / 2) {
       let s = s0 + d; if (real.loop !== false) s = ((s % LEN) + LEN) % LEN; else if (s < 0 || s > LEN) continue;
       at(s, pose);
-      const k = Math.floor(pose.p.x / SQ) + ',' + Math.floor(pose.p.z / SQ);
+      const [i, j] = squareOf(pose.p.x + o0, o1 - pose.p.z), k = i + ',' + j;
       if ((have.get(k) || 0) >= 5) done.add(k);
-      if (!done.has(k) && !busy.has(k) && !out.some(o => o.k === k)) out.push({ k, d: Math.abs(d) + (d < 0 ? 400 : 0), i: Math.floor(pose.p.x / SQ), j: Math.floor(pose.p.z / SQ) });
+      if (!done.has(k) && !busy.has(k) && !out.some(o => o.k === k)) out.push({ k, d: Math.abs(d) + (d < 0 ? 400 : 0), i, j });
     }
     return out.sort((a, b) => a.d - b.d);
   };
-
-  const fetchSquare = async q => {
-    busy.add(q.k); running++;
-    try {
-      const x0 = q.i * SQ - 20, x1 = (q.i + 1) * SQ + 20, z0 = q.j * SQ - 20, z1 = (q.j + 1) * SQ + 20;
-      const [la1, lo0] = ll(x0, z0), [la0, lo1] = ll(x1, z1);         // (z grows to the south)
-      const box = `${Math.min(la0, la1).toFixed(6)},${Math.min(lo0, lo1).toFixed(6)},${Math.max(la0, la1).toFixed(6)},${Math.max(lo0, lo1).toFixed(6)}`;
-      const els = await overpass(`[out:json][timeout:25];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 30000, 2, SERVERS);
-      const list = [];
-      for (const e of els) {
-        if (ids.has(e.type + e.id)) continue; ids.add(e.type + e.id);
-        const t = e.tags || {};
-        let rings = [];
-        if (e.type === 'way' && e.geometry && e.geometry.length >= 4) rings = [e.geometry.map(p => local(p.lat, p.lon))];
-        else if (e.type === 'relation') rings = (e.members || []).filter(m => m.type === 'way' && m.geometry && m.geometry.length >= 4)
-          .sort((a, b) => (a.role === 'inner') - (b.role === 'inner')).map(m => m.geometry.map(p => local(p.lat, p.lon)));
-        if (!rings.length) continue;
-        const h = height(t), kind = kindOf(t), bc = colourOf(t['building:colour'] || t.colour), rc = colourOf(t['roof:colour']), rs = { flat: 1, hipped: 2, gabled: 3, half_hipped: 2, skillion: 3 }[t['roof:shape']] || 0;
-        for (let [x, z, w, d, ang, whole] of footprint(rings)) {
-          if (w < d) { [w, d] = [d, w]; ang += Math.PI / 2; }
-          if (w > 150 || w < 2 || d < 2 || seen.has(key(x, z))) continue;
-          seen.add(key(x, z));
-          list.push([+x.toFixed(1), +z.toFixed(1), +w.toFixed(1), +d.toFixed(1), +ang.toFixed(3), +h.toFixed(1), (!whole || h < 3.5 || d > 22) ? 0 : 1, kind, bc, rc, rs]);
-        }
-      }
-      total += addHouses(list) || 0;
-      done.add(q.k); onCount(total, done.size);
-      if (done.size >= 4) onReady();          // the squares round you are in: the full map may start
-    } catch (err) {
-      console.warn('houses square', q.k, err.message);              // tried again on the next look round
-    } finally { busy.delete(q.k); running--; }
-  };
-
-  let fails = 0;
   const look = () => {
-    if (!squaresAhead().length) onReady();
-    for (const q of squaresAhead()) { if (running >= 2) break; fetchSquare(q); }
+    if (stopped) return;
+    const want = squaresAhead();
+    if (!want.length || (want[0].d > 900 && !readyAt)) { readyAt = 1; onReady(); }
+    if (running >= 1 || !want.length) return;
+    const near = want.slice(0, 6);           // the nearest few in one go (one ask per 3 × 3 block)
+    for (const q of near) busy.add(q.k);
+    running++;
+    loadSquares(zone, near.map(q => [q.i, q.j]), put).finally(() => {
+      for (const q of near) busy.delete(q.k);
+      running--;
+      if (!readyAt && done.size >= 4) { readyAt = 1; onReady(); }      // the squares round you are in: the full map may start
+    });
   };
   look();
   const timer = setInterval(look, 3000);
-  return { stop: () => clearInterval(timer) };
+  return { stop: () => { stopped = true; clearInterval(timer); } };
 }
