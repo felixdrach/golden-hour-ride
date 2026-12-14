@@ -47,6 +47,9 @@ export async function run() {
   const course = () => COURSES.find(c => c.id === sel.course) || { id: sel.course, name: sel.course };
   const lastAt = () => { const c = course(); return LAST && LAST.course === c.id && LAST.s > 100 && (!c.km || LAST.s < c.km * 1000 - 100) ? LAST.s : null; };
   const FTP = () => +(ls(K('ftp')) || 250);
+  // the ride you were on before the page went (a new version, the browser closed): carry on with it, the same recording
+  const contOf = () => LAST && LAST.logT && LAST.course === sel.course && LAST.dist > 200 && Date.now() - LAST.at < 45 * 60e3 ? LAST : null;
+  if (contOf()) sel.from = 'cont';
 
   const css = document.createElement('style');
   css.textContent = `
@@ -247,7 +250,7 @@ export async function run() {
         <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
           <div><div class="name">${esc(c.name)}</div><div class="info">${routeLine(c)}</div></div>
-          ${at ? `<div class="seg" id="s-from"><button data-f="last" class="${sel.from !== 'start' ? 'on' : ''}">On from km ${(at / 1000).toFixed(1)}</button><button data-f="start" class="${sel.from === 'start' ? 'on' : ''}">From the start</button></div>` : ''}
+          ${at || contOf() ? `<div class="seg" id="s-from">${contOf() ? `<button data-f="cont" class="${sel.from === 'cont' ? 'on' : ''}">Carry on with this ride (${(contOf().dist / 1000).toFixed(1)} km, ${Math.round((contOf().secs || 0) / 60)} min)</button>` : ''}${at ? `<button data-f="last" class="${sel.from === 'last' ? 'on' : ''}">On from km ${(at / 1000).toFixed(1)}</button>` : ''}<button data-f="start" class="${sel.from === 'start' ? 'on' : ''}">From the start</button></div>` : ''}
         </div>
         <div class="glass card"><div class="head">WORKOUT <button class="link" data-tab="train">${w ? 'Change ›' : 'Choose ›'}</button></div>
           ${w ? `<div>${woSvg(w, 400, 90, false)}</div><div><div class="name">${esc(w.name)}</div><div class="info">${Math.round(woStats(w).T / 60)} min${w.test ? '' : ` · at FTP ${FTP()} W`}</div></div>
@@ -264,7 +267,7 @@ export async function run() {
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
     thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 200, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 46, at && c.km ? at / (c.km * 1000) : null); });
     wireSeg('s-ms', drawStart);
-    if (at) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
+    if ($('s-from')) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
     if (w) $('s-nowo').onclick = () => { sel.workout = null; keep(); drawStart(); };
     for (const b of $('s-mode').querySelectorAll('button')) b.onclick = () => { sel.mode = b.dataset.m; keep(); drawStart(); };
     if ($('s-demow')) $('s-demow').onchange = e => { ls(K('demo-w'), Math.max(50, Math.min(600, +e.target.value || 180))); drawStart(); };
@@ -278,7 +281,8 @@ export async function run() {
       try { history.replaceState(null, '', '?course=' + encodeURIComponent(sel.course)); } catch {}
       const wo = sel.workout; sel.workout = null; keep();          // a workout is for this ride; the route and the trainer or demo stay
       home.remove(); css.remove(); document.body.classList.remove('home');
-      resolve({ course: sel.course, s: sel.from !== 'start' ? lastAt() : null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr });
+      const cont = sel.from === 'cont' ? contOf() : null;
+      resolve({ course: sel.course, s: cont ? cont.s : sel.from !== 'start' ? lastAt() : null, cont: cont ? { logT: cont.logT, secs: cont.secs, dist: cont.dist } : null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr });
     };
     ridesTable($('s-rides'), 3, true);
   }

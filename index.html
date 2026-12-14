@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 107 · 14.12. 18:46';
+  const BUILD = 'build 108 · 14.12. 18:50';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -2978,7 +2978,9 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
 
   // houses: all, distant only, or none (the Houses button); the German courses go through towns: all by default
   const btn = $('houses'), MODES = [['all', 'All'], ['distant', 'Distant only'], ['off', 'Off']];
-  let mode = localStorage.getItem(HOUSES_KEY) || (COURSE_INFO.drive !== 'left' ? 'all' : 'distant');
+  // houses are always shown (the setting was taken off the start screen): an old 'off' kept in the browser no longer hides them
+  let mode = COURSE_INFO.drive !== 'left' ? 'all' : 'distant';
+  try { if (localStorage.getItem(HOUSES_KEY) === 'off') localStorage.removeItem(HOUSES_KEY); } catch {}
   const showMode = () => { for (const c of cells.values()) { if (c.far3) c.far3.visible = mode !== 'off'; if (c.close3) c.close3.visible = mode === 'all'; } };
   const apply = m => {
     mode = MODES.some(([k]) => k === m) ? m : 'all'; showMode();
@@ -3808,7 +3810,9 @@ else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
 {
   const KEY = 'golden-hour-ride-log', MIN = 100;         // rides under 100 m are not kept
   const load = () => { try { const a = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(a) ? a : []; } catch { return []; } };
-  const ride = { t: resume ? resume.logT : new Date().toISOString(), c: COURSE, m: 0, s: resume ? resume.secs : 0 };
+  const cont = !resume && CHOICE && CHOICE.cont;           // carrying on with the ride from before a reload
+  const ride = { t: resume ? resume.logT : cont ? cont.logT : new Date().toISOString(), c: COURSE, m: 0, s: resume ? resume.secs : cont ? cont.secs || 0 : 0 };
+  if (cont) st.dist = cont.dist || 0;
   st.logRide = ride;
   let last = performance.now(), ok = true;
   const save = () => {
@@ -3982,7 +3986,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   $('ctl').append(homeBtn);
 }
 // where you are, kept now and then: the start screen offers to ride on from there next time
-setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), at: Date.now() })); } catch {} }, 10000);
+setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), at: Date.now(), logT: st.logRide && st.logRide.t, secs: st.logRide && st.logRide.s, dist: Math.round(st.dist) })); } catch {} }, 10000);
 
 /* ---------- the horizon: the hills around the course out to about 25 km, from open terrain tiles (about 150 m detail),
    fetched after the start. Woods on the slopes and tops, fields on the flats; the haze of the weather over them. ---------- */
@@ -4219,7 +4223,12 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       };
       // switch by itself after a few seconds, you carry on where you are. With a trainer only where the browser can join it
       // again by itself after the reload (it remembers trainers it was allowed to use); otherwise it waits for you.
-      if (!mapOnly && (!bike.dev || (navigator.bluetooth && navigator.bluetooth.getDevices))) {
+      const devicesOn = !!bike.dev || /^Sensor:/.test(($('hrbtn') || {}).textContent || '');
+      if (devicesOn) {                    // switching reloads the page, and the browser drops the trainer and the strap with it
+        chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: shown from your next start`;
+        go.textContent = 'Switch now (reconnect devices)'; later.textContent = 'OK';
+      }
+      if (!mapOnly && !devicesOn) {
         let left = 8; const say = () => { chip.querySelector('span').textContent = `${parts.join(' and ').replace(/^./, c => c.toUpperCase())} ready: switching in ${left} s`; };
         say(); timer = setInterval(() => { if (--left <= 0) { clearInterval(timer); go.onclick(); } else say(); }, 1000);
       }
