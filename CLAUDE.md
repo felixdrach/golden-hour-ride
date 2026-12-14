@@ -1,0 +1,51 @@
+# Golden Hour Ride — wie mit Claude an diesem Repo gearbeitet wird
+
+Indoor-Cycling-Sim im Browser: Three.js, echte Straßen aus OpenStreetMap, Vermessungshöhen, ThinkRider-Trainer
+über FTMS/Web Bluetooth, Puls/Trittfrequenz per Bluetooth. Live auf Render: https://golden-hours-ride.onrender.com
+(Felix deployt per Hand: „Manual Deploy“). Felix fährt auf einem Surface (Chrome, 4K) und schaut auf dem iPhone;
+er ist der einzige Tester.
+
+## Zusammenarbeit
+
+- Mit Felix auf Deutsch, kurz und klar. Die App-Oberfläche bleibt Englisch.
+- Robust vor schnell: lieber eine Sache sauber als drei halbe. Nie etwas abgeben, das nicht selbst geprüft ist.
+- Während der Fahrt: keine Knöpfe, die man drücken muss, und **nie die Seite neu laden** (ein Neuladen trennt
+  Trainer und Pulsgurt). Alles, was nachkommt, wird still in die laufende Szene eingesetzt.
+- Größere Umbauten erst nach Felix' „los“: vorher in 3–6 Sätzen sagen, was gebaut wird, mit Grenzfall.
+
+## Ablauf je Änderung
+
+1. Module prüfen: `cp js/x.js /tmp/t.mjs && node --check /tmp/t.mjs`; `serve.py` mit `python3 -c "import ast; ..."`.
+2. Im echten Browser testen (Playwright mit Chrome), Server: `python3 serve.py 8791`, nach Änderungen neu starten.
+   Headless braucht Durchreich-Routen für nominatim, brouter, routing.openstreetmap.de (urllib mit User-Agent).
+   Öffentliche Kartenserver (Overpass) und api.hoehendaten.de sind aus Testumgebungen oft nicht erreichbar:
+   dann mit simuliertem Overpass testen und offen sagen, was nicht geprüft werden konnte.
+3. Alle Nutzerwege bedenken: abbrechen, Route wechseln, neu planen, löschen, neu laden, zwei Fenster,
+   Fahrt verlassen, Training beenden.
+4. `python3 tools/stamp.py` (setzt die Build-Nummer), dann
+   `git -c user.name="Felix" -c user.email="felix@users.noreply.github.com" commit` und `git push origin HEAD:main`.
+5. Felix in 2–5 Sätzen sagen, was neu ist, und an „Manual Deploy“ erinnern.
+
+## Sicherheit
+
+- Strava-Client-Secret, `DATABASE_URL` (Neon), Render-Deploy-Hook: nur in Render-Umgebungsvariablen bzw. als
+  GitHub-Secret `RENDER_DEPLOY_HOOK` — nie im Code, nie im Chat. Gleiches gilt für künftige Zugangsdaten.
+- Einen GitHub-Action-Workflow nur mit Felix' ausdrücklichem OK.
+
+## Wo was liegt
+
+- `index.html` — die Fahrt (Szene, Physik, HUD); `BUILD` steht oben (~Zeile 200), geschrieben von `tools/stamp.py`.
+- `js/home.js` — Startfenster (Start / Routes / Training / Rides / Settings), liefert `CHOICE` an `index.html`.
+- `js/prepare.js` — bereitet die gewählte Route im Startfenster vor (Häuser um den Start, Höhen, Karte);
+  Start erst, wenn fertig, „Start anyway“ nach 60 s. Eine Route baut nie zweimal gleichzeitig (Web Locks `ghr-refine-<id>`).
+- `js/livehouses.js` — Häuser in 500-m-UTM-Quadraten, im Browser gespeichert (IndexedDB `tiles`, Schlüssel `h_…`).
+- `js/refine-worker.js` + `js/builder.js` — baut Routen (quick → part → survey), Overpass-Abfragen.
+- `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
+- `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).
+- `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen).
+
+## Offen
+
+- **Stufe 2:** Nachladen und Einsetzen während der Fahrt ohne Neuladen (Häuser, Bäume, Straßen weich einblenden;
+  bessere Höhen nur ≥ 500 m voraus). Der alte Weg über Neuladen („Switch now“, `RESUME_KEY` in `index.html`) fliegt raus.
+- Danach ein großer Robustheits-Check der ganzen App.
