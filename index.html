@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 104 · 14.12. 18:28';
+  const BUILD = 'build 105 · 14.12. 18:32';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -401,19 +401,29 @@ if (COURSE !== 'valley') {
     window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm; if (rec.loop === false) rec.course.loop = false;
     { const S = await import('./js/store.js'); S.touchCourse(COURSE); S.keepStorage(); }
     MAPV = rec.info.mapVersion || 1;
-    // a shipped course whose copy here has no houses yet (being built again, or the map servers failed): the houses that
-    // came with the app stand in at once, as long as the copy still lies where the shipped course lies
-    if ((rec.bundled || rec.info.bundled) && !rec.osm?.buildings?.length) try {
-      window.RIDE_COURSES[COURSE] = undefined;
-      await addScript(`assets/${COURSE}.js?v=${DATA}`); await addScript(`assets/${COURSE}_osm.js?v=${DATA}`);
-      const shipped = window.RIDE_COURSES[COURSE];
-      if (shipped && shipped.osm && shipped.origin && rec.course.origin && shipped.zone === rec.course.zone) {
-        const dx = shipped.origin[0] - rec.course.origin[0], dz = rec.course.origin[1] - shipped.origin[1];
-        rec.course.osm = Math.hypot(dx, dz) < 1 ? shipped.osm                  // laid out alike: all of it; else the houses, moved over
-          : { trees: [], lines: [], woods: '', credit: shipped.osm.credit || '', ...rec.course.osm, buildings: shipped.osm.buildings.map(b => [b[0] + dx, b[1] + dz, ...b.slice(2)]) };
+    // no houses here yet (a route just planned, or the map servers failed): the houses that came with the app stand in at
+    // once wherever this route runs through a shipped course's area (moved into this route's frame); the full map follows
+    if (!rec.osm?.buildings?.length && rec.course.origin) try {
+      const mine = rec.course, xs = mine.road.map(p => p[0]), zs = mine.road.map(p => p[2]);
+      const x0 = Math.min(...xs) - 400, x1 = Math.max(...xs) + 400, z0 = Math.min(...zs) - 400, z1 = Math.max(...zs) + 400;
+      let got = [], credit = '';
+      for (const b of (window.RIDE_COURSE_LIST || []).filter(b => !b.vintage)) {
+        const keep = window.RIDE_COURSES[b.id];
+        try {
+          window.RIDE_COURSES[b.id] = undefined;
+          await addScript(`assets/${b.id}.js?v=${DATA}`); await addScript(`assets/${b.id}_osm.js?v=${DATA}`);
+          const sh = window.RIDE_COURSES[b.id];
+          if (sh && sh.osm && sh.origin && sh.zone === mine.zone && Math.hypot(sh.origin[0] - mine.origin[0], sh.origin[1] - mine.origin[1]) < 40000) {
+            const dx = sh.origin[0] - mine.origin[0], dz = mine.origin[1] - sh.origin[1];
+            for (const h of sh.osm.buildings) { const x = h[0] + dx, z = h[1] + dz; if (x > x0 && x < x1 && z > z0 && z < z1) got.push([x, z, ...h.slice(2)]); }
+            credit = sh.osm.credit || credit;
+          }
+        } catch {}
+        window.RIDE_COURSES[b.id] = keep;
       }
-      window.RIDE_COURSES[COURSE] = rec.course;
-    } catch (err) { console.warn('shipped houses:', err.message); window.RIDE_COURSES[COURSE] = rec.course; }
+      if (got.length) rec.course.osm = { trees: [], lines: [], woods: '', ...rec.course.osm, credit: rec.course.osm?.credit || credit, buildings: got };
+    } catch (err) { console.warn('shipped houses:', err.message); }
+    window.RIDE_COURSES[COURSE] = rec.course;
     // no buildings at all (the map server failed quietly), or laid out by an older builder: fetch the map again
     if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < (await import('./js/builder.js')).MAP_VERSION)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
   } else {
