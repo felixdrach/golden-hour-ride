@@ -66,7 +66,7 @@
   #creditbox summary { list-style: none; cursor: pointer; opacity: .6; text-shadow: 0 1px 6px rgba(0,0,0,.7); user-select: none; }
   #creditbox summary::-webkit-details-marker { display: none; }
   #creditbox summary:hover, #creditbox[open] summary { opacity: .95; }
-  #creditbox[open] #credit { position: absolute; right: 0; bottom: 18px; width: max-content; max-width: min(46vw, 520px); text-align: left; line-height: 1.5;
+  #creditbox[open] #credit { white-space: normal; font-size: 10.5px; position: absolute; right: 0; bottom: 18px; width: max-content; max-width: min(46vw, 420px); text-align: left; line-height: 1.5;
     padding: 10px 12px; border-radius: 10px; background: rgba(20,18,16,.82); backdrop-filter: blur(6px); }
   /* the menu: the topics always on view under the power slider; a tap opens one panel underneath, never two */
   #ctl > #menu { display: none !important; }
@@ -171,7 +171,7 @@
 </div>
 <div id="log" hidden></div>
 <div id="foot"><div id="ver" title="Build of this page and the map data of this course"></div>
-<details id="creditbox"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details></div>
+<details id="creditbox" ontoggle="if (this.open) { clearTimeout(this._t); this._t = setTimeout(() => this.open = false, 12000); }"><summary title="Sources and licences" onclick="setTimeout(() => this.blur())">© OpenStreetMap &amp; others ⓘ</summary><div id="credit"></div></details></div>
 <div id="loading">Starting…</div>
 <script>
 // if the ride never gets going, say why on the loading screen instead of waiting for ever
@@ -394,7 +394,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 109 · 14.12. 18:54';
+  const BUILD = 'build 110 · 14.12. 19:00';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -3816,6 +3816,7 @@ else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
   const cont = !resume && CHOICE && CHOICE.cont;           // carrying on with the ride from before a reload
   const ride = { t: resume ? resume.logT : cont ? cont.logT : new Date().toISOString(), c: COURSE, m: 0, s: resume ? resume.secs : cont ? cont.secs || 0 : 0 };
   if (cont) st.dist = cont.dist || 0;
+  st.carryOn = !!resume || !!cont;                         // (the workout under way carries on too: js/training.js)
   st.logRide = ride;
   let last = performance.now(), ok = true;
   const save = () => {
@@ -4175,7 +4176,7 @@ $('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });     
   tabs.append(mbtn);
   // a tap on the picture (the road, the sky) closes whatever is open: the topic panel, the route planner, the ride log, any pop-up
   $('c').addEventListener('pointerdown', async () => {
-    tabs.classList.remove('open');
+    tabs.classList.remove('open'); $('creditbox').open = false;
     if (document.getElementById('planner')) (await import('./js/planner.js')).togglePlanner({});
     if ($('log') && !$('log').hidden) $('log').hidden = true;
     for (const el of document.querySelectorAll('.hpop, #radiopop, #trafficpop')) if (!el.classList.contains('inline')) el.hidden = true;
@@ -4264,7 +4265,7 @@ function frameBudget(now) {
   if (lastFrame && gap < 1000 / FPS - 2) return false;                // too early for the next picture
   if (lastFrame) {
     fpsAcc += gap; fpsN++;
-    if (fpsAcc > 1000) { window.__fps = Math.round(fpsN * 1000 / fpsAcc); fpsAcc = fpsN = 0; if (fpsBox) fpsBox.textContent = `${window.__fps} fps · ${Math.round(DYN * 100)} % pixels · ${(renderer.info.render.triangles / 1e6).toFixed(1)} M △`; }
+    if (fpsAcc > 1000) { window.__fps = Math.round(fpsN * 1000 / fpsAcc); fpsAcc = fpsN = 0; if (fpsBox) fpsBox.textContent = `${window.__fps} fps · ${Math.round(DYN * 100)} % pixels · ${(renderer.info.render.triangles / 1e6).toFixed(1)} M △ · ${real ? (real.osm.buildings || []).length : 0} houses${real && real.liveHouses ? ' (live)' : ''}`; }
     // frames clearly too slow for a while: draw a little coarser; plenty of room again: back up (never above the budget)
     const want = 1000 / FPS;
     if (gap > want * 1.35 && gap < 500) { slowT += gap; fastT = 0; } else if (gap < want * 1.12) { fastT += gap; slowT = Math.max(0, slowT - gap); }

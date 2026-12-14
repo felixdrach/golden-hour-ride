@@ -48,7 +48,7 @@ export async function run() {
   const lastAt = () => { const c = course(); return LAST && LAST.course === c.id && LAST.s > 100 && (!c.km || LAST.s < c.km * 1000 - 100) ? LAST.s : null; };
   const FTP = () => +(ls(K('ftp')) || 250);
   // the ride you were on before the page went (a new version, the browser closed): carry on with it, the same recording
-  const contOf = () => LAST && LAST.logT && LAST.course === sel.course && LAST.dist > 200 && Date.now() - LAST.at < 45 * 60e3 ? LAST : null;
+  const contOf = () => LAST && LAST.logT && LAST.course === sel.course && (LAST.dist > 50 || LAST.secs > 60) && Date.now() - LAST.at < 45 * 60e3 ? LAST : null;
   if (contOf()) sel.from = 'cont';
 
   const css = document.createElement('style');

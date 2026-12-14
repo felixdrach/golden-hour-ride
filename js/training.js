@@ -564,8 +564,11 @@ export async function init(ctx) {
   ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
   // a page reload in the middle (the map or the survey heights switched in) carries on with the same workout, same step
   const WO_KEY = 'golden-hour-ride-workout-now';
-  addEventListener('pagehide', () => { try { sessionStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, bias: wo.bias || 1, at: Date.now() } : null)); } catch {} });
-  try { const w0 = JSON.parse(sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && Date.now() - w0.at < 120000) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; wo.bias = w0.bias || 1; biasLabel(); draw(); } } } catch {}
+  // the workout under way is kept (every few seconds, in this browser), so a reload, a new version or a closed tab does not
+  // lose it: carrying on with the ride carries on with the workout at the same minute
+  const keepWo = () => { try { localStorage.setItem(WO_KEY, JSON.stringify(wo.plan ? { id: wo.plan.id, t: wo.t, bias: wo.bias || 1, at: Date.now() } : null)); } catch {} };
+  addEventListener('pagehide', keepWo); setInterval(keepWo, 5000);
+  try { const w0 = JSON.parse(localStorage.getItem(WO_KEY) || sessionStorage.getItem(WO_KEY) || 'null'); sessionStorage.removeItem(WO_KEY); if (w0 && st.carryOn && Date.now() - w0.at < 45 * 60e3) { const w = WORKOUTS.find(x => x.id === w0.id); if (w) { start(w); wo.t = w0.t; wo.bias = w0.bias || 1; biasLabel(); draw(); } } } catch {}
 
   /* ----- the ride bar: everything in one strip at the bottom, round a line for "now" ----- */
   // Riding a course: the last 3 km and the next 2 km. The ground ridden is coloured by the power zone you rode it in,
