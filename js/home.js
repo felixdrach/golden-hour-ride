@@ -154,7 +154,14 @@ export async function run() {
     if (planner && v !== 'plan') planner.togglePlanner({});
     view = v; arg = a;
     for (const b of home.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === (TAB_OF[v] || v));
-    ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, set: drawSet })[v](a);
+    // a view that fails says so (with what failed) instead of staying empty
+    try { ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, set: drawSet })[v](a); }
+    catch (err) {
+      console.error('start screen', v, err);
+      body().innerHTML = `<div class="glass sec"><h3>THIS PAGE DID NOT DRAW</h3><p>${esc(err.message)}</p><p class="note">${esc(String(err.stack || '').split('\n').slice(0, 4).join(' · '))}</p>
+        <div class="acts"><button class="b pri" id="h-reset">Reset the choice and try again</button></div></div>`;
+      $('h-reset').onclick = () => { ls(K('next'), null); ls(K('lastride'), null); location.href = '?home'; };
+    }
     home.scrollTop = 0;
   };
   home.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) show(t.dataset.tab); });
