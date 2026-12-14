@@ -63,14 +63,14 @@ export function prepare(id, s = 0, onState = () => {}) {
       else if (m.error || m.done) { worker.terminate(); worker = null; ok(m); }
     };
     worker.onerror = e => { worker.terminate(); worker = null; ok({ error: e.message || 'worker error' }); };
-    worker.postMessage({ id, focus });
+    worker.postMessage({ id, focus, start: true });
   });
   const map = async focus => {
     for (let n = 0; n < 4 && !stop.signal.aborted; n++) {
       const rec = await store.getCourse(id);
       if (!rec) return false;
       const q = rec.info.quality || 'survey';
-      if (GOOD.includes(q)) { part.map = 1; return true; }        // survey heights round the start (the houses come in squares, a route out in the fields may have none)
+      if (GOOD.includes(q) || q === 'nomap') { part.map = 1; return true; }        // survey heights round the start (the houses come in squares, the map while riding)
       const m = await runJob(focus);
       if (stop.signal.aborted) return false;
       if (m.done && m.already) { part.map = 1; return true; }

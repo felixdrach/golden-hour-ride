@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 134 · 14.12. 22:49';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 135 · 14.12. 23:10';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -311,11 +311,11 @@ scene.add(camera);
 // ?theme=christmas: the same valley under snow at dusk, with lights in the trees and a few chalets
 const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' && (new URLSearchParams(location.search).get('course') || 'valley') === 'valley';
 // the weather you last chose comes back; daylight (the default) has a high sun and a blue sky, the golden hour a low one.
-// The sun's height is set when the page loads (the shading of the land is worked out from it), so it follows a
-// change between them on the next start
+// A change between them during a ride moves the sun there over a few seconds (setSunTo), the land's shading after it
 const WX_KEY = 'golden-hour-ride-weather';
 const WX_START = XMAS ? 'snow' : (new URLSearchParams(location.search).get('weather') || (() => { try { return localStorage.getItem(WX_KEY); } catch { return null; } })() || 'day');
-const LOW_SUN = XMAS || ['golden', 'mist', 'starry'].includes(WX_START);
+const lowSunOf = name => XMAS || ['golden', 'mist', 'starry'].includes(name);
+let LOW_SUN = lowSunOf(WX_START);
 // "Sun: by the clock" (Look menu): the sun stands where it really is now, worked out for the middle of Germany (it differs
 // by a degree or two across the country) and rounded to the quarter hour. At night or in the last minutes of dusk the
 // chosen weather's own sun is kept. Switched during a ride, the sun moves there (setSunTo).
@@ -341,9 +341,9 @@ const sunFlat = new V3(sunDir.x, 0, sunDir.z).normalize();
 
 const sky = new Sky();
 sky.scale.setScalar(450000);
-Object.assign(sky.material.uniforms.turbidity, { value: XMAS ? 5 : LOW_SUN ? 7 : 1.8 });
-Object.assign(sky.material.uniforms.rayleigh, { value: XMAS ? 3.2 : LOW_SUN ? 2.2 : 3.4 });
-Object.assign(sky.material.uniforms.mieCoefficient, { value: LOW_SUN ? 0.004 : 0.0015 });
+// the sky's air for a low or a high sun (setSunTo moves between them with the sun)
+const skyAir = low => ({ turbidity: XMAS ? 5 : low ? 7 : 1.8, rayleigh: XMAS ? 3.2 : low ? 2.2 : 3.4, mieCoefficient: low ? 0.004 : 0.0015 });
+for (const [k, v] of Object.entries(skyAir(LOW_SUN))) sky.material.uniforms[k].value = v;
 Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.82 });
 sky.material.uniforms.sunPosition.value.copy(sunDir);
 
@@ -1256,12 +1256,14 @@ yield;
     const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
     if (!any) continue;
     const mk = (a, ya, b, yb) => outer ? strip(s * a, ya, s * b, yb, 0, 1, LEN / 5) : strip(s * b, yb, s * a, ya, 0, 1, LEN / 5);
-    const parts = [[mk(3.5, 0, 3.5, 0.12), kerbMat], [mk(3.5, 0.12, 3.8, 0.12), kerbMat], [mk(3.8, 0.12, 5.4, 0.12), paveMat], [mk(5.4, 0.12, 6.8, -0.72), shoulderMat]];
-    for (const [g, m] of parts) {
+    const parts = [[() => mk(3.5, 0, 3.5, 0.12), kerbMat], [() => mk(3.5, 0.12, 3.8, 0.12), kerbMat], [() => mk(3.8, 0.12, 5.4, 0.12), paveMat], [() => mk(5.4, 0.12, 6.8, -0.72), shoulderMat]];
+    for (const [gf, m] of parts) {
+      const g = gf();
       const pos = g.attributes.position.array;
       for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || !(meta(i % N) & (outer ? 4 : 2))) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];
       g.computeVertexNormals();
       const me = new THREE.Mesh(g, m); me.receiveShadow = true; scene.add(me);
+      yield;
     }
   }
 }
@@ -3257,7 +3259,10 @@ let powerWorld = new THREE.Group();
 buildPower(powerWorld); scene.add(powerWorld);
 
 /* ---------- clouds and dust motes ---------- */
-const hazeLum = (hazeCol.r + hazeCol.g + hazeCol.b) / 3;
+let hazeLum = (hazeCol.r + hazeCol.g + hazeCol.b) / 3;
+// what is coloured from the haze (motes, rain, snow, the light shafts, the sky dome): set again when the sun moves between
+// low and high during a ride (refreshHaze)
+const hazeHooks = [];
 const uLid = { value: 0 }, uCloudLit = { value: new V3() }, uCloudDark = { value: new V3() }, uCloudHaze = { value: new V3() };
 {
   const clouds = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
@@ -3286,7 +3291,7 @@ const uLid = { value: 0 }, uCloudLit = { value: new V3() }, uCloudDark = { value
   const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.BufferAttribute(a, 3));
   const motes = new THREE.Points(mg, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime, uMote, uCol: { value: new V3(2.4, 1.8, 1.1).multiplyScalar(hazeLum) } },
+    uniforms: { uTime, uMote, uCol: (u => (hazeHooks.push(() => u.value.set(2.4, 1.8, 1.1).multiplyScalar(hazeLum)), u))({ value: new V3(2.4, 1.8, 1.1).multiplyScalar(hazeLum) }) },
     vertexShader: `uniform float uTime; varying float vA;
       void main(){
         vec3 p = position + vec3(sin(uTime * 0.3 + position.y) * 0.6, uTime * 0.08, cos(uTime * 0.25 + position.x) * 0.6);
@@ -3335,7 +3340,7 @@ if (real && real.quarry) {
 // An overcast lid: a dome that greys out the clear sky by a chosen amount.
 const dome = new THREE.Mesh(new THREE.SphereGeometry(30000, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, transparent: true, depthWrite: false,
-  uniforms: { uH: { value: new V3() }, uZ: { value: new V3() }, uA: { value: 0 }, uPaint: { value: 0 }, uGain: { value: hazeLum * 1.5 }, uTime },
+  uniforms: { uH: { value: new V3() }, uZ: { value: new V3() }, uA: { value: 0 }, uPaint: { value: 0 }, uGain: (u => (hazeHooks.push(() => { u.value = hazeLum * 1.5; }), u))({ value: hazeLum * 1.5 }), uTime },
   vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: `uniform vec3 uH, uZ; uniform float uA, uPaint, uGain, uTime; varying vec3 vDir;
     float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -3372,6 +3377,7 @@ dome.renderOrder = 1; dome.frustumCulled = false; scene.add(dome);
 
 // Rain: short streaks in a box that travels with the rider; they slant against your speed.
 const rainU = { uTime, uRain: { value: 0 }, uVel: { value: new V3() }, uCol: { value: new V3(0.9, 0.95, 1).multiplyScalar(hazeLum) } };
+hazeHooks.push(() => rainU.uCol.value.set(0.9, 0.95, 1).multiplyScalar(hazeLum));
 const rainMesh = (() => {
   const n = 16000, a = new Float32Array(n * 6), e = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) { const x = rnd() * 30, y = rnd() * 30, z = rnd() * 30; a.set([x, y, z, x, y, z], i * 6); e[i * 2 + 1] = 1; }
@@ -3400,7 +3406,7 @@ const snowMesh = (() => {
   for (let i = 0; i < n * 3; i++) a[i] = rnd() * 40;
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
   const m = new THREE.Points(g, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uTime, uPx, uSnow, uCol: { value: new V3(1, 1.02, 1.08).multiplyScalar(hazeLum * 2.4) } },
+    transparent: true, depthWrite: false, uniforms: { uTime, uPx, uSnow, uCol: (u => (hazeHooks.push(() => u.value.set(1, 1.02, 1.08).multiplyScalar(hazeLum * 2.4)), u))({ value: new V3(1, 1.02, 1.08).multiplyScalar(hazeLum * 2.4) }) },
     vertexShader: `uniform float uTime, uPx; varying float vA;
       void main(){
         vec3 p = position + vec3(sin(uTime * 0.6 + position.y * 1.7) * 0.5 + uTime * 0.45, -uTime * 1.5, cos(uTime * 0.5 + position.x * 1.3) * 0.5);
@@ -3415,6 +3421,8 @@ const snowMesh = (() => {
   return m;
 })();
 
+// the weathers' colours, worked out from the haze (the sky's own horizon colour); again when that changes (refreshHaze)
+const palette = () => {
 const hz = [hazeCol.r, hazeCol.g, hazeCol.b], grey = (r, g, b) => [r * hazeLum, g * hazeLum, b * hazeLum];
 const warmLit = grey(2.6, 1.75, 1.05), warmDark = grey(0.42, 0.45, 0.58);
 const WEATHER = {
@@ -3434,6 +3442,18 @@ const WEATHER = {
 // Christmas dusk: the last low sun, a blue sky closing in, light snow falling.
 WEATHER.snow = { sun: 5, sunCol: [1, 0.64, 0.46], hemi: 2.5, fog: 0.0015, fogCol: [hz[0] * 0.8, hz[1] * 0.86, hz[2] * 1.05], dome: 0.4, domeH: hz, domeZ: grey(0.26, 0.33, 0.62),
                  cloud: 0.8, cLit: grey(1.7, 1.2, 1.05), cDark: grey(0.34, 0.4, 0.62), mote: 0, rays: 0.8, rain: 0, rough: 0.5, tint: 0.62, ground: 1, paint: 0, expo: 0.38, snow: 1 };
+return WEATHER;
+};
+const WEATHER = palette();
+// the haze sampled again (the sun has moved between low and high): new colours for every weather, which the picture
+// glides to as it does to a new weather
+function refreshHaze() {
+  const dir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(88), THREE.MathUtils.degToRad(SUN_AZ + 55));
+  envScene.add(sky); hazeCol.copy(sampleSky(dir)); scene.add(sky); hazeLum = (hazeCol.r + hazeCol.g + hazeCol.b) / 3;
+  const fresh = palette();
+  for (const k in fresh) for (const [key, v] of Object.entries(fresh[k])) if (Array.isArray(v) && WEATHER[k]) WEATHER[k][key] = v;
+  for (const h of hazeHooks) h();
+}
 for (const k in WEATHER) WEATHER[k].snow ??= 0;
 // how dark the shadows of passing clouds are: some on a fair day and in the evening, none under a closed sky or at night
 for (const k in WEATHER) WEATHER[k].cshade = { day: 0.8, golden: 0.55, snow: 0.3 }[k] || 0;
@@ -3444,6 +3464,8 @@ const wx = JSON.parse(JSON.stringify(WEATHER.day));
 let wxTarget = WEATHER.day, wxName = 'day';
 function setWeather(name, instant) {
   if (!WEATHER[name]) return;
+  // between a low-sun weather and a high-sun one the sun moves too (by the clock it stays where the clock puts it)
+  if (lowSunOf(name) !== LOW_SUN) { LOW_SUN = lowSunOf(name); if (typeof setSunTo === 'function') setSunTo(SUN_NOW); }
   wxTarget = WEATHER[name];
   VLIM = vlimFor({ rain: 0.45, snow: 0.25, mist: 0.6, overcast: 0.7 }[name] || 0.7);      // wet roads grip less, so bends are taken slower
   if (instant) Object.assign(wx, JSON.parse(JSON.stringify(wxTarget)));
@@ -3555,7 +3577,7 @@ composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.6, 3.5);
 bloom.enabled = QL.bloom; composer.addPass(bloom);
 const rays = new ShaderPass({      // light shafts: smear the bright sky outward from the sun
-  uniforms: { tDiffuse: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) }, uAmt: { value: 0 }, uThr: { value: hazeLum * 2.0 }, uTaps: { value: QL.taps } },
+  uniforms: { tDiffuse: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) }, uAmt: { value: 0 }, uThr: (u => (hazeHooks.push(() => { u.value = hazeLum * 2.0; }), u))({ value: hazeLum * 2.0 }), uTaps: { value: QL.taps } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform vec2 uSunUv; uniform float uAmt, uThr, uTaps; varying vec2 vUv;
@@ -4247,15 +4269,19 @@ $('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });     
 // sun by the clock: kept in this browser. Switched during a ride the sun moves to its new place over a few seconds, then
 // what was worked out from it follows: the sky the road and walls reflect, and the shadows of the far ridges on the ground
 // (a tile a frame, nearest first). By the clock it goes on moving with the time, a step every quarter hour.
-let sunGlide = null;
+// A weather with a low sun (golden, mist) or a high one (day, overcast, rain) moves it the same way, and the sky's air
+// and the haze colours with it.
+let sunGlide = null, airAt = skyAir(LOW_SUN);
 function setSunTo(now) {
   SUN_NOW = now;
   const [e1, a1] = sunAim(now), e0 = SUN_ELEV, a0 = SUN_AZ, da = ((a1 - a0) % 360 + 540) % 360 - 180;
-  if (Math.abs(e1 - e0) < 0.2 && Math.abs(da) < 0.2) return;
+  const air0 = { ...airAt }, air1 = skyAir(LOW_SUN), airMoves = Object.keys(air1).some(k => Math.abs(air1[k] - air0[k]) > 1e-6);
+  if (Math.abs(e1 - e0) < 0.2 && Math.abs(da) < 0.2 && !airMoves) return;
   const my = sunGlide = {}, t0 = performance.now(), D = 6000, rad = THREE.MathUtils.degToRad;
   const step = () => {
     if (sunGlide !== my) return;
     const f = Math.min(1, (performance.now() - t0) / D), k = f * f * (3 - 2 * f);
+    for (const key in air1) { airAt[key] = air0[key] + (air1[key] - air0[key]) * k; sky.material.uniforms[key].value = airAt[key]; }
     SUN_ELEV = e0 + (e1 - e0) * k; SUN_AZ = a0 + da * k;
     sunDir.setFromSphericalCoords(1, rad(90 - SUN_ELEV), rad(SUN_AZ));
     sunFlat.set(sunDir.x, 0, sunDir.z).normalize();
@@ -4263,6 +4289,7 @@ function setSunTo(now) {
     if (f < 1) requestAnimationFrame(step); else reshade();
   };
   const reshade = async () => {
+    refreshHaze();                                       // the horizon's colour from the new sky, and the weathers' colours from it
     setWeather(wxName);                                  // bakes what the road and walls reflect again, from the new sky
     tCache = null;
     for (const t of tileList) if (!t.chunk) t.pos = t.uv = t.nrm = t.col = t.mix = t.shade = null;
@@ -4285,7 +4312,7 @@ function setSunTo(now) {
   });
   setInterval(() => { if (SUN_NOW) { setSunTo(sunClock()); label(); } }, 60e3);
 }
-// detail level: kept in this browser and put into the running ride (the soft shadow edges alone follow on the next start)
+// detail level: kept in this browser and put into the running ride
 {
   const LBL = { low: 'Low', medium: 'Medium', high: 'High' }, btn = $('detail');
   btn.textContent = 'Detail: ' + LBL[QUALITY];
@@ -4407,21 +4434,46 @@ const rawCourse = () => ({ road: real.road, tiles: real.tiles, banks: real.banks
 const guardPts = () => { const p = mkPose(), out = []; for (let d = -300; d <= 500; d += 10) { const s = st.s + d; if (!LOOPED && (s < 0 || s > LEN)) continue; at(s, p); out.push([p.p.x, p.p.z]); } return out; };
 const LIVE_KEEP = 250, LIVE_BLEND = 250;
 // returns 'applied', 'nothing', 'later' (merged, more to come when the rider is further on) or 'next start'
+// the merge runs in a worker (js/merge-worker.js); it keeps the ridden course and the newer build between asks, so each
+// goes over once. Anything odd (an error, the worker gone): it is dropped and the next ask starts it afresh
+let merger = null, mergerHas = { cur: false, next: null }, mergeSeq = 0;
+const dropMerger = () => { if (merger) merger.terminate(); merger = null; mergerHas = { cur: false, next: null }; };
+function mergeOff(rec, pts) {
+  return new Promise((ok, no) => {
+    if (!merger) { merger = new Worker(new URL('./js/merge-worker.js', import.meta.url), { type: 'module' }); mergerHas = { cur: false, next: null }; }
+    const me = merger, id = ++mergeSeq, msg = { id, pts, keep: LIVE_KEEP, blend: LIVE_BLEND };
+    if (!mergerHas.cur) msg.cur = { course: rawCourse(), osm: real.osm };
+    if (mergerHas.next !== rec) msg.next = { course: rec.course, osm: rec.osm };
+    const t = setTimeout(() => fail(new Error('took too long')), 60000);
+    const end = () => { clearTimeout(t); me.removeEventListener('message', on); me.removeEventListener('error', bad); };
+    const fail = err => { end(); no(err); };
+    const on = e => { if (e.data.id !== id) return; end(); e.data.error ? no(new Error(e.data.error)) : ok(e.data); };
+    const bad = e => fail(new Error(e.message || 'worker error'));
+    me.addEventListener('message', on); me.addEventListener('error', bad);
+    me.postMessage(msg); mergerHas.cur = true; mergerHas.next = rec;
+  });
+}
 async function liveUpgrade(rec) {
   if (!real || !rec || !rec.course) return 'nothing';
   if (live.busy) { live.pending = rec; return 'later'; }
   live.busy = true;
   try {
     const { mergeCourse, weightField, sameLine } = await import('./js/livemerge.js');
-    if (!sameLine(rawCourse(), rec.course)) { live.target = null; live.complete = true; return 'next start'; }
-    const w = weightField(guardPts(), LIVE_KEEP, LIVE_BLEND);
-    const m = mergeCourse({ course: rawCourse(), osm: real.osm }, { course: rec.course, osm: rec.osm }, w);
+    const pts = guardPts(), w = weightField(pts, LIVE_KEEP, LIVE_BLEND);
+    let m = null;
+    try { const r = await mergeOff(rec, pts); if (r.other) m = 'other'; else m = r.m; }
+    catch (err) {                                        // no worker (or it failed): merged here, as before
+      console.warn('live merge worker:', err.message); dropMerger();
+      if (!sameLine(rawCourse(), rec.course)) m = 'other';
+      else m = mergeCourse({ course: rawCourse(), osm: real.osm }, { course: rec.course, osm: rec.osm }, w);
+    }
+    if (m === 'other') { live.target = null; live.complete = true; return 'next start'; }
     live.target = rec; live.complete = m.complete; live.at = st.dist;
     if (!m.changed.any) return m.complete ? 'nothing' : 'later';
     await applyMerged(m, w);
     live.n++; st0.liveUpgrades = live.n;
     return m.complete ? 'applied' : 'later';
-  } catch (err) { console.warn('live upgrade:', err); return 'nothing'; }
+  } catch (err) { console.warn('live upgrade:', err); dropMerger(); return 'nothing'; }
   finally {
     live.busy = false;
     if (live.pending) { const r = live.pending; live.pending = null; setTimeout(() => liveUpgrade(r), 0); }
@@ -4559,6 +4611,19 @@ if (fpsBox) fpsBox.style.cssText = 'position:fixed;left:50%;top:6px;transform:tr
 let lastFrame = 0, frameN = 0, slowT = 0, fastT = 0, resAt = 0, fpsAcc = 0, fpsN = 0;
 window.__fps = 0; renderer.info.autoReset = false;
 renderer.shadowMap.autoUpdate = QL.shadowEvery <= 1;
+// soft or hard shadow edges: every lit material needs its shader again. They are compiled side by side in the background
+// (parallel shader compile) while the last picture stays on screen, so the ride and the trainer go on; then drawn again
+let holdPicture = false, softNow = QL.soft;
+qlHooks.push(async () => {
+  if (softNow === QL.soft) return; softNow = QL.soft;
+  holdPicture = true;
+  try {
+    renderer.shadowMap.type = QL.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+    await Promise.race([renderer.compileAsync(scene, camera), new Promise(ok => setTimeout(ok, 8000))]);
+  } catch (err) { console.warn('detail: shadows', err); }
+  finally { holdPicture = false; }
+});
 qlHooks.push(() => { renderer.shadowMap.autoUpdate = QL.shadowEvery <= 1; renderer.shadowMap.needsUpdate = true; });
 function frameBudget(now) {
   const gap = now - lastFrame;
@@ -4675,7 +4740,7 @@ function tick(now) {
     $('h-di').textContent = (st.dist / 1000).toFixed(2);
   }
 
-  if (!window.__rideVideo) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
+  if (!window.__rideVideo && !holdPicture) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
   if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, st, at, mkPose, tiles, P, renderer, composer, sun, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);

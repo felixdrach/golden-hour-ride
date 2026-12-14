@@ -5,7 +5,9 @@ import { getCourse } from './store.js';
 import { utmToLl } from './geo.js';
 
 onmessage = async e => {
-  const { id, focus = 0 } = e.data;
+  // start: asked by the start screen (js/prepare.js), which needs only the start: survey heights for the first 1.5 km and
+  // the map round them (the houses come in squares of their own); the rest of the route follows while riding
+  const { id, focus = 0, start = false } = e.data;
   try {
     const rec = await getCourse(id);
     if (!rec || ((rec.info.quality || 'survey') === 'survey' && rec.osm?.buildings?.length && (rec.info.mapVersion || 1) >= MAP_VERSION)) return postMessage({ done: true, already: true });
@@ -14,7 +16,7 @@ onmessage = async e => {
     const c = rec.course, fallback = c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
     // a quick course that came without its map (the map servers were slow when it was planned): first the map on the
     // quick heights, which takes a minute or two, so the houses are there long before the survey heights are
-    if (rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
+    if (!start && rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
       postMessage({ log: 'Map: houses and woods for the next 4 km first, survey heights after…' });
       // the houses are what one misses most: if the map servers dropped part of it, once more right away (after 20 s)
       let r;
@@ -29,7 +31,7 @@ onmessage = async e => {
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
     }
     // a shipped course is built again along its own road, not routed afresh
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? 3000 : 0 },
+    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? (start ? 1500 : 3000) : 0, ...(start ? { mapNear: 1500, mapWait: 40000 } : {}) },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });
   } catch (err) { postMessage({ error: err.message }); }

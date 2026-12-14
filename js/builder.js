@@ -328,7 +328,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 20;   // 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike' }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -460,7 +460,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
           for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
       }
-      return [...best.entries()].filter(e => !(part || (quick && near)) || e[1] < near * 1.5).sort((p, q) => p[1] - q[1]).map(([key]) => {
+      return [...best.entries()].filter(e => !(part || (quick && near)) || e[1] < (mapNear || near * 1.5)).sort((p, q) => p[1] - q[1]).map(([key]) => {
         const [a, b] = key.split('_').map(Number);
         const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
         return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
@@ -486,10 +486,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     // The first, quick build (the planner's) only waits 15 s, for the roads of the first few kilometres (bridges, widths):
     // you set off on the ground and the road, and the map follows while you ride, the part ahead of you first (the
     // background build is asked for the next 4 km, then the next 3 km at survey detail, then all of it)
-    const until = hurry ? Date.now() + 15000 : Infinity;
+    const until = hurry ? Date.now() + 15000 : mapWait ? Date.now() + mapWait : Infinity;      // mapWait: the start screen's build waits so long at most
     const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 3), mkRoads, 'roads', until), Promise.resolve([])])
       : quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
-      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads'), chunked(areas(800), mkMap, 'houses and woods')])
+      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
       [ways, els] = await both;
