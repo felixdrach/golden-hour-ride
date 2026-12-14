@@ -21,6 +21,12 @@ export function wanted() {
   const q = new URLSearchParams(location.search);
   if (q.has('scenery')) return false;
   try { const r = JSON.parse(sessionStorage.getItem(K('resume')) || 'null'); if (r && Date.now() - r.t < 120000) return false; } catch {}
+  // the page went in the middle of a ride on this route (a reload by mistake, the browser put the tab to sleep): the start
+  // screen comes, with "Carry on with this ride" chosen, instead of a fresh ride at the start line
+  try {
+    const L = JSON.parse(localStorage.getItem(K('last')) || 'null');
+    if (L && L.logT && L.course === q.get('course') && (L.dist > 50 || L.secs > 60) && Date.now() - L.at < 45 * 60e3) return true;
+  } catch {}
   return q.has('home') || !q.has('course');
 }
 

@@ -144,6 +144,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
       await drawList();
       const go = document.createElement('button'); go.className = 'go'; go.textContent = onBuilt ? 'Choose this route' : 'Ride it now'; go.style.marginTop = '8px';
       go.onclick = () => ride(id); logBox.after(go);
+      return;                                            // built: the button stays off until the places change (no second copy)
     } catch (err) { log('Stopped: ' + err.message); }
     $('pl-build').disabled = false;
   };

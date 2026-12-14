@@ -65,6 +65,12 @@ def J(v):                      # the HTTP endpoint gives json columns back as te
 def signed(uid): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, str(uid).encode(), 'sha256').digest()[:18]).decode()
 
 
+def safe_back(back):
+    # where to go after the Strava sign-in: a page of this site only ('//host' would leave it, and the address ends up
+    # inside a script on the callback page)
+    return back if back.startswith('/') and not back.startswith('//') and '\\' not in back and all(31 < ord(c) < 127 for c in back) else '/'
+
+
 def curl(args, data=None):
     r = subprocess.run(['curl', '-sS', '-m', '60', '-w', '\n%{http_code}'] + args, input=data, capture_output=True)
     body, _, code = r.stdout.rpartition(b'\n')
@@ -205,19 +211,17 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/strava/status': return self._json(200, {'configured': bool(STRAVA_ID and STRAVA_SECRET)})
         if not (STRAVA_ID and STRAVA_SECRET): return self._json(503, {'error': 'Strava is not set up on this server'})
         if path == '/strava/login':
-            back = (q.get('back') or ['/'])[0]
-            if not back.startswith('/'): back = '/'
+            back = safe_back((q.get('back') or ['/'])[0])
             url = 'https://www.strava.com/oauth/authorize?' + urllib.parse.urlencode({'client_id': STRAVA_ID, 'response_type': 'code', 'approval_prompt': 'auto',
                   'scope': 'activity:write', 'redirect_uri': self._base() + '/strava/callback', 'state': back})
             self.send_response(302); self.send_header('Location', url); self.end_headers(); return
         if path == '/strava/callback':
-            back = (q.get('state') or ['/'])[0]
-            if not back.startswith('/'): back = '/'
+            back = safe_back((q.get('state') or ['/'])[0])
             tok = self._strava_token({'code': (q.get('code') or [''])[0], 'grant_type': 'authorization_code'}) if 'code' in q and 'activity:write' in (q.get('scope') or [''])[0] else None
             if tok and tok.get('athlete'): self._met(tok['athlete'], tok['name']); self._keep_strava(tok['athlete'], tok)
             page = ('<!doctype html><meta charset="utf-8"><title>Strava</title><script>'
                     + (f"localStorage.setItem('golden-hour-ride-strava', JSON.stringify({json.dumps(tok).replace('<', '\\u003c')}));" if tok else "sessionStorage.setItem('golden-hour-ride-strava-failed', '1');")
-                    + f"location.replace({json.dumps(back)});</script>")
+                    + f"location.replace({json.dumps(back).replace('<', '\\u003c')});</script>")
             data = page.encode()
             self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(data)))
             if tok and tok.get('athlete'): self.send_header('Set-Cookie', self._cookie(tok['athlete']))

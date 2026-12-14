@@ -49,9 +49,15 @@ export async function clearTiles() { return tx('tiles', 'readwrite', s => s.clea
 // house squares of the map grid (js/livehouses.js), kept beside the terrain tiles under 'h_…': the oldest go when there
 // are more than `keep`, so the browser's store stays a few hundred MB at most
 export async function pruneSquares(keep = 30000) {
-  const d = await db(), all = await req(d.transaction('tiles').objectStore('tiles').getAll(IDBKeyRange.bound('h_', 'h_￿')));
-  if (all.length <= keep) return 0;
-  const old = all.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(0, all.length - keep), s = d.transaction('tiles', 'readwrite').objectStore('tiles');
-  for (const t of old) s.delete(t.key);
+  // counted first, and then walked one square at a time: reading them all at once would hold hundreds of MB in memory
+  const d = await db(), range = IDBKeyRange.bound('h_', 'h_\uffff');
+  if (await req(d.transaction('tiles').objectStore('tiles').count(range)) <= keep) return 0;
+  const ages = await new Promise((ok, no) => {
+    const out = [], c = d.transaction('tiles').objectStore('tiles').openCursor(range);
+    c.onsuccess = () => { const cur = c.result; if (!cur) return ok(out); out.push([cur.key, cur.value.at || 0]); cur.continue(); };
+    c.onerror = () => no(c.error);
+  });
+  const old = ages.sort((a, b) => a[1] - b[1]).slice(0, ages.length - keep), s = d.transaction('tiles', 'readwrite').objectStore('tiles');
+  for (const [k] of old) s.delete(k);
   return old.length;
 }

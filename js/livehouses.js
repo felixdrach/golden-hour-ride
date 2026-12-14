@@ -98,6 +98,7 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
     const k = squareOf(b[0] + o0, o1 - b[1]).join(','); have.set(k, (have.get(k) || 0) + 1);
   }
   const done = new Set(), busy = new Set(), pose = mkPose();
+  const later = new Map();                  // squares the servers failed: asked again after a pause that grows (not every 3 s)
   let total = 0, running = 0, stopped = false, readyAt = 0;
   const put = (i, j, houses) => {
     const list = [];
@@ -116,6 +117,7 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
       at(s, pose);
       const [i, j] = squareOf(pose.p.x + o0, o1 - pose.p.z), k = i + ',' + j;
       if ((have.get(k) || 0) >= 5) done.add(k);
+      if (later.has(k) && later.get(k).at > Date.now()) continue;
       if (!done.has(k) && !busy.has(k) && !out.some(o => o.k === k)) out.push({ k, d: Math.abs(d) + (d < 0 ? 400 : 0), i, j });
     }
     return out.sort((a, b) => a.d - b.d);
@@ -129,7 +131,11 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
     for (const q of near) busy.add(q.k);
     running++;
     loadSquares(zone, near.map(q => [q.i, q.j]), put).finally(() => {
-      for (const q of near) busy.delete(q.k);
+      for (const q of near) {
+        busy.delete(q.k);
+        if (done.has(q.k)) later.delete(q.k);
+        else { const n = (later.get(q.k)?.n || 0) + 1; later.set(q.k, { n, at: Date.now() + Math.min(300e3, 15e3 * 2 ** (n - 1)) }); }
+      }
       running--;
       if (!readyAt && done.size >= 4) { readyAt = 1; onReady(); }      // the squares round you are in: the full map may start
     });

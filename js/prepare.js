@@ -23,7 +23,8 @@ function pointAt(c, s) {
 // the work in the background on a route: { state, cancel() }. state: { pct, line, ready, slow, failed }
 export function prepare(id, s = 0, onState = () => {}) {
   const state = { id, pct: 0, line: 'Getting the start ready…', ready: false, slow: false };
-  const stop = new AbortController();
+  const stop = new AbortController(), hstop = new AbortController();     // hstop: the houses alone (the full map may bring them)
+  stop.signal.addEventListener('abort', () => hstop.abort());
   let worker = null, freeLock = () => {};
   const say = () => { if (!stop.signal.aborted) onState(state); };
   const part = { houses: 0, map: 0 };
@@ -36,10 +37,15 @@ export function prepare(id, s = 0, onState = () => {}) {
     // a route with its full map has its houses already (index.html rides it without fetching squares)
     if (rec.info.quality === 'survey' && rec.osm?.buildings?.length) { part.houses = 1; return true; }
     const sqs = squaresRound(centre[0], centre[1], RADIUS);
-    for (let round = 0; round < 4 && !stop.signal.aborted; round++) {
-      if (round) await new Promise(ok => setTimeout(ok, 8000 * round));
+    for (let round = 0; round < 4 && !hstop.signal.aborted; round++) {
+      if (round) {
+        await new Promise(ok => setTimeout(ok, 8000 * round));
+        // the full map came in meanwhile (the other half of the work): it has the houses, no need to ask again
+        const now = await store.getCourse(id).catch(() => null);
+        if (now && now.info.quality === 'survey' && now.osm?.buildings?.length) { part.houses = 1; sum(); return true; }
+      }
       let got = 0; const want = sqs.length;
-      const failed = await loadSquares(rec.course.zone, sqs, () => { got++; part.houses = Math.max(part.houses, got / want); sum(); say(); }, stop.signal);
+      const failed = await loadSquares(rec.course.zone, sqs, () => { got++; part.houses = Math.max(part.houses, got / want); sum(); say(); }, hstop.signal);
       if (!failed) { part.houses = 1; return true; }
     }
     return false;
@@ -84,7 +90,11 @@ export function prepare(id, s = 0, onState = () => {}) {
       if (stop.signal.aborted) return;
       const centre = pointAt(rec.course, s || 0);
       state.line = 'Getting the start ready: houses, heights and map round it'; say();
-      const [h, m] = await Promise.all([houses(rec, centre), map(s || 0)]);
+      const hp = houses(rec, centre), m = await map(s || 0);
+      // the full map is in: it has the houses round the start too, so the squares need not be waited for
+      const full = m && await store.getCourse(id).then(r => r && r.info.quality === 'survey' && r.osm?.buildings?.length, () => false);
+      if (full) { hstop.abort(); part.houses = 1; sum(); }
+      const h = full ? true : await hp;
       if (stop.signal.aborted) return;
       if (h && m) { state.ready = true; state.pct = 100; state.line = 'Ready'; }
       else { state.failed = true; state.slow = true; state.line = !h && !m ? 'The map servers did not answer' : !h ? 'The houses round the start did not load' : 'The heights and map did not load'; }
