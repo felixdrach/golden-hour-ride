@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 105 · 14.12. 18:32';
+  const BUILD = 'build 106 · 14.12. 18:42';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -403,6 +403,7 @@ if (COURSE !== 'valley') {
     MAPV = rec.info.mapVersion || 1;
     // no houses here yet (a route just planned, or the map servers failed): the houses that came with the app stand in at
     // once wherever this route runs through a shipped course's area (moved into this route's frame); the full map follows
+    rec.course.liveHouses = !rec.osm?.buildings?.length;              // no map yet: houses fetched square by square while riding
     if (!rec.osm?.buildings?.length && rec.course.origin) try {
       const mine = rec.course, xs = mine.road.map(p => p[0]), zs = mine.road.map(p => p[2]);
       const x0 = Math.min(...xs) - 400, x1 = Math.max(...xs) + 400, z0 = Math.min(...zs) - 400, z1 = Math.max(...zs) + 400;
@@ -878,7 +879,7 @@ function speckleTex(size, base, spread, count) {
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
-let treeImpostorsFresh = null, treeSplit = null; const treeAt = { x: 0, z: 0 };
+let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null; const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -2572,6 +2573,15 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     return true;
   };
   const close = [], far = [];
+  const sortHouse = (b, into) => {                   // off the road (smaller if need be), then near or far; false: left out
+    const [x, z, w, d, ang] = b, c = Math.cos(ang), sn = Math.sin(ang);
+    if (!clearOfRoads(x, z, w, d, c, sn)) {
+      const f = [0.85, 0.7, 0.55].find(k => clearOfRoads(x, z, w * k, d * k, c, sn));
+      if (!f) return false;
+      const o = b; b = b.slice(); b[2] = w * f; b[3] = d * f; b.o = o;
+    }
+    const near = !farFromRoad(x, z); (near ? into.close : into.far).push(b); return b;
+  };
   if (SHOW_TOWN) for (let b of B) {
     const [x, z, w, d, ang] = b, c = Math.cos(ang), sn = Math.sin(ang);
     if (!clearOfRoads(x, z, w, d, c, sn)) {
@@ -3018,6 +3028,24 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       } else { c.lines3 = lineLayer(c); scene.add(c.lines3); }
       seed = keep;
     }
+  };
+  // houses fetched while riding (js/livehouses.js): sorted in like the first ones, their squares built again next frame
+  addHousesLive = list => {
+    if (!SHOW_TOWN) return 0;
+    const touched = new Set(); let n = 0;
+    const CAP = { city: 1, suburb: 0.9, town: 0.75, village: 0.3, hamlet: 0.15 }, places = (real.osm.places || []).filter(p => CAP[p[3]]);
+    for (const b0 of list) {
+      const into = { close: [], far: [] }, b = sortHouse(b0, into); if (!b) continue;
+      const c = cellOf(b[0], b[1]); for (const x of into.close) c.close.push(x); for (const x of into.far) c.far.push(x);
+      B.push(b0); n++; touched.add(c);
+      if (GERMAN) {
+        let k = 0; for (const o of B) if (Math.abs(o[0] - b0[0]) < 90 && Math.abs(o[1] - b0[1]) < 90 && Math.hypot(o[0] - b0[0], o[1] - b0[1]) < 90) k++;
+        let cap = 0.4, best = 2500; for (const p of places) { const dd = Math.hypot(p[0] - b0[0], p[1] - b0[1]); if (dd < best) { best = dd; cap = CAP[p[3]]; } }
+        urban.set(b, cap * smooth(10, 50, k)); urban.set(b0, cap * smooth(10, 50, k));
+      }
+    }
+    for (const c of touched) { c.far3 = take(c.far3); c.close3 = take(c.close3); }
+    return n;
   };
 }
 
@@ -3939,6 +3967,10 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
   if (CLOUD) try { CLOUD.init({ st }); } catch (err) { console.warn('cloud:', err); }
+  // a route with no map yet: its houses come in small squares from where you stand, while the full map is fetched
+  if (real && real.liveHouses && real.origin && addHousesLive && SCENERY === null) import('./js/livehouses.js')
+    .then(m => m.start({ real, st, at, mkPose, LEN, addHouses: addHousesLive, onCount: n => console.log('houses so far:', n) }))
+    .catch(err => console.warn('live houses:', err));
   // what was picked on the start screen
   if (CHOICE && !resume) {
     if (CHOICE.demo) setTarget(CHOICE.demo);
@@ -4329,7 +4361,7 @@ function tick(now) {
   }
 
   if (!window.__rideVideo) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
-  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, st, at, mkPose, tiles, P, renderer, composer, sun };   // for looking into a glitch
+  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, st, at, mkPose, tiles, P, renderer, composer, sun, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }

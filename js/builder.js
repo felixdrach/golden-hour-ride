@@ -173,7 +173,62 @@ async function zoneFor(lat, lon, cc) {
 }
 
 /* ---------- OpenStreetMap ---------- */
-async function overpass(query, log, wait = 150000, rounds = 1) {
+/* ---------- buildings from the map (shared by the course builder and the houses fetched while riding) ---------- */
+export const bestBox = pts => {
+  let best = null;
+  for (let k = 1; k < pts.length; k++) {
+    const [x1, z1] = pts[k - 1], [x2, z2] = pts[k], L = Math.hypot(x2 - x1, z2 - z1);
+    if (L < 0.5) continue;
+    const ux = (x2 - x1) / L, uz = (z2 - z1) / L, us = pts.map(([x, z]) => x * ux + z * uz), vs = pts.map(([x, z]) => -x * uz + z * ux);
+    const w = Math.max(...us) - Math.min(...us), d = Math.max(...vs) - Math.min(...vs);
+    if (!best || w * d < best[0]) { const cu = (Math.max(...us) + Math.min(...us)) / 2, cv = (Math.max(...vs) + Math.min(...vs)) / 2; best = [w * d, cu * ux - cv * uz, cu * uz + cv * ux, w, d, Math.atan2(uz, ux)]; }
+  }
+  return best;
+};
+export const footprint = rings => {
+  const all = rings.flat(), b = bestBox(all); if (!b) return [];
+  let [, x, z, w, d, ang] = b;
+  const ux = Math.cos(ang), uz = Math.sin(ang);
+  const area = rings.reduce((sum, r, k) => { let a = 0; for (let i = 1; i < r.length; i++) a += r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1]; return sum + (k ? -1 : 1) * Math.abs(a / 2); }, 0);
+  if (rings.length === 1 && area > 0.8 * w * d) return [[x, z, w, d, ang, true]];
+  const uv = rings.map(r => r.map(([px, pz]) => [px * ux + pz * uz, -px * uz + pz * ux]));
+  const us = uv.flat().map(p => p[0]), u0 = Math.min(...us), u1 = Math.max(...us), n = Math.max(1, Math.round((u1 - u0) / 7)), sw = (u1 - u0) / n;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const uc = u0 + (i + 0.5) * sw, vs = [];
+    for (const r of uv) for (let k = 1; k < r.length; k++) {
+      const [a1, b1] = r[k - 1], [a2, b2] = r[k];
+      if ((a1 <= uc && uc < a2) || (a2 <= uc && uc < a1)) vs.push(b1 + (uc - a1) / (a2 - a1) * (b2 - b1));
+    }
+    vs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < vs.length; k += 2) {
+      const v1 = vs[k], v2 = vs[k + 1]; if (v2 - v1 < 2) continue;
+      const vc = (v1 + v2) / 2;
+      out.push([uc * ux - vc * uz, uc * uz + vc * ux, sw, v2 - v1, ang, false]);
+    }
+  }
+  return out;
+};
+export const height = t => {
+  const hh = parseFloat(String(t.height || '').replace('m', '')); if (hh > 0) return Math.max(2.5, hh);
+  const lv = parseFloat(t['building:levels']); if (lv > 0) return Math.max(2.5, lv * 3 + 1);
+  if (t.building === 'church' || t.amenity === 'place_of_worship') return 14;
+  if (['garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse'].includes(t.building)) return 2.6;
+  return 6.5;
+};
+export const kindOf = t => {
+  const b = t.building;
+  if (['industrial', 'warehouse', 'manufacture', 'hangar', 'storage', 'factory'].includes(b) || t.industrial || t.landuse === 'industrial') return 5;
+  if (b === 'church' || b === 'chapel' || b === 'cathedral' || t.amenity === 'place_of_worship') return 3;
+  if (['apartments', 'commercial', 'retail', 'office', 'terrace', 'hotel', 'civic', 'public', 'school', 'townhall', 'government', 'university', 'hospital', 'dormitory', 'kindergarten'].includes(b)) return 1;
+  if (['industrial', 'warehouse', 'barn', 'farm_auxiliary', 'garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse', 'stable', 'cowshed', 'agricultural', 'manufacture', 'service', 'storage_tank', 'hangar', 'sty', 'silo', 'transformer_tower'].includes(b)) return 2;
+  if (b === 'farm') return 4;
+  return 0;
+};
+const NAMES = { white: '#f4f1ea', grey: '#b5b5b2', gray: '#b5b5b2', red: '#a5442f', brown: '#7a5538', yellow: '#e8cf80', beige: '#e3d3b0', cream: '#efe4c8', black: '#3a3c40', orange: '#d9894a', green: '#8aa27a', blue: '#8fa6bd', pink: '#e2b5ab', tan: '#c9b08a' };
+export const colourOf = v => !v ? '' : /^#[0-9a-f]{6}$/i.test(v) ? v : NAMES[String(v).toLowerCase()] || '';
+
+export async function overpass(query, log, wait = 150000, rounds = 1) {
   // The public servers are often busy. Ask the first; if it has not answered after a few seconds, ask the next one
   // as well, and so on: the first good answer wins and the others are called off.
   const ask = async (server, signal) => {
@@ -705,65 +760,12 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     return Math.max(40, best);
   };
   const inside = (x, z, m = 0) => !!tileOf(x, z) && (!m || (!!tileOf(x + m, z) && !!tileOf(x - m, z) && !!tileOf(x, z + m) && !!tileOf(x, z - m)));
-  const bestBox = pts => {
-    let best = null;
-    for (let k = 1; k < pts.length; k++) {
-      const [x1, z1] = pts[k - 1], [x2, z2] = pts[k], L = Math.hypot(x2 - x1, z2 - z1);
-      if (L < 0.5) continue;
-      const ux = (x2 - x1) / L, uz = (z2 - z1) / L, us = pts.map(([x, z]) => x * ux + z * uz), vs = pts.map(([x, z]) => -x * uz + z * ux);
-      const w = Math.max(...us) - Math.min(...us), d = Math.max(...vs) - Math.min(...vs);
-      if (!best || w * d < best[0]) { const cu = (Math.max(...us) + Math.min(...us)) / 2, cv = (Math.max(...vs) + Math.min(...vs)) / 2; best = [w * d, cu * ux - cv * uz, cu * uz + cv * ux, w, d, Math.atan2(uz, ux)]; }
-    }
-    return best;
-  };
   // A footprint as one or more boxes: a plain house is one box; an L, a U or a block round a courtyard is cut into
   // strips across its length, each strip as long as the building is deep there, so no box covers the yard or the street.
-  const footprint = rings => {
-    const all = rings.flat(), b = bestBox(all); if (!b) return [];
-    let [, x, z, w, d, ang] = b;
-    const ux = Math.cos(ang), uz = Math.sin(ang);
-    const area = rings.reduce((sum, r, k) => { let a = 0; for (let i = 1; i < r.length; i++) a += r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1]; return sum + (k ? -1 : 1) * Math.abs(a / 2); }, 0);
-    if (rings.length === 1 && area > 0.8 * w * d) return [[x, z, w, d, ang, true]];
-    const uv = rings.map(r => r.map(([px, pz]) => [px * ux + pz * uz, -px * uz + pz * ux]));
-    const us = uv.flat().map(p => p[0]), u0 = Math.min(...us), u1 = Math.max(...us), n = Math.max(1, Math.round((u1 - u0) / 7)), sw = (u1 - u0) / n;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const uc = u0 + (i + 0.5) * sw, vs = [];
-      for (const r of uv) for (let k = 1; k < r.length; k++) {
-        const [a1, b1] = r[k - 1], [a2, b2] = r[k];
-        if ((a1 <= uc && uc < a2) || (a2 <= uc && uc < a1)) vs.push(b1 + (uc - a1) / (a2 - a1) * (b2 - b1));
-      }
-      vs.sort((p, q) => p - q);
-      for (let k = 0; k + 1 < vs.length; k += 2) {
-        const v1 = vs[k], v2 = vs[k + 1]; if (v2 - v1 < 2) continue;
-        const vc = (v1 + v2) / 2;
-        out.push([uc * ux - vc * uz, uc * uz + vc * ux, sw, v2 - v1, ang, false]);
-      }
-    }
-    return out;
-  };
-  const height = t => {
-    const hh = parseFloat(String(t.height || '').replace('m', '')); if (hh > 0) return Math.max(2.5, hh);
-    const lv = parseFloat(t['building:levels']); if (lv > 0) return Math.max(2.5, lv * 3 + 1);
-    if (t.building === 'church' || t.amenity === 'place_of_worship') return 14;
-    if (['garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse'].includes(t.building)) return 2.6;
-    return 6.5;
-  };
   const buildings = [], woods = [], holes = [], trees = [], lines = [], towns = [], lamps = [], signs = [], landPolys = [], water = [], power = [], parking = [], rail = [], over = [], ponds = [], squares = [];
   const luClass = t => ({ farmland: 2, farmyard: 2, meadow: 3, grass: 3, orchard: 4, vineyard: 5, residential: 6, allotments: 6, cemetery: 6 })[t.landuse] || ({ scrub: 7, heath: 7, grassland: 3 })[t.natural] || ({ park: 6, garden: 6, pitch: 6 })[t.leisure] || 0;
   // what kind of building, for how it is drawn: 0 a house, 1 a town house (flats, shops, offices),
   // 2 a barn, shed, garage or works, 3 a church, 4 a farmhouse
-  const kindOf = t => {
-    const b = t.building;
-    if (['industrial', 'warehouse', 'manufacture', 'hangar', 'storage', 'factory'].includes(b) || t.industrial || t.landuse === 'industrial') return 5;
-    if (b === 'church' || b === 'chapel' || b === 'cathedral' || t.amenity === 'place_of_worship') return 3;
-    if (['apartments', 'commercial', 'retail', 'office', 'terrace', 'hotel', 'civic', 'public', 'school', 'townhall', 'government', 'university', 'hospital', 'dormitory', 'kindergarten'].includes(b)) return 1;
-    if (['industrial', 'warehouse', 'barn', 'farm_auxiliary', 'garage', 'garages', 'shed', 'hut', 'carport', 'roof', 'greenhouse', 'stable', 'cowshed', 'agricultural', 'manufacture', 'service', 'storage_tank', 'hangar', 'sty', 'silo', 'transformer_tower'].includes(b)) return 2;
-    if (b === 'farm') return 4;
-    return 0;
-  };
-  const NAMES = { white: '#f4f1ea', grey: '#b5b5b2', gray: '#b5b5b2', red: '#a5442f', brown: '#7a5538', yellow: '#e8cf80', beige: '#e3d3b0', cream: '#efe4c8', black: '#3a3c40', orange: '#d9894a', green: '#8aa27a', blue: '#8fa6bd', pink: '#e2b5ab', tan: '#c9b08a' };
-  const colourOf = v => !v ? '' : /^#[0-9a-f]{6}$/i.test(v) ? v : NAMES[String(v).toLowerCase()] || '';
   const addBuilding = (rings, t) => {
     const h = height(t), kind = kindOf(t), bc = colourOf(t['building:colour'] || t.colour), rc = colourOf(t['roof:colour']), rs = { flat: 1, hipped: 2, gabled: 3, half_hipped: 2, skillion: 3 }[t['roof:shape']] || 0;
     for (let [x, z, w, d, ang, whole] of footprint(rings)) {
