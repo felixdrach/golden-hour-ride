@@ -238,6 +238,7 @@ export async function run() {
     const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
     let lr = null; try { lr = JSON.parse(ls(K('lastride')) || 'null'); } catch {}
     if (lr && Date.now() - lr.at > 12 * 3600e3) lr = null;
+    if (lr) for (const k of ['secs', 'km', 'up', 'pw']) lr[k] = Number.isFinite(+lr[k]) ? +lr[k] : 0;   // (a ride saved with gaps must not stop the page)
     body().innerHTML = `${lr ? `<div class="glass sec lastride"><h3>RIDE FINISHED <button id="lr-x" title="Hide">✕</button></h3>
         <div class="facts" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">
           <div class="fact"><b>${clock(lr.secs)} h</b><span>${esc(lr.name || lr.course)}</span></div><div class="fact"><b>${lr.km.toFixed(1)} km</b><span>distance</span></div>
@@ -390,7 +391,7 @@ export async function run() {
   /* ---------- RIDES: this browser's, and those from your other devices ---------- */
   async function ridesTable(box, n, weekOnly) {
     const local = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).map(r => ({ ...rideSum(r), here: true }));
-    let list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].filter(x => x && x.secs).sort((a, b) => a.id < b.id ? 1 : -1);
+    let list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].filter(x => x && x.secs).map(x => ({ ...x, km: +x.km || 0, up: +x.up || 0, pw: +x.pw || 0 })).sort((a, b) => a.id < b.id ? 1 : -1);
     const wk = list.filter(r => new Date(r.id) > Date.now() - 7 * 864e5);
     const sum = wk.length ? `<div class="facts" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">
       <div class="fact"><b>${wk.length}</b><span>rides</span></div><div class="fact"><b>${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km</b><span>distance</span></div>

@@ -228,7 +228,7 @@ export const kindOf = t => {
 const NAMES = { white: '#f4f1ea', grey: '#b5b5b2', gray: '#b5b5b2', red: '#a5442f', brown: '#7a5538', yellow: '#e8cf80', beige: '#e3d3b0', cream: '#efe4c8', black: '#3a3c40', orange: '#d9894a', green: '#8aa27a', blue: '#8fa6bd', pink: '#e2b5ab', tan: '#c9b08a' };
 export const colourOf = v => !v ? '' : /^#[0-9a-f]{6}$/i.test(v) ? v : NAMES[String(v).toLowerCase()] || '';
 
-export async function overpass(query, log, wait = 150000, rounds = 1) {
+export async function overpass(query, log, wait = 150000, rounds = 1, servers = OVERPASS) {
   // The public servers are often busy. Ask the first; if it has not answered after a few seconds, ask the next one
   // as well, and so on: the first good answer wins and the others are called off.
   const ask = async (server, signal) => {
@@ -245,14 +245,14 @@ export async function overpass(query, log, wait = 150000, rounds = 1) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
     try {
       return await new Promise((ok, no) => {
-        let left = OVERPASS.length, next = 0, nudge = 0;
+        let left = servers.length, next = 0, nudge = 0;
         const start = () => {
-          if (next >= OVERPASS.length || stop.signal.aborted) return;
-          const server = OVERPASS[next++];
+          if (next >= servers.length || stop.signal.aborted) return;
+          const server = servers[next++];
           clearTimeout(nudge); nudge = setTimeout(start, STAGGER);
           ask(server, stop.signal).then(ok, err => {
             if (!stop.signal.aborted) log(`map server ${new URL(server).host} did not answer (${String(err.message || err).slice(0, 60)}), trying another…`);
-            if (--left === 0 || (next >= OVERPASS.length && left === 0)) no(err);
+            if (--left === 0 || (next >= servers.length && left === 0)) no(err);
             else if (!stop.signal.aborted) start();
           });
         };

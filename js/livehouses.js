@@ -4,10 +4,12 @@
 import { overpass, footprint, height, kindOf, colourOf } from './builder.js';
 import { llToUtm, utmToLl } from './geo.js';
 
+// the busiest server last: it lets each address ask only two things at a time
+const SERVERS = ['https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
 const SQ = 500;                        // the squares, in metres
 const AHEAD = 4000, BEHIND = 600;      // how far along the road they are fetched
 
-export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {} }) {
+export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}, onReady = () => {} }) {
   const [o0, o1] = real.origin, zone = real.zone;
   const local = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E - o0, o1 - N]; };
   const ll = (x, z) => utmToLl(x + o0, o1 - z, zone);
@@ -34,7 +36,7 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
       const x0 = q.i * SQ - 20, x1 = (q.i + 1) * SQ + 20, z0 = q.j * SQ - 20, z1 = (q.j + 1) * SQ + 20;
       const [la1, lo0] = ll(x0, z0), [la0, lo1] = ll(x1, z1);         // (z grows to the south)
       const box = `${Math.min(la0, la1).toFixed(6)},${Math.min(lo0, lo1).toFixed(6)},${Math.max(la0, la1).toFixed(6)},${Math.max(lo0, lo1).toFixed(6)}`;
-      const els = await overpass(`[out:json][timeout:25];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 30000, 2);
+      const els = await overpass(`[out:json][timeout:25];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 30000, 2, SERVERS);
       const list = [];
       for (const e of els) {
         if (ids.has(e.type + e.id)) continue; ids.add(e.type + e.id);
@@ -52,14 +54,17 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
           list.push([+x.toFixed(1), +z.toFixed(1), +w.toFixed(1), +d.toFixed(1), +ang.toFixed(3), +h.toFixed(1), (!whole || h < 3.5 || d > 22) ? 0 : 1, kind, bc, rc, rs]);
         }
       }
-      total += addHouses(list) || 0; onCount(total);
-      done.add(q.k);
+      total += addHouses(list) || 0;
+      done.add(q.k); onCount(total, done.size);
+      if (done.size >= 4) onReady();          // the squares round you are in: the full map may start
     } catch (err) {
       console.warn('houses square', q.k, err.message);              // tried again on the next look round
     } finally { busy.delete(q.k); running--; }
   };
 
+  let fails = 0;
   const look = () => {
+    if (!squaresAhead().length) onReady();
     for (const q of squaresAhead()) { if (running >= 2) break; fetchSquare(q); }
   };
   look();

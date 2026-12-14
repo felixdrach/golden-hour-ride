@@ -439,7 +439,7 @@ export async function init(ctx) {
     if (n < 30) { finBtn.textContent = 'Nothing to finish yet'; setTimeout(() => finBtn.textContent = 'Finish ride', 3000); return; }
     if (wo.plan) stop();
     pauseCard.hidden = true;
-    const done = ride, km = (S.d[n - 1] - S.d[0]) / 1000, mins = Math.round(n / 60);
+    const done = ride, km = Math.max(0, ((S.d[n - 1] || 0) - (S.d.find(v => v != null) || 0)) / 1000) || 0, mins = Math.round(n / 60);
     const hrs = S.hr.filter(v => v != null), sum = { id: done.id, course, name: COURSE_INFO.name, secs: n, km, up: upSum, pw: S.p.reduce((a, v) => a + (v || 0), 0) / n,
       hr: hrs.length ? hrs.reduce((a, v) => a + v, 0) / hrs.length : null, demo: !pedalled(done), at: Date.now() };
     done.finished = true; dirty = true; await save();

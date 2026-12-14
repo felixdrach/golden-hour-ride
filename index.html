@@ -48,6 +48,7 @@
   #log .muted { opacity: .65; }
   #log button { margin-top: 12px; font: inherit; font-size: 11px; color: #fff; background: none; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
   body.clean #hud, body.clean #ctl, body.clean #log, body.clean #creditbox, body.clean #refine { display: none; }
+  #housechip { position: fixed; left: 30px; bottom: 132px; padding: 7px 12px; border-radius: 999px; font-size: 11px; letter-spacing: .06em; background: rgba(20,16,12,.6); color: #fff; z-index: 6; pointer-events: none; }
   #refine { position: fixed; left: 30px; bottom: 96px; padding: 7px 12px; border-radius: 999px; font-size: 11px; letter-spacing: .06em;
     background: rgba(20,16,12,.55); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); display: flex; gap: 8px; align-items: center; }
   #refine button { font: inherit; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
@@ -393,7 +394,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 108 · 14.12. 18:50';
+  const BUILD = 'build 109 · 14.12. 18:54';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -433,6 +434,8 @@ if (COURSE !== 'valley') {
   }
   real = window.RIDE_COURSES[COURSE];
   real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
+  // a route with no map yet: the houses round you are fetched first (js/livehouses.js), the full map after them
+  if (real.liveHouses) window.__nearHouses = new Promise(ok => { liveReady = ok; setTimeout(ok, 60000); });
   // a shipped course in 1 km tiles laid out by an older builder: a copy goes into the browser and is built again with
   // the newest map data and the 1 m survey while you ride; from the next ride on that copy is used
   if (!COURSE_INFO.mine && real.tiles && real.origin && real.road && !COURSE_INFO.vintage && (COURSE_INFO.mapVersion || 1) < MAP_NOW) {
@@ -879,7 +882,7 @@ function speckleTex(size, base, spread, count) {
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
-let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null; const treeAt = { x: 0, z: 0 };
+let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null, liveReady = () => {}; const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
@@ -3973,8 +3976,9 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   if (CLOUD) try { CLOUD.init({ st }); } catch (err) { console.warn('cloud:', err); }
   // a route with no map yet: its houses come in small squares from where you stand, while the full map is fetched
   if (real && real.liveHouses && real.origin && addHousesLive && SCENERY === null) import('./js/livehouses.js')
-    .then(m => m.start({ real, st, at, mkPose, LEN, addHouses: addHousesLive, onCount: n => console.log('houses so far:', n) }))
-    .catch(err => console.warn('live houses:', err));
+    .then(m => { const c = document.createElement('div'); c.id = 'housechip'; c.textContent = 'Houses round you: asking the map…'; document.body.append(c); setTimeout(() => c.remove(), 120000);
+      return m.start({ real, st, at, mkPose, LEN, addHouses: addHousesLive, onReady: () => liveReady(), onCount: (n, sq) => { const c = $('housechip'); if (c) c.textContent = `Houses round you: ${n} (${sq} squares)`; } }); })
+    .catch(err => { console.warn('live houses:', err); liveReady(); });
   // what was picked on the start screen
   if (CHOICE && !resume) {
     if (CHOICE.demo) setTarget(CHOICE.demo);
@@ -4242,7 +4246,8 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     chip.textContent = what + ' could not start (' + (why || 'worker error, see the console') + ') – tried again next ride';
     failed();
   };
-  w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
+  const job = () => w.postMessage({ id: COURSE, focus: Math.max(0, st.s || 0) });
+  if (window.__nearHouses) { chip.textContent = what + ': after the houses round you…'; window.__nearHouses.then(job); } else job();
 }
 
 // At most 60 (or 30) pictures a second: a 120 Hz screen would otherwise draw everything twice as often for nothing.
