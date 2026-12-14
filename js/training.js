@@ -149,6 +149,7 @@ const WORKOUTS = [
 const expand = w => w.steps.flatMap(([m, f]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f]]);
 
 export { WORKOUTS, expand, allRides };
+export const deleteRide = id => delRide(id);
 
 /* ---------- Strava, without the ride: send one ride, and every finished ride not up yet (the start screen uses this) ---------- */
 const STRAVA_KEY = 'golden-hour-ride-strava';

@@ -130,3 +130,9 @@ export async function forgetRoute(id) {
   await post('/api/route', { id, meta: {}, gone: true }).catch(() => {});
   cloud.routes = cloud.routes.filter(x => x.id !== id); (cloud.gone ||= new Set()).add(id);
 }
+
+// a ride deleted on the start screen: gone on the other devices too
+export async function forgetRide(id) {
+  cloud.rides = cloud.rides.filter(x => x.id !== id);
+  if (cloud.ok) await post('/api/ride', { id, gone: true }).catch(() => {});
+}

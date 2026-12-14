@@ -3,8 +3,8 @@
 // it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
-import { cloud, rideSum, fetchRoute, forgetRoute, pushRides } from './cloud.js';
-import { WORKOUTS, expand, allRides, uploadPending, uploadOne } from './training.js';
+import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide } from './cloud.js';
+import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide } from './training.js';
 import { utmToLl } from './geo.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -387,9 +387,15 @@ export async function run() {
     if (weekOnly) list = list.slice(0, n);
     const rows = list.slice(0, n).map(x => `<tr><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
       <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
-      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? `<button class="pill" data-up="${esc(x.id)}">↑ to Strava</button>` : '<span style="opacity:.6;color:#fff;font-weight:400">☁ other device</span>'}</td></tr>`).join('');
+      <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? `<button class="pill" data-up="${esc(x.id)}">↑ to Strava</button>` : '<span style="opacity:.6;color:#fff;font-weight:400">☁ other device</span>'}</td><td><button class="pill" data-del="${esc(x.id)}" title="Delete this ride">🗑</button></td></tr>`).join('');
     if (!box.isConnected) return;
     box.innerHTML = sum + (rows ? `<table>${rows}</table>` : '<div class="empty">Your rides show up here once you have ridden.</div>');
+    for (const b of box.querySelectorAll('[data-del]')) b.onclick = async () => {   // twice: once to ask, once to delete
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '🗑'; } }, 4000); return; }
+      await deleteRide(b.dataset.del).catch(() => {}); await forgetRide(b.dataset.del);
+      try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === b.dataset.del) ls(K('lastride'), null); } catch {}
+      b.closest('tr').remove();
+    };
     for (const b of box.querySelectorAll('[data-up]')) b.onclick = async () => {        // not signed in: sign in first (it is kept)
       if (!strava) { signIn(); return; }
       b.disabled = true; b.textContent = 'uploading…';

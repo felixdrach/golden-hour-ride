@@ -176,6 +176,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, {'ok': True})
             if path == '/api/ride' and method == 'POST':
                 if not j.get('id'): return self._json(400, {'error': 'no id'})
+                if j.get('gone'): sql('delete from rides where uid = $1 and id = $2', (uid, str(j['id'])[:40])); return self._json(200, {'ok': True})
                 sql('insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set data = excluded.data, at = excluded.at', (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
                 return self._json(200, {'ok': True})
             if path == '/api/route' and method == 'POST':

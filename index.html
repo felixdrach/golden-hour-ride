@@ -393,7 +393,7 @@ let real = null;
 $('loading').textContent = COURSE === 'valley' ? 'Building the valley…' : `Building ${COURSE_INFO.name}…`;
 if (COURSE !== 'valley') {
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const BUILD = 'build 102 · 10.12. 22:10';
+  const BUILD = 'build 103 · 14.12. 18:24';
   let MAPV = null; window.RIDE_BUILD = BUILD;
   const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
   if (COURSE_INFO.mine) {                 // planned in this browser
@@ -401,6 +401,19 @@ if (COURSE !== 'valley') {
     window.RIDE_COURSES = window.RIDE_COURSES || {}; window.RIDE_COURSES[COURSE] = rec.course; rec.course.osm = rec.osm; if (rec.loop === false) rec.course.loop = false;
     { const S = await import('./js/store.js'); S.touchCourse(COURSE); S.keepStorage(); }
     MAPV = rec.info.mapVersion || 1;
+    // a shipped course whose copy here has no houses yet (being built again, or the map servers failed): the houses that
+    // came with the app stand in at once, as long as the copy still lies where the shipped course lies
+    if ((rec.bundled || rec.info.bundled) && !rec.osm?.buildings?.length) try {
+      window.RIDE_COURSES[COURSE] = undefined;
+      await addScript(`assets/${COURSE}.js?v=${DATA}`); await addScript(`assets/${COURSE}_osm.js?v=${DATA}`);
+      const shipped = window.RIDE_COURSES[COURSE];
+      if (shipped && shipped.osm && shipped.origin && rec.course.origin && shipped.zone === rec.course.zone) {
+        const dx = shipped.origin[0] - rec.course.origin[0], dz = rec.course.origin[1] - shipped.origin[1];
+        rec.course.osm = Math.hypot(dx, dz) < 1 ? shipped.osm                  // laid out alike: all of it; else the houses, moved over
+          : { trees: [], lines: [], woods: '', credit: shipped.osm.credit || '', ...rec.course.osm, buildings: shipped.osm.buildings.map(b => [b[0] + dx, b[1] + dz, ...b.slice(2)]) };
+      }
+      window.RIDE_COURSES[COURSE] = rec.course;
+    } catch (err) { console.warn('shipped houses:', err.message); window.RIDE_COURSES[COURSE] = rec.course; }
     // no buildings at all (the map server failed quietly), or laid out by an older builder: fetch the map again
     if ((rec.info.quality || 'survey') === 'survey' && (!rec.osm?.buildings?.length || (rec.info.mapVersion || 1) < (await import('./js/builder.js')).MAP_VERSION)) COURSE_INFO.quality = 'nomap';   // (the first routes have no quality: built at survey)
   } else {
@@ -3668,7 +3681,7 @@ if (!resume && SCENERY === null && navigator.bluetooth && navigator.bluetooth.ge
 })();
 
 // for a page that leaves and comes back (the Strava sign-in): the ride carries on from the same spot
-st.keepResume = () => sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+st.keepResume = () => sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
   logT: st.logRide.t, secs: st.logRide.s }));
 
 // the screen stays on while the ride is open (as a video does): asked again whenever the page comes back into view
@@ -3702,17 +3715,30 @@ setInterval(() => {
   document.head.append(css);
 }
 // set off from the start screen with the trainer: stand still until the trainer gives power, however long that takes
-if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
-  st.hold = st.holdTrainer = true; st.target = 0; $('pwr').value = 0;
+// Standing at the start: with the trainer until it gives power, without one until "Set off". Used when the ride begins
+// from the start screen and by Ride → Back to the start (stand at 0 and wait, say for the houses to come in).
+let waitTimer = null;
+function waitAtStart() {
+  const old = document.getElementById('startcard'); if (old) old.remove(); clearInterval(waitTimer);
+  st.hold = st.holdTrainer = true; st.v = 0;
+  const demo = !st.trainer && (CHOICE ? !!CHOICE.demo : resumeDemo);
+  if (!demo) { st.target = 0; $('pwr').value = 0; }                       // waiting for the trainer: no made-up power meanwhile
   const card = document.createElement('div'); card.id = 'startcard';
-  card.innerHTML = `<h3>Ready at the start</h3><p id="wt-msg">Waiting for the trainer…</p><button class="go" id="wt-bt">Connect the trainer</button>`;
+  card.innerHTML = `<h3>Ready at the start</h3><p id="wt-msg">${demo ? 'Set off when you are ready.' : 'Waiting for the trainer…'}</p><button class="go" id="wt-bt">${demo ? 'Set off' : 'Connect the trainer'}</button>`;
   document.body.append(card);
-  $('wt-bt').onclick = () => $('bt').click();
-  const w = setInterval(() => {
+  const go = () => { card.remove(); clearInterval(waitTimer); st.hold = st.holdTrainer = false; };
+  $('wt-bt').onclick = () => { if (demo || st.trainer) go(); else $('bt').click(); };
+  waitTimer = setInterval(() => {
+    if (demo) return;
     if (st.trainer) { $('wt-msg').textContent = 'Trainer connected: pedal to set off.'; $('wt-bt').hidden = true; }
     else if (st.autoJoin) $('wt-msg').textContent = `Looking for ${st.autoJoin}… (wake it by pedalling)`;
-    if (st.trainer && st.power > 5) { card.remove(); clearInterval(w); st.hold = st.holdTrainer = false; }
+    if (st.trainer && st.power > 5) go();
   }, 300);
+}
+let resumeDemo = true; try { resumeDemo = (JSON.parse(localStorage.getItem('golden-hour-ride-next') || '{}') || {}).mode === 'demo'; } catch {}
+if (resume && resume.hold) waitAtStart();                                     // it was waiting before the page reloaded (map or detail): it still waits
+else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
+  waitAtStart();
 } else if (!resume && SCENERY === null && !CHOICE) {
   const card = document.createElement('div'); card.id = 'startcard';
   const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
@@ -3994,7 +4020,7 @@ if (real && real.origin && !COURSE_INFO.vintage) {
 }
 
 
-$('restart').addEventListener('click', () => { st.s = 0; });
+$('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });      // back to 0 and stand there until you set off
 
 // sun by the clock: kept in this browser, the page reloads with it
 {
@@ -4002,7 +4028,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
   btn.textContent = SUN_NOW ? (SUN_NOW.night ? 'Sun: by the clock (night)' : `Sun: by the clock (${Math.round(SUN_ELEV)}°)`) : 'Sun: weather';
   btn.addEventListener('click', () => {
     try { localStorage.setItem(SUNCLOCK_KEY, SUN_NOW ? '0' : '1'); } catch {}
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
       logT: st.logRide.t, secs: st.logRide.s }));
     (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
   });
@@ -4014,7 +4040,7 @@ $('restart').addEventListener('click', () => { st.s = 0; });
   const pick = q => {
     if (q === QUALITY) return;
     try { localStorage.setItem(QUALITY_KEY, q); } catch {}
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
       logT: st.logRide.t, secs: st.logRide.s }));
     (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
   };
@@ -4145,7 +4171,7 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       later.onclick = () => { clearInterval(timer); chip.remove(); };     // the next ride uses them anyway
       if (mapOnly) setTimeout(() => chip.remove(), 20000);
       go.onclick = () => {
-        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, trainer: st.trainer,
+        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
           logT: st.logRide.t, secs: st.logRide.s }));
         (st.flush ? st.flush() : Promise.resolve()).finally(() => location.reload());
       };
