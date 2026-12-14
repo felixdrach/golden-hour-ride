@@ -96,55 +96,72 @@ const rep = (k, on, off) => Array.from({ length: k }, () => [on, off]).flat();
 // steps: [minutes, share of FTP]; grouped for the start screen. test: 'ramp' ends when you can no longer hold the step
 // and works out your FTP from your best minute (the usual ramp test: 75 % of it).
 const ramp = Array.from({ length: 26 }, (_, i) => [1, +(0.5 + i * 0.06).toFixed(2)]);
-// warming up: 7 minutes, getting a little harder every few minutes (easy spinning first, then up towards the work)
-const WARM = [[3, 0.5], [2, 0.6], [2, 0.7]];
+// Warming up as the session needs it: an easy ride starts easy and needs little; the harder the work, the longer the warm-up
+// and the closer it climbs to the work. Before VO2max and sprint work a few short hard "openers" (priming: some heavy work
+// beforehand speeds up the body's oxygen uptake at the start of the hard efforts).
+const WU = {
+  easy: [[2, 0.45], [3, 0.55]],
+  short: [[2, 0.5], [2, 0.65]],
+  tempo: [[3, 0.5], [3, 0.6], [2, 0.7], [2, 0.8]],
+  thr: [[3, 0.5], [3, 0.6], [3, 0.7], [2, 0.85], [2, 0.55]],
+  hard: [[3, 0.5], [3, 0.6], [2, 0.7], [2, 0.8], [0.5, 1.1], [1, 0.5], [0.5, 1.1], [1, 0.5], [0.5, 1.1], [2, 0.5]],
+  sprint: [[3, 0.5], [3, 0.6], [2, 0.7], [0.25, 1.3], [1.75, 0.5], [0.25, 1.3], [2.75, 0.5]],
+};
+export const WARM_TEXT = {
+  easy: '5 minutes rolling in: an easy session needs no more.',
+  short: '4 minutes rolling in, as there is little time.',
+  tempo: '10 minutes, climbing step by step to 80 % of FTP.',
+  thr: '13 minutes, up to 85 % of FTP, then 2 easy minutes before the first block.',
+  hard: '15 minutes, climbing to 80 %, then three 30-second openers: hard efforts go better after some heavy work beforehand ("priming").',
+  sprint: '15 minutes with two short sprints as openers, then rest before the first real one.',
+};
 const WORKOUTS = [
   { id: 'rec30', goal: 'Recovery. Blood flow without strain helps the legs recover after hard days; it adds almost no fatigue.', group: 'Easy & endurance', name: 'Recovery 30 min', about: 'Spin the legs loose, very easy.', steps: [[30, 0.5]] },
-  { id: 'z2', goal: 'Aerobic base. Trains fat burning, capillaries and mitochondria in the muscles: the foundation every other kind of fitness builds on.', group: 'Easy & endurance', name: 'Endurance 45 min', about: 'Steady zone 2.', steps: [[5, 0.55], [35, 0.68], [5, 0.5]] },
-  { id: 'z2-60', goal: 'Aerobic base, a bit longer. Improves endurance and economy, so the same pace costs less effort over time.', group: 'Easy & endurance', name: 'Endurance 60 min', about: 'Steady zone 2, a little higher in the middle.', steps: [...WARM, [20, 0.66], [20, 0.7], [12, 0.6]] },
-  { id: 'z2-90', goal: 'Long endurance. Teaches the body to ride long and use fat as fuel, and builds the stamina for big days out.', group: 'Easy & endurance', name: 'Endurance 90 min', about: 'The long base ride.', steps: [...WARM, [70, 0.67], [10, 0.55]] },
-  { id: 'long2h', goal: 'Endurance with some pressure. The long zone 2 builds the base; the tempo blocks teach you to push on when already tired, like on a long climb late in a ride.', group: 'Easy & endurance', name: 'Long ride 2 h with tempo', about: 'Zone 2 with three 10-minute tempo blocks.', steps: [...WARM, ...rep(3, [25, 0.67], [10, 0.8]), [5, 0.6], [10, 0.5]] },
-  { id: 'tempo', goal: 'Muscular endurance. Holding a steady, firm pace for a long time: good preparation for long climbs and group rides.', group: 'Tempo & sweet spot', name: 'Tempo 3×12', about: 'Comfortably hard, zone 3.', steps: [...WARM, ...rep(3, [12, 0.8], [4, 0.55]), [6, 0.5]] },
-  { id: 'ss', goal: 'FTP on a budget. Sweet spot raises your threshold with less fatigue than riding at FTP; a good first sweet-spot session.', group: 'Tempo & sweet spot', name: 'Sweet spot 3×10', about: 'Just under threshold.', steps: [...WARM, [2, 0.75], ...rep(3, [10, 0.9], [4, 0.55]), [6, 0.5]] },
-  { id: 'ss2x20', goal: 'FTP. Long blocks just under threshold are the most time-efficient way to raise it; also trains steady pacing.', group: 'Tempo & sweet spot', name: 'Sweet spot 2×20', about: 'The classic for building FTP.', steps: [...WARM, [2, 0.75], [20, 0.9], [6, 0.55], [20, 0.9], [7, 0.5]] },
-  { id: 'ss4x12', goal: 'FTP and pacing under rising load: each block ends harder than it starts, like a climb getting steeper.', group: 'Tempo & sweet spot', name: 'Sweet spot 4×12 climbing', about: 'Each block rises from 88 to 94 %.', steps: [...WARM, ...rep(4, [6, 0.88], [6, 0.94]).reduce((a, x, i) => (a.push(x), i % 2 ? a.push([4, 0.55]) : 0, a), []), [5, 0.5]] },
-  { id: 'thr', goal: 'Threshold. Short blocks right at FTP to get used to that effort and raise it.', group: 'Threshold', name: 'Threshold 4×8', about: 'At FTP, short blocks.', steps: [...WARM, [2, 0.8], ...rep(4, [8, 1.0], [4, 0.55]), [6, 0.5]] },
-  { id: 'thr3x12', goal: 'Threshold. Longer at FTP: raises the power you can hold for an hour and the ability to suffer steadily.', group: 'Threshold', name: 'Threshold 3×12', about: 'Longer at FTP.', steps: [...WARM, [2, 0.8], ...rep(3, [12, 0.98], [5, 0.55]), [6, 0.5]] },
-  { id: 'thr2x20', goal: 'Threshold endurance. Two long blocks near FTP: the classic test of time trial and long climb form.', group: 'Threshold', name: 'Threshold 2×20', about: 'Two long blocks just under FTP.', steps: [...WARM, [3, 0.8], [20, 0.95], [8, 0.55], [20, 0.95], [7, 0.5]] },
-  { id: 'over', goal: 'Lactate clearance. The minutes above FTP build up lactate, the minutes just below teach the body to clear it while still working hard: useful for surges on climbs.', group: 'Threshold', name: 'Over-unders 3×9', about: 'A minute over, two under: clearing lactate.', steps: [...WARM, ...rep(3, [9, 'ou'], [5, 0.55]), [6, 0.5]] },
-  { id: 'nor4x8', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 4×8', about: 'Four 8-minute blocks just under threshold, short rests.',
+  { id: 'z2', warm: 'easy', goal: 'Aerobic base. Trains fat burning, capillaries and mitochondria in the muscles: the foundation every other kind of fitness builds on.', group: 'Easy & endurance', name: 'Endurance 45 min', about: 'Steady zone 2.', steps: [...WU.easy, [35, 0.68], [5, 0.5]] },
+  { id: 'z2-60', warm: 'easy', goal: 'Aerobic base, a bit longer. Improves endurance and economy, so the same pace costs less effort over time.', group: 'Easy & endurance', name: 'Endurance 60 min', about: 'Steady zone 2, a little higher in the middle.', steps: [...WU.easy, [20, 0.66], [20, 0.7], [12, 0.6]] },
+  { id: 'z2-90', warm: 'easy', goal: 'Long endurance. Teaches the body to ride long and use fat as fuel, and builds the stamina for big days out.', group: 'Easy & endurance', name: 'Endurance 90 min', about: 'The long base ride.', steps: [...WU.easy, [70, 0.67], [10, 0.55]] },
+  { id: 'long2h', warm: 'easy', goal: 'Endurance with some pressure. The long zone 2 builds the base; the tempo blocks teach you to push on when already tired, like on a long climb late in a ride.', group: 'Easy & endurance', name: 'Long ride 2 h with tempo', about: 'Zone 2 with three 10-minute tempo blocks.', steps: [...WU.easy, ...rep(3, [25, 0.67], [10, 0.8]), [5, 0.6], [10, 0.5]] },
+  { id: 'tempo', warm: 'tempo', goal: 'Muscular endurance. Holding a steady, firm pace for a long time: good preparation for long climbs and group rides.', group: 'Tempo & sweet spot', name: 'Tempo 3×12', about: 'Comfortably hard, zone 3.', steps: [...WU.tempo, ...rep(3, [12, 0.8], [4, 0.55]), [6, 0.5]] },
+  { id: 'ss', warm: 'tempo', goal: 'FTP on a budget. Sweet spot raises your threshold with less fatigue than riding at FTP; a good first sweet-spot session.', group: 'Tempo & sweet spot', name: 'Sweet spot 3×10', about: 'Just under threshold.', steps: [...WU.tempo, ...rep(3, [10, 0.9], [4, 0.55]), [6, 0.5]] },
+  { id: 'ss2x20', warm: 'tempo', goal: 'FTP. Long blocks just under threshold are the most time-efficient way to raise it; also trains steady pacing.', group: 'Tempo & sweet spot', name: 'Sweet spot 2×20', about: 'The classic for building FTP.', steps: [...WU.tempo, [20, 0.9], [6, 0.55], [20, 0.9], [7, 0.5]] },
+  { id: 'ss4x12', warm: 'tempo', goal: 'FTP and pacing under rising load: each block ends harder than it starts, like a climb getting steeper.', group: 'Tempo & sweet spot', name: 'Sweet spot 4×12 climbing', about: 'Each block rises from 88 to 94 %.', steps: [...WU.tempo, ...rep(4, [6, 0.88], [6, 0.94]).reduce((a, x, i) => (a.push(x), i % 2 ? a.push([4, 0.55]) : 0, a), []), [5, 0.5]] },
+  { id: 'thr', warm: 'thr', goal: 'Threshold. Short blocks right at FTP to get used to that effort and raise it.', group: 'Threshold', name: 'Threshold 4×8', about: 'At FTP, short blocks.', steps: [...WU.thr, ...rep(4, [8, 1.0], [4, 0.55]), [6, 0.5]] },
+  { id: 'thr3x12', warm: 'thr', goal: 'Threshold. Longer at FTP: raises the power you can hold for an hour and the ability to suffer steadily.', group: 'Threshold', name: 'Threshold 3×12', about: 'Longer at FTP.', steps: [...WU.thr, ...rep(3, [12, 0.98], [5, 0.55]), [6, 0.5]] },
+  { id: 'thr2x20', warm: 'thr', goal: 'Threshold endurance. Two long blocks near FTP: the classic test of time trial and long climb form.', group: 'Threshold', name: 'Threshold 2×20', about: 'Two long blocks just under FTP.', steps: [...WU.thr, [20, 0.95], [8, 0.55], [20, 0.95], [7, 0.5]] },
+  { id: 'over', warm: 'thr', goal: 'Lactate clearance. The minutes above FTP build up lactate, the minutes just below teach the body to clear it while still working hard: useful for surges on climbs.', group: 'Threshold', name: 'Over-unders 3×9', about: 'A minute over, two under: clearing lactate.', steps: [...WU.thr, ...rep(3, [9, 'ou'], [5, 0.55]), [6, 0.5]] },
+  { id: 'nor4x8', warm: 'thr', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 4×8', about: 'Four 8-minute blocks just under threshold, short rests.',
     goal: 'Threshold, kept under control. The Norwegian way: many minutes just below the threshold (about 90 % of FTP) instead of a few at it or above. It raises the threshold with little fatigue, so you can repeat it two or three times a week. Should feel hard but held, never all-out.',
-    steps: [...WARM, [3, 0.75], ...rep(4, [8, 0.91], [2, 0.55]), [8, 0.5]] },
-  { id: 'nor5x6', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 5×6', about: 'Five 6-minute blocks at 92 %, one-minute rests.',
+    steps: [...WU.thr, ...rep(4, [8, 0.91], [2, 0.55]), [8, 0.5]] },
+  { id: 'nor5x6', warm: 'thr', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 5×6', about: 'Five 6-minute blocks at 92 %, one-minute rests.',
     goal: 'Threshold, in shorter pieces. The short rests keep the effort steady and the total time near threshold high, with less strain than long blocks.',
-    steps: [...WARM, [3, 0.75], ...rep(5, [6, 0.92], [1, 0.55]), [8, 0.5]] },
-  { id: 'nor10x3', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 10×3', about: 'Ten 3-minute blocks at 95 %, one-minute rests.',
+    steps: [...WU.thr, ...rep(5, [6, 0.92], [1, 0.55]), [8, 0.5]] },
+  { id: 'nor10x3', warm: 'thr', group: 'Controlled threshold (Norwegian)', name: 'Norwegian 10×3', about: 'Ten 3-minute blocks at 95 %, one-minute rests.',
     goal: 'Threshold with a touch more pace. Short blocks just under FTP add up to 30 minutes of quality work; a good second session on a "double threshold" day.',
-    steps: [...WARM, [3, 0.75], ...rep(10, [3, 0.95], [1, 0.55]), [7, 0.5]] },
-  { id: 'nor3x15', group: 'Controlled threshold (Norwegian)', name: 'Long threshold 3×15', about: 'Three 15-minute blocks at 88–90 %.',
+    steps: [...WU.thr, ...rep(10, [3, 0.95], [1, 0.55]), [7, 0.5]] },
+  { id: 'nor3x15', warm: 'thr', group: 'Controlled threshold (Norwegian)', name: 'Long threshold 3×15', about: 'Three 15-minute blocks at 88–90 %.',
     goal: 'Long, controlled threshold work for steady climbs and time trials: holding a strong pace for a long time without going over.',
-    steps: [...WARM, [3, 0.75], ...rep(3, [15, 0.89], [4, 0.55]), [7, 0.5]] },
-  { id: 'thrprog', group: 'Threshold', name: 'Threshold progression 2×20', about: 'Each block climbs from 88 to 97 %.',
+    steps: [...WU.thr, ...rep(3, [15, 0.89], [4, 0.55]), [7, 0.5]] },
+  { id: 'thrprog', warm: 'thr', group: 'Threshold', name: 'Threshold progression 2×20', about: 'Each block climbs from 88 to 97 %.',
     goal: 'FTP and pacing. Each block starts comfortable and ends at threshold, teaching you to keep going as an effort gets harder, like a climb that steepens.',
-    steps: [...WARM, [3, 0.75], [5, 0.88], [5, 0.91], [5, 0.94], [5, 0.97], [8, 0.55], [5, 0.88], [5, 0.91], [5, 0.94], [5, 0.97], [7, 0.5]] },
-  { id: 'seiler', group: 'VO2max & short', name: 'Seiler 4×8', about: 'Four 8-minute blocks a little above FTP, 2-minute rests.',
+    steps: [...WU.thr, [5, 0.88], [5, 0.91], [5, 0.94], [5, 0.97], [8, 0.55], [5, 0.88], [5, 0.91], [5, 0.94], [5, 0.97], [7, 0.5]] },
+  { id: 'seiler', warm: 'hard', group: 'VO2max & short', name: 'Seiler 4×8', about: 'Four 8-minute blocks a little above FTP, 2-minute rests.',
     goal: 'The top of the threshold and VO2max together. In Seiler’s studies, 4×8 minutes at the hardest pace you can hold for all four gave trained riders more gain than shorter or longer intervals.',
-    steps: [...WARM, [3, 0.8], ...rep(4, [8, 1.04], [2, 0.55]), [7, 0.5]] },
-  { id: 'ron3015', group: 'VO2max & short', name: 'Rønnestad 30/15 3×13', about: '30 seconds hard, 15 easy, three sets of 13.',
+    steps: [...WU.hard, ...rep(4, [8, 1.04], [2, 0.55]), [7, 0.5]] },
+  { id: 'ron3015', warm: 'hard', group: 'VO2max & short', name: 'Rønnestad 30/15 3×13', about: '30 seconds hard, 15 easy, three sets of 13.',
     goal: 'VO2max. In Rønnestad’s studies with trained cyclists these short intervals kept the body near its maximum oxygen uptake longer than 5-minute intervals and improved power more. Hard, but each 30 seconds is short.',
-    steps: [...WARM, [2, 0.8], [3, 0.5], ...[0, 1, 2].flatMap(() => [...rep(13, [0.5, 1.25], [0.25, 0.55]), [3, 0.5]]), [5, 0.5]] },
-  { id: 'durab', group: 'Durability', name: 'Durability: 90 min + 3×8', about: 'Long zone 2, then threshold blocks while already tired.',
+    steps: [...WU.hard, ...[0, 1, 2].flatMap(() => [...rep(13, [0.5, 1.25], [0.25, 0.55]), [3, 0.5]]), [5, 0.5]] },
+  { id: 'durab', warm: 'easy', group: 'Durability', name: 'Durability: 90 min + 3×8', about: 'Long zone 2, then threshold blocks while already tired.',
     goal: 'Durability (fatigue resistance): how much of your power is left after hours on the bike. Current research sees it as a key difference between riders with the same FTP. The threshold blocks come at the end, when you are already tired, as in a long ride or race.',
-    steps: [...WARM, [80, 0.68], ...rep(3, [8, 0.93], [3, 0.55]), [7, 0.5]] },
-  { id: 'torque', group: 'Strength endurance', name: 'Low cadence 5×6', about: 'Tempo at 55–65 rpm: push big gears slowly.',
+    steps: [...WU.easy, [80, 0.68], ...rep(3, [8, 0.93], [3, 0.55]), [7, 0.5]] },
+  { id: 'torque', warm: 'tempo', group: 'Strength endurance', name: 'Low cadence 5×6', about: 'Tempo at 55–65 rpm: push big gears slowly.',
     goal: 'Strength endurance (in German training "K3"): tempo power at low cadence trains the force per pedal stroke, useful for steep climbs. Ride the blocks at 55–65 rpm, seated, upper body calm; spin easily in the rests. Stop if your knees complain.',
-    steps: [...WARM, ...rep(5, [6, 0.82], [3, 0.55]), [8, 0.5]] },
-  { id: 'vo2', goal: 'VO2max: the top of your aerobic engine. Raises how much oxygen you can use, which lifts the ceiling for FTP as well.', group: 'VO2max & short', name: 'VO2max 5×3', about: 'Hard three-minute efforts.', steps: [...WARM, [2, 0.8], ...rep(5, [3, 1.18], [3, 0.5]), [7, 0.5]] },
-  { id: 'vo2-4x4', goal: 'VO2max with longer efforts. Four minutes near maximum heart rate push the heart and lungs; good for short steep climbs.', group: 'VO2max & short', name: 'VO2max 4×4', about: 'Four minutes at 115 %.', steps: [...WARM, [2, 0.8], ...rep(4, [4, 1.15], [4, 0.5]), [6, 0.5]] },
-  { id: '3030', goal: 'VO2max the gentler way. Short on/off efforts keep you near maximum oxygen uptake for a long time with less strain per effort.', group: 'VO2max & short', name: '30/30 2×10', about: 'Thirty seconds hard, thirty easy.', steps: [...WARM, ...rep(10, [0.5, 1.3], [0.5, 0.5]), [5, 0.5], ...rep(10, [0.5, 1.3], [0.5, 0.5]), [6, 0.5]] },
-  { id: '4020', goal: 'Anaerobic capacity and VO2max. Short hard efforts with short rests: for attacks, accelerations and hard repeated efforts.', group: 'VO2max & short', name: '40/20 3×8', about: 'Micro intervals, forty on, twenty off.', steps: [...WARM, ...[0, 1, 2].flatMap(() => [...rep(8, [40 / 60, 1.2], [20 / 60, 0.5]), [4, 0.5]]), [5, 0.5]] },
-  { id: 'sprint', goal: 'Neuromuscular power. Maximal short sprints train top power and recruitment of all muscle fibres; the long rests keep each one fresh.', group: 'VO2max & short', name: 'Sprints 8×15 s', about: 'All-out bursts, long rests.', steps: [...WARM, ...rep(8, [0.25, 1.8], [3.75, 0.5]), [5, 0.5]] },
-  { id: 'quick20', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [[5, 0.55], ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
+    steps: [...WU.tempo, ...rep(5, [6, 0.82], [3, 0.55]), [8, 0.5]] },
+  { id: 'vo2', warm: 'hard', goal: 'VO2max: the top of your aerobic engine. Raises how much oxygen you can use, which lifts the ceiling for FTP as well.', group: 'VO2max & short', name: 'VO2max 5×3', about: 'Hard three-minute efforts.', steps: [...WU.hard, ...rep(5, [3, 1.18], [3, 0.5]), [7, 0.5]] },
+  { id: 'vo2-4x4', warm: 'hard', goal: 'VO2max with longer efforts. Four minutes near maximum heart rate push the heart and lungs; good for short steep climbs.', group: 'VO2max & short', name: 'VO2max 4×4', about: 'Four minutes at 115 %.', steps: [...WU.hard, ...rep(4, [4, 1.15], [4, 0.5]), [6, 0.5]] },
+  { id: '3030', warm: 'hard', goal: 'VO2max the gentler way. Short on/off efforts keep you near maximum oxygen uptake for a long time with less strain per effort.', group: 'VO2max & short', name: '30/30 2×10', about: 'Thirty seconds hard, thirty easy.', steps: [...WU.hard, ...rep(10, [0.5, 1.3], [0.5, 0.5]), [5, 0.5], ...rep(10, [0.5, 1.3], [0.5, 0.5]), [6, 0.5]] },
+  { id: '4020', warm: 'hard', goal: 'Anaerobic capacity and VO2max. Short hard efforts with short rests: for attacks, accelerations and hard repeated efforts.', group: 'VO2max & short', name: '40/20 3×8', about: 'Micro intervals, forty on, twenty off.', steps: [...WU.hard, ...[0, 1, 2].flatMap(() => [...rep(8, [40 / 60, 1.2], [20 / 60, 0.5]), [4, 0.5]]), [5, 0.5]] },
+  { id: 'sprint', warm: 'sprint', goal: 'Neuromuscular power. Maximal short sprints train top power and recruitment of all muscle fibres; the long rests keep each one fresh.', group: 'VO2max & short', name: 'Sprints 8×15 s', about: 'All-out bursts, long rests.', steps: [...WU.sprint, ...rep(8, [0.25, 1.8], [3.75, 0.5]), [5, 0.5]] },
+  { id: 'quick20', warm: 'short', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [...WU.short, ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
   { id: 'ramp', goal: 'A test, not a training. Finds your current FTP, so that all workouts and zones are set to the right power. Repeat it every 4 to 6 weeks.', group: 'Test', name: 'Ramp test (FTP)', about: 'One-minute steps getting harder until you cannot hold them. Your FTP: 75 % of your best minute.', test: 'ramp', steps: [[5, 0.45], ...ramp] },
 ];
 // "ou": a minute just over threshold, two just under, three times over
@@ -681,8 +698,7 @@ export async function init(ctx) {
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
       place(nx);
       sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), hhmm(Date.now()));
-      { const gr = gradeNow(); g.font = '600 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 5;
-        const t = 'grade ' + (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %'; g.textAlign = nx > W - 80 ? 'right' : 'left'; g.fillText(t, nx + (nx > W - 80 ? -7 : 7), 34); g.shadowBlur = 0; g.textAlign = 'left'; }
+      // (the gradient stands at the marker in the minimap's height profile)
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;

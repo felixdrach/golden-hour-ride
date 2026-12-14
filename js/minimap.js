@@ -283,6 +283,11 @@ export function init(ctx) {
     g.strokeStyle = '#ffcf8f'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx, MH + 2); g.lineTo(cx, MH + PH); g.stroke();
     g.font = '600 11px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'right';
     g.fillText(`${(st.s / 1000).toFixed(1)} / ${(LEN / 1000).toFixed(1)} km`, W - 6, MH + 12); g.textAlign = 'left';
+    // the gradient here, beside the marker (over about 20 m)
+    { const k = Math.max(1, Math.round(10 / (LEN / N))), a = Math.max(0, i - k), b2 = Math.min(N - 1, i + k);
+      const gr = (P[b2].y - P[a].y) / Math.max(1, (b2 - a) * LEN / N) * 100, txt = (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %';
+      g.font = '700 12px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#ffcf8f'; g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 4;
+      const right = cx < W - 60; g.textAlign = right ? 'left' : 'right'; g.fillText(txt, cx + (right ? 5 : -5), MH + 28); g.textAlign = 'left'; g.shadowBlur = 0; }
   }
   let t = 0;
   return dt => { t += dt; if (t > 0.1) { t = 0; draw(); } };

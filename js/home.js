@@ -4,7 +4,7 @@
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide } from './cloud.js';
-import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide } from './training.js';
+import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide, WARM_TEXT } from './training.js';
 import { utmToLl } from './geo.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -370,7 +370,7 @@ export async function run() {
     const w = WORKOUTS.find(x => x.id === id); if (!w) return show('train');
     const s = woStats(w), chosen = sel.workout === w.id, F = FTP();
     body().innerHTML = `<div><button class="back" data-tab="train">‹ Training</button><h1>${esc(w.name)}</h1><p class="sub">${esc(w.about || '')}</p></div>
-      ${w.goal ? `<div class="glass sec"><h3>WHAT IT TRAINS</h3><div style="font-size:15px;line-height:1.5">${esc(w.goal)}</div></div>` : ''}
+      ${w.goal ? `<div class="glass sec"><h3>WHAT IT TRAINS</h3><div style="font-size:15px;line-height:1.5">${esc(w.goal)}</div>${w.warm && WARM_TEXT[w.warm] ? `<p class="note" style="margin:10px 0 0;font-size:13px">Warm-up: ${esc(WARM_TEXT[w.warm])}</p>` : ''}</div>` : ''}
       <div class="glass sec">${woSvg(w, 880, 170, true)}</div>
       <div class="detail"><div class="glass sec"><div class="facts">
           <div class="fact"><b>${clock(s.T)} h</b><span>duration</span></div>
