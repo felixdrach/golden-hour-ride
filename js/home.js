@@ -65,6 +65,7 @@ export async function run() {
   #home nav button.on { background: rgba(255,207,143,.16); color: #ffcf8f; } #home nav .sp { flex: 1; }
   #home .me { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.05); font-size: 13px; }
   #home .av { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#8a9bb0,#4b5563); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
+  #home .ver { font-size: 11px; opacity: .5; text-align: center; margin-top: 8px; font-weight: 400; }
   #home .me small { display: block; font-size: 11px; color: #fc6b2c; }
   #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 9px 12px; border-radius: 9px; font-weight: 600; }
   #home main { max-width: 920px; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
@@ -143,8 +144,8 @@ export async function run() {
   const TABS = [['start', '▶', 'Start'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Training'], ['rides', '📈', 'Rides'], ['set', '⚙', 'Settings']];
   home.innerHTML = `<div class="app">
     <nav class="glass"><div class="logo"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div>
-      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div></nav>
-    <main><div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div><div id="h-mtop"></div></div><div id="h-body"></div></main></div>
+      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div><div class="ver">${esc(window.RIDE_BUILD || '')}</div></nav>
+    <main><div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride <span class="ver" style="margin-left:6px">${esc((window.RIDE_BUILD || '').split(' · ')[0])}</span></div><div id="h-mtop"></div></div><div id="h-body"></div></main></div>
     <div class="tabbar">${TABS.map(([id, ic, l]) => `<button data-tab="${id}"><b>${ic}</b>${l}</button>`).join('')}</div>`;
   document.body.append(home); document.body.classList.add('home');
   for (const ev of ['keydown', 'keyup', 'keypress']) home.addEventListener(ev, e => e.stopPropagation());
