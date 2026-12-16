@@ -146,13 +146,17 @@ async function fetchSwissTile(zone, i, j, log) {
   return rec;
 }
 
+// The survey service allows about 20 tiles a minute: one ask every 3.1 s, counted from the start of the last ask (the
+// download itself is part of the wait, not added to it)
+let nextAsk = 0;
+async function paced() { const w = nextAsk - Date.now(); if (w > 0) await sleep(w); nextAsk = Date.now() + 3100; }
 async function fetchTile(zone, i, j, log) {
   const key = `${zone}_${i}_${j}`, have = await store.getTile(key).catch(() => null);
   if (have) return have;
   const body = JSON.stringify({ Type: 'RawTIFRequest', ID: key, Attributes: { Zone: zone, Easting: i * 1000 + 500, Northing: j * 1000 + 500 } });
   let res;
   for (let attempt = 0; ; attempt++) {
-    try { res = await getJSON(DGM_API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body }); break; }
+    try { await paced(); res = await getJSON(DGM_API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body }); break; }
     catch (err) {
       if (err.status === 400) { res = { IsError: true }; break; }      // a square the survey doesn't cover (abroad, or open sea)
       if (attempt >= 3) throw err;
@@ -171,7 +175,7 @@ async function fetchTile(zone, i, j, log) {
     rec = { ...rec, ...halve(best), empty: false };
   }
   await store.putTile(rec).catch(() => {});
-  rec.fresh = true;
+  rec.fresh = true; rec.paced = true;
   return rec;
 }
 
@@ -245,7 +249,7 @@ export const kindOf = t => {
 const NAMES = { white: '#f4f1ea', grey: '#b5b5b2', gray: '#b5b5b2', red: '#a5442f', brown: '#7a5538', yellow: '#e8cf80', beige: '#e3d3b0', cream: '#efe4c8', black: '#3a3c40', orange: '#d9894a', green: '#8aa27a', blue: '#8fa6bd', pink: '#e2b5ab', tan: '#c9b08a' };
 export const colourOf = v => !v ? '' : /^#[0-9a-f]{6}$/i.test(v) ? v : NAMES[String(v).toLowerCase()] || '';
 
-export async function overpass(query, log, wait = 150000, rounds = 1, servers = OVERPASS) {
+export async function overpass(query, log, wait = 150000, rounds = 1, servers = OVERPASS, stagger = 0) {
   // The public servers are often busy. Ask the first; if it has not answered after a few seconds, ask the next one
   // as well, and so on: the first good answer wins and the others are called off.
   const ask = async (server, signal) => {
@@ -257,7 +261,7 @@ export async function overpass(query, log, wait = 150000, rounds = 1, servers = 
     return j.elements || [];
   };
   // in a hurry (the quick start's 15 s) the servers are asked almost at once: there is no time to wait for a slow one
-  const STAGGER = wait < 30000 ? 1500 : Math.min(10000, wait / 3);
+  const STAGGER = stagger || (wait < 30000 ? 1500 : Math.min(10000, wait / 3));
   for (let round = 0; round < rounds; round++) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
     try {
@@ -328,7 +332,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 20;   // 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0 }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -376,15 +380,19 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const cE = Math.round((minE + maxE) / 2 / 1000) * 1000, cN = Math.round((minN + maxN) / 2 / 1000) * 1000;
   // what is loaded first: the places nearest the rider, ahead of him before behind him (behind counts 2.5 times as far)
   const score = k => { const d = k * STEP - focus; return d >= 0 ? d : -d * 2.5; };
-  const want = new Map();
-  for (let k = 0; k < line.length; k += 10) {
-    const [E, N] = line[k];
-    for (let i = Math.floor((E - CORRIDOR) / 1000); i <= Math.floor((E + CORRIDOR) / 1000); i++)
-      for (let j = Math.floor((N - CORRIDOR) / 1000); j <= Math.floor((N + CORRIDOR) / 1000); j++) {
-        const dx = Math.max(i * 1000 - E, 0, E - (i + 1) * 1000), dy = Math.max(j * 1000 - N, 0, N - (j + 1) * 1000);
-        if (Math.hypot(dx, dy) < CORRIDOR) { const key = i + '_' + j, sc = score(k); if (!(want.get(key) <= sc)) want.set(key, sc); }
-      }
-  }
+  const squaresNear = R => {
+    const want = new Map();
+    for (let k = 0; k < line.length; k += 10) {
+      const [E, N] = line[k];
+      for (let i = Math.floor((E - R) / 1000); i <= Math.floor((E + R) / 1000); i++)
+        for (let j = Math.floor((N - R) / 1000); j <= Math.floor((N + R) / 1000); j++) {
+          const dx = Math.max(i * 1000 - E, 0, E - (i + 1) * 1000), dy = Math.max(j * 1000 - N, 0, N - (j + 1) * 1000);
+          if (Math.hypot(dx, dy) < R) { const key = i + '_' + j, sc = score(k); if (!(want.get(key) <= sc)) want.set(key, sc); }
+        }
+    }
+    return want;
+  };
+  const want = squaresNear(CORRIDOR);
   let terrain = new Terrain();
   let keys = [...want.entries()].sort((a, c) => a[1] - c[1]).map(e => e[0]);
   const credits = new Set();
@@ -397,7 +405,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   let part = false, roughOnly = false;
   if (near && !quick) {
     const have = await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).then(Boolean, () => false)));
-    const inWin = keys.filter((k, n) => have[n] || want.get(k) < near);
+    // corridor: the start screen's build takes only the squares close to the road (what one sees round the start);
+    // the wider band follows with the build while riding
+    const close = corridor ? squaresNear(corridor) : null;
+    const inWin = keys.filter((k, n) => have[n] || (close || want).get(k) < near);
     if (keys.length - inWin.length > 6) { keys = inWin; part = true; log(`First the ${keys.length} squares round you, the rest of the route next`); }
   }
   let rough = null;
@@ -409,7 +420,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     terrain = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
   } else log(`Terrain: ${keys.length} tiles of 1 km² from the survey…`);
-  let fresh = 0;
+  let fresh = 0, tFirst = 0;
   for (let n = 0; n < (quick ? 0 : keys.length); n++) {
     const [i, j] = keys[n].split('_').map(Number);
     const [tla, tlo] = utmToLl(i * 1000 + 500, j * 1000 + 500, zone);
@@ -418,9 +429,11 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     if (t.empty && COUNTRY !== 'de') t = await fetchAbroadTile(zone, i, j, log).catch(err => { log(`  survey abroad: ${err.message}`); return { empty: true }; });
     if (t.fresh && t.quick) { fresh++; log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)`, true); }
     else if (t.fresh) {
-      fresh++;
-      log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)${keys.length - n > 1 ? ` (about ${Math.ceil((keys.length - n - 1) * 3.4 / 60)} min left)` : ''}`, true);
-      if (n < keys.length - 1) await sleep(3100);          // the service allows about 20 tiles a minute
+      fresh++; if (!tFirst) tFirst = Date.now() - 3100;
+      // the time left from how fast the squares have come so far (at least the service's 3.1 s each)
+      const left = (keys.length - n - 1) * Math.max(3.1, (Date.now() - tFirst) / 1000 / fresh);
+      log(`  tile ${n + 1} of ${keys.length} (${Math.round((n + 1) / keys.length * 100)} %)${left > 1 ? ` (about ${left < 90 ? Math.round(left / 5) * 5 + ' s' : Math.round(left / 60) + ' min'} left)` : ''}`, true);
+      if (!t.paced && n < keys.length - 1) await sleep(3100);          // (the German survey paces itself: fetchTile)
     }
     if (!t.empty) { terrain.set(i, j, t); if (t.credit) t.credit.split('; ').forEach(c => credits.add(c)); }
     progress(n + 1, keys.length);
@@ -472,7 +485,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       const run = async () => {
         while (next < boxes.length && Date.now() < until - 3000) {
           const box = boxes[next++], left = until - Date.now();
-          try { for (const e of await overpass(mk(box), () => {}, Math.min(90000, left), until === Infinity ? 2 : 1)) got.set(e.type + e.id, e); } catch { failed++; }
+          try { for (const e of await overpass(mk(box), () => {}, Math.min(90000, left), until === Infinity ? 2 : 1, OVERPASS, mapWait ? 4000 : 0)) got.set(e.type + e.id, e); } catch { failed++; }
           log(`Map: ${what}, area ${++done} of ${boxes.length}…`);
         }
       };

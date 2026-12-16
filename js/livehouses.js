@@ -29,7 +29,8 @@ async function fetchBlock(zone, sqs) {
   const [la0, lo0] = utmToLl(i0 * SQ - 20, j0 * SQ - 20, zone), [la1, lo1] = utmToLl(i1 * SQ + 20, j1 * SQ + 20, zone);
   const [la2, lo2] = utmToLl(i0 * SQ - 20, j1 * SQ + 20, zone), [la3, lo3] = utmToLl(i1 * SQ + 20, j0 * SQ - 20, zone);
   const box = [Math.min(la0, la1, la2, la3), Math.min(lo0, lo1, lo2, lo3), Math.max(la0, la1, la2, la3), Math.max(lo0, lo1, lo2, lo3)].map(v => v.toFixed(6)).join(',');
-  const els = await overpass(`[out:json][timeout:40];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 45000, 2, SERVERS);
+  // a small, quick ask: a server that has not answered after 5 s gets company from the next one
+  const els = await overpass(`[out:json][timeout:40];(way["building"](${box});relation["building"](${box}););out geom;`, () => {}, 45000, 2, SERVERS, 5000);
   const frame = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E, -N]; };
   const per = new Map(sqs.map(q => [q[0] + ',' + q[1], []]));
   for (const e of els) {
@@ -53,7 +54,8 @@ async function fetchBlock(zone, sqs) {
   return per;
 }
 
-// the houses of these squares: from the browser where it has them, the rest from the map servers in blocks of up to 3 × 3.
+// the houses of these squares: from the browser where it has them, the rest from the map servers in blocks of up to 4 × 4
+// (2 km square: one quick ask), two blocks at a time, in the order given (nearest first).
 // onSquare(i, j, houses) as each square comes; a block the servers fail is left out (the caller asks again later)
 export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
   const missing = [];
@@ -64,17 +66,23 @@ export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
     if (signal?.aborted) return;
     if (h) onSquare(i, j, h); else missing.push([i, j]);
   }));
+  // the blocks are laid from the corner of what is missing (not the fixed grid): 7 × 7 squares are 4 asks, not 9
+  const order = new Map(sqs.map(([i, j], n) => [i + ',' + j, n]));
+  missing.sort((p, q) => order.get(p[0] + ',' + p[1]) - order.get(q[0] + ',' + q[1]));
+  const i0 = Math.min(...missing.map(q => q[0])), j0 = Math.min(...missing.map(q => q[1]));
   const blocks = new Map();
-  for (const [i, j] of missing) { const b = Math.floor(i / 3) + ',' + Math.floor(j / 3); if (!blocks.has(b)) blocks.set(b, []); blocks.get(b).push([i, j]); }
+  for (const [i, j] of missing) { const b = Math.floor((i - i0) / 4) + ',' + Math.floor((j - j0) / 4); if (!blocks.has(b)) blocks.set(b, []); blocks.get(b).push([i, j]); }
+  const queue = [...blocks.values()];
   let failed = 0;
-  for (const sqsIn of [...blocks.values()]) {
-    if (signal?.aborted) return failed;
+  const one = async sqsIn => {
     const p = fetchBlock(zone, sqsIn);
     for (const [i, j] of sqsIn) pending.set(sqKey(zone, i, j), p.then(per => per.get(i + ',' + j), () => null));   // (a failed block: the other asker tries again itself)
     try { const per = await p; if (!signal?.aborted) for (const [i, j] of sqsIn) onSquare(i, j, per.get(i + ',' + j)); }
     catch (err) { failed += sqsIn.length; console.warn('houses block', err.message); }
     finally { for (const [i, j] of sqsIn) pending.delete(sqKey(zone, i, j)); }
-  }
+  };
+  const run = async () => { while (queue.length && !signal?.aborted) await one(queue.shift()); };
+  await Promise.all([run(), run()]);
   return failed;
 }
 
@@ -83,9 +91,9 @@ export function squaresRound(E, N, r) {
   const out = [], [ci, cj] = squareOf(E, N), n = Math.ceil(r / SQ);
   for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) {
     const dx = Math.max(i * SQ - E, 0, E - (i + 1) * SQ), dy = Math.max(j * SQ - N, 0, N - (j + 1) * SQ);
-    if (Math.hypot(dx, dy) <= r) out.push([i, j]);
+    if (Math.hypot(dx, dy) <= r) out.push([i, j, Math.hypot(dx, dy)]);
   }
-  return out;
+  return out.sort((p, q) => p[2] - q[2]).map(([i, j]) => [i, j]);     // nearest first
 }
 
 // while riding: the squares along the road ahead, a few at a time, each one's houses into the picture as it comes

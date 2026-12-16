@@ -6,7 +6,8 @@ import { utmToLl } from './geo.js';
 
 onmessage = async e => {
   // start: asked by the start screen (js/prepare.js), which needs only the start: survey heights for the first 1.5 km and
-  // the map round them (the houses come in squares of their own); the rest of the route follows while riding
+  // the map round them (the houses come in squares of their own); heights only for the squares within 600 m of the road
+  // there (the wider band follows while riding), which halves the squares to fetch at 3 s each; the rest of the route follows while riding
   const { id, focus = 0, start = false } = e.data;
   try {
     const rec = await getCourse(id);
@@ -31,7 +32,7 @@ onmessage = async e => {
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
     }
     // a shipped course is built again along its own road, not routed afresh
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? (start ? 1500 : 3000) : 0, ...(start ? { mapNear: 1500, mapWait: 40000 } : {}) },
+    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? (start ? 1500 : 3000) : 0, ...(start ? { mapNear: 1500, mapWait: 25000, hurry: false, corridor: 600 } : {}) },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality });
   } catch (err) { postMessage({ error: err.message }); }

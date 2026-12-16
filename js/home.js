@@ -80,7 +80,7 @@ export async function run() {
     if (bar) {
       bar.hidden = ready;
       bar.querySelector('i').style.width = st.pct + '%';
-      bar.querySelector('span').textContent = st.line + (st.step && !st.failed ? ' · ' + st.step : '');
+      bar.querySelector('span').textContent = st.line + (st.step && !st.failed ? ' · ' + st.step : '') + (st.left && !st.failed ? ` (${st.left})` : '');
       const any = bar.querySelector('button'); any.hidden = !st.slow;
     }
   }
