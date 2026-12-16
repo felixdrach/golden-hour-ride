@@ -182,6 +182,17 @@ async function fetchTile(zone, i, j, log) {
 // Which country a point lies in, roughly: Germany has the 1 m survey (hoehendaten.de), Switzerland its own 2 m one
 // (swissALTI3D); everywhere else the open terrain tiles (Austria 10 m, the rest about 30 m) are the best there is.
 const inCH = (lat, lon) => lat > 45.8 && lat < 47.82 && lon > 5.95 && lon < 10.5;     // Switzerland's box (squares it doesn't cover come back empty)
+// a circle through points [E, N] (least squares, Kåsa): [x, y, radius, rms distance off it], or null
+export function fitCircle(u) {
+  const n = u.length, mx = u.reduce((a, p) => a + p[0], 0) / n, my = u.reduce((a, p) => a + p[1], 0) / n;
+  let suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+  for (const [E, N] of u) { const a = E - mx, b = N - my; suu += a * a; svv += b * b; suv += a * b; suuu += a * a * a; svvv += b * b * b; suvv += a * b * b; svuu += b * a * a; }
+  const det = suu * svv - suv * suv; if (Math.abs(det) < 1e-9) return null;
+  const c1 = (suuu + suvv) / 2, c2 = (svvv + svuu) / 2, uc = (c1 * svv - c2 * suv) / det, vc = (c2 * suu - c1 * suv) / det;
+  const r = Math.sqrt(uc * uc + vc * vc + (suu + svv) / n), x = mx + uc, y = my + vc;
+  const rms = Math.sqrt(u.reduce((a, [E, N]) => a + (Math.hypot(E - x, N - y) - r) ** 2, 0) / n);
+  return [x, y, r, rms];
+}
 export function countryOf(lat, lon, cc) { return cc || 'de'; }
 async function zoneFor(lat, lon, cc) {
   if (cc && cc !== 'de') return Math.floor((lon + 180) / 6) + 1;      // outside Germany: the UTM zone the point lies in      // the survey offices use UTM zone 33 in Brandenburg, Berlin, Mecklenburg-Vorpommern and Sachsen
@@ -330,7 +341,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 20;   // 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
+export const MAP_VERSION = 21;   // 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0 }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -665,19 +676,33 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const bridges = spans.map(([k, j]) => [line[k][0] - cE, -(line[k][1] - cN), line[j][0] - cE, -(line[j][1] - cN)].map(v => +v.toFixed(1)));
   const tunnels = tunnelSpans.map(([k, j]) => [Math.floor(k / 3), Math.ceil(j / 3)]);      // as points of the road (every 3rd line point)
 
-  const rounds = [];
-  // roundabouts near the route: their middle and radius, so the ride can draw the island and the rest of the ring
-  for (const e of ways) {
-    const t = e.tags || {};
-    if (t.junction !== 'roundabout' || !e.geometry || e.geometry.length < 4) continue;
-    const u = e.geometry.map(p => llToUtm(p.lat, p.lon, zone));
-    if (Math.hypot(u[0][0] - u[u.length - 1][0], u[0][1] - u[u.length - 1][1]) > 2) continue;      // only closed rings
-    const cx = u.reduce((a, p) => a + p[0], 0) / u.length, cy = u.reduce((a, p) => a + p[1], 0) / u.length;
-    const r = u.reduce((a, p) => a + Math.hypot(p[0] - cx, p[1] - cy), 0) / u.length;
-    if (r < 6 || r > 60) continue;
-    let dmin = 1e9; for (let k = 0; k < line.length; k += 2) dmin = Math.min(dmin, Math.hypot(line[k][0] - cx, line[k][1] - cy));
-    if (dmin > r + 15) continue;
-    rounds.push([+(cx - cE).toFixed(1), +(-(cy - cN)).toFixed(1), +r.toFixed(1), parseFloat(t.width) || (t.lanes === '2' ? 8 : 6.5)]);
+  const rounds = [], ringWays = new Set();
+  // roundabouts near the route: their middle and radius, so the ride can draw the island and the rest of the ring.
+  // A bigger roundabout is often mapped as several pieces (one between each pair of arms): pieces that share a node
+  // are put together, and a circle is fitted through all their points. A ring cut off at the edge of the map counts
+  // when its pieces go at least three quarters of the way round.
+  {
+    const RW = ways.filter(e => /^(roundabout|circular)$/.test((e.tags || {}).junction || '') && e.geometry && e.geometry.length >= 2 && DRIVE.has((e.tags || {}).highway));
+    const up = RW.map((_, k) => k), find = k => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; }, at = new Map();
+    RW.forEach((e, k) => { for (const p of e.geometry) { const key = p.lat.toFixed(7) + ',' + p.lon.toFixed(7); if (at.has(key)) up[find(k)] = find(at.get(key)); else at.set(key, k); } });
+    const groups = new Map(); RW.forEach((e, k) => { const g = find(k); (groups.get(g) || groups.set(g, []).get(g)).push(e); });
+    for (const g of groups.values()) {
+      const seen = new Set(), u = [];
+      for (const e of g) for (const p of e.geometry) { const key = p.lat.toFixed(7) + ',' + p.lon.toFixed(7); if (!seen.has(key)) { seen.add(key); u.push(llToUtm(p.lat, p.lon, zone)); } }
+      if (u.length < 4) continue;
+      const fit = fitCircle(u); if (!fit) continue;
+      const [cx, cy, r, rms] = fit;
+      if (r < 6 || r > 60 || rms > Math.max(1.5, r * 0.15)) continue;
+      // how far round the pieces go: the angles of the points (and between them, along each piece), in 10° steps
+      const cover = new Set();
+      for (const e of g) { const q = e.geometry.map(p => llToUtm(p.lat, p.lon, zone)); for (let k = 0; k + 1 < q.length; k++) for (let t = 0; t <= 1; t += 0.1) { const a = Math.atan2(q[k][1] + (q[k + 1][1] - q[k][1]) * t - cy, q[k][0] + (q[k + 1][0] - q[k][0]) * t - cx); cover.add(Math.floor((a + Math.PI) / (Math.PI / 18)) % 36); } }
+      if (cover.size < 27) continue;
+      let dmin = 1e9; for (let k = 0; k < line.length; k += 2) dmin = Math.min(dmin, Math.hypot(line[k][0] - cx, line[k][1] - cy));
+      if (dmin > r + 15) continue;
+      const t = g[0].tags || {}, wt = Math.max(...g.map(e => parseFloat((e.tags || {}).width) || 0)), ln = Math.max(...g.map(e => parseInt((e.tags || {}).lanes) || 1));
+      rounds.push([+(cx - cE).toFixed(1), +(-(cy - cN)).toFixed(1), +r.toFixed(1), wt >= 4 && wt <= 14 ? wt : (ln >= 2 || t.highway === 'primary' || t.highway === 'trunk' ? 8 : 6.5)]);
+      for (const e of g) ringWays.add(e);
+    }
   }
   // side roads at junctions
   const BIN = 40, bins = new Map();
@@ -696,7 +721,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const side = [];
   // A street in OpenStreetMap is cut into pieces at every junction, so a side road would stop after its first piece
   // (often 20 to 40 m). Each arm is followed on into the next piece that carries straight on, up to 450 m.
-  const okWay = e => { const t = e.tags || {}, hw = (t.highway || '').replace(/_link$/, ''); return WIDTH[hw] && e.geometry && e.geometry.length > 1 && !(t.bridge && t.bridge !== 'no') && !(t.tunnel && t.tunnel !== 'no') && !(t.layer && t.layer !== '0'); };
+  const okWay = e => { const t = e.tags || {}, hw = (t.highway || '').replace(/_link$/, ''); return WIDTH[hw] && e.geometry && e.geometry.length > 1 && !(t.bridge && t.bridge !== 'no') && !(t.tunnel && t.tunnel !== 'no') && !(t.layer && t.layer !== '0') && !ringWays.has(e); };
   const nodeKey = p => p.lat.toFixed(7) + ',' + p.lon.toFixed(7);
   const dense = new Map(), densify = e => {
     let pts = dense.get(e); if (pts) return pts;
@@ -707,6 +732,18 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     }
     dense.set(e, pts); return pts;
   };
+  // the roundabouts' rings count as part of the route: the other arms of a roundabout start at its ring. The ring's
+  // height: the route's where it runs round it, else the ground's
+  const RG = rounds.map(([x, z, r, w]) => {
+    const cx = x + cE, cy = cN - z; let s = 0, n = 0;
+    for (let k = 0; k < line.length; k++) if (Math.hypot(line[k][0] - cx, line[k][1] - cy) < r + w / 2) { s += H[k]; n++; }
+    return { cx, cy, r, w, h: n ? s / n : (terrain.at(cx, cy) ?? H[0]) };
+  });
+  const mainNear = (E, N) => {
+    const b = routeNear(E, N); let best = [b[0], b[1], -1];
+    RG.forEach((g, q) => { const v = Math.max(0, Math.abs(Math.hypot(E - g.cx, N - g.cy) - g.r) - g.w / 2) + 2; if (v < best[0]) best = [v, b[1], q]; });
+    return best;
+  };
   const ends = new Map();
   for (const e of ways) if (okWay(e)) for (const [nd, first] of [[e.geometry[0], true], [e.geometry[e.geometry.length - 1], false]]) {
     const k = nodeKey(nd); (ends.get(k) || ends.set(k, []).get(k)).push([e, first]);
@@ -715,11 +752,11 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     if (!okWay(e)) continue;
     const t = e.tags || {}, hw = (t.highway || '').replace(/_link$/, '');
     const pts = densify(e);
-    const d = pts.map(p => routeNear(p[0], p[1]));
+    const d = pts.map(p => mainNear(p[0], p[1]));
     if (Math.min(...d.map(x => x[0])) > 3.5) continue;
     const paved = PAVED.has(t.surface || (hw === 'track' ? 'gravel' : 'asphalt'));
     for (let m = 0; m < pts.length; m++) {
-      if (d[m][0] > 3.5 || nearBridge[d[m][1]] || !((m > 0 && d[m - 1][0] > 3.5) || (m + 1 < pts.length && d[m + 1][0] > 3.5))) continue;
+      if (d[m][0] > 3.5 || (d[m][1] >= 0 && nearBridge[d[m][1]]) || !((m > 0 && d[m - 1][0] > 3.5) || (m + 1 < pts.length && d[m + 1][0] > 3.5))) continue;
       for (const step of [-1, 1]) {
         if (m + step < 0 || m + step >= pts.length || d[m + step][0] <= 3.5) continue;
         let seq = step > 0 ? pts : pts.slice().reverse(), i = (step > 0 ? m : pts.length - 1 - m) + 1;
@@ -739,12 +776,12 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
             if (!best) break;
             used.add(best[0]); seq = best[1]; endK = best[2]; i = 1; continue;
           }
-          const p = seq[i], dn = routeNear(p[0], p[1])[0];
+          const p = seq[i], dn = mainNear(p[0], p[1])[0];
           if (dn <= 3.5) break;                          // back at the route
           arm.push(p); lastD = dn; run += 3; i++;
         }
         if (lastD < 12 || arm.length < 4) continue;
-        const hj = H[d[m][1]];
+        const hj = d[m][2] >= 0 ? RG[d[m][2]].h : H[d[m][1]];
         let ys = arm.map((p, n) => { const h = terrain.at(p[0], p[1]); let f = Math.min(1, n * 3 / 25); f = f * f * (3 - 2 * f); return hj * (1 - f) + (h === null ? hj : h) * f; });
         ys = ys.map((y, n) => { if (n <= 2) return y; const w = ys.slice(Math.max(0, n - 2), n + 3); return w.reduce((s, v) => s + v, 0) / w.length; });
         const flat = [];

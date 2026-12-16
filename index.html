@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 138 · 16.12. 11:31';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 139 · 16.12. 11:54';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -505,7 +505,7 @@ if (COURSE !== 'valley') {
   real.rmeta = dec(real.osm.rmeta);                 // per 15 m of road: 1 no markings, 2 pavement left, 4 pavement right, 8 built up
   real.lamps = real.osm.lamps || []; real.signs = real.osm.signs || [];
   // car parks and roundabout rings are hard ground: no grass, no trees on them (2 m cells)
-  real.pavedSet = new Set();
+  real.pavedSet = new Set(); real.ringSet = new Set();      // ringSet: the roundabouts' cells (drawn as rings, not squares)
   const pk = (x, z) => (Math.floor(x / 2) + 32768) * 65536 + Math.floor(z / 2) + 32768;
   // squares and paved forecourts (paving stones), and ground kept clear without paving (track beds, streams, tunnels)
   real.sqSet = new Set(); real.clearSet = new Set();
@@ -534,7 +534,7 @@ if (COURSE !== 'valley') {
     }
   }
   for (const [cx, cz, r, w] of real.osm.rounds || []) for (let z = cz - r - w; z < cz + r + w; z += 2) for (let x = cx - r - w; x < cx + r + w; x += 2) {
-    const d = Math.hypot(x - cx, z - cz); if (d > r - w / 2 - 0.5 && d < r + w / 2 + 0.5) real.pavedSet.add(pk(x, z));
+    const d = Math.hypot(x - cx, z - cz); if (d > r - w / 2 - 0.5 && d < r + w / 2 + 0.5) { real.pavedSet.add(pk(x, z)); real.ringSet.add(pk(x, z)); }
   }
   real.alpine = ['at', 'ch', 'li', 'it', 'fr', 'si'].includes(real.country);       // the Alps: chalets, conifers, rock and snow up high
   real.rturn = dec(real.osm.rturn);
@@ -577,9 +577,52 @@ function demH(x, z) {                 // the real ground under a point
 const st0 = {};        // build counts, for checking
 
 /* ---------- the road line ---------- */
-const ctrl = [];
-if (real) for (const p of real.road) ctrl.push(new V3(p[0], p[1], p[2]));
-else for (let i = 0; i < 22; i++) {
+const ctrl = [], ctrlIdx = [];          // ctrlIdx: each control point's place in the course's road (fractional where one was added)
+if (real) {
+  // The course's road has a point every 15 m: too few for the way round a roundabout, which the curve through them
+  // turns into a sweep across its island. Where the road runs round a mapped roundabout, the way round is put in
+  // along the ring itself (a point every 3 m), from where the road meets the ring to where it leaves it.
+  const rd = real.road, rr = (real.osm && real.osm.rounds) || [], add = new Map();
+  for (const [cx, cz, r, w] of rr) {
+    const out = r + w / 2, inn = k => Math.hypot(rd[k][0] - cx, rd[k][2] - cz) < out;
+    for (let a = 1; a < rd.length - 1; a++) {
+      if (!inn(a) || inn(a - 1)) continue;
+      let b = a; while (b + 1 < rd.length && inn(b + 1)) b++;
+      if (b + 1 >= rd.length || b - a > 12) { a = b; continue; }
+      const onRing = []; for (let k = a; k <= b; k++) onRing.push(Math.abs(Math.hypot(rd[k][0] - cx, rd[k][2] - cz) - r) < w / 2 + 1.5);
+      // where a step of the road crosses the ring's middle line (or, failing that, the point nearest it)
+      const cross = (k0, k1) => {
+        const p = rd[k0], q = rd[k1], dx = q[0] - p[0], dz = q[2] - p[2], fx = p[0] - cx, fz = p[2] - cz;
+        const A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), C = fx * fx + fz * fz - r * r, D = B * B - 4 * A * C;
+        if (A < 1e-6 || D < 0) return null;
+        const ts = [(-B - Math.sqrt(D)) / (2 * A), (-B + Math.sqrt(D)) / (2 * A)].filter(t => t >= 0 && t <= 1);
+        return ts.length ? (k1 > k0 ? Math.min(...ts) : Math.max(...ts)) : null;
+      };
+      const tin = cross(a - 1, a), tout = cross(b, b + 1);
+      const fin = tin === null ? a : a - 1 + tin, fout = tout === null ? b : b + tout;
+      const pt = f => { const k = Math.floor(f), t = f - k, p = rd[k], q = rd[Math.min(rd.length - 1, k + 1)]; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; };
+      const ang = q => Math.atan2(q[2] - cz, q[0] - cx), wrap = v => Math.atan2(Math.sin(v), Math.cos(v));
+      // the way round: through the road's own points on the ring, so its turning direction (and the drive side) is theirs
+      const angs = [ang(pt(fin))]; for (let k = Math.ceil(fin + 1e-6); k <= Math.floor(fout - 1e-6); k++) angs.push(ang(rd[k])); angs.push(ang(pt(fout)));
+      let span = 0, mono = true, sg = 0;
+      for (let k = 1; k < angs.length; k++) { const dlt = wrap(angs[k] - angs[k - 1]); span += dlt; if (Math.abs(dlt) > 0.05) { if (sg && Math.sign(dlt) !== sg) mono = false; sg = sg || Math.sign(dlt); } }
+      if (!mono || Math.abs(span) < 0.35 || Math.abs(span) > 1.9 * Math.PI || !onRing.every(Boolean)) { a = b; continue; }
+      const n = Math.max(2, Math.ceil(Math.abs(span) * r / 3)), pts = [];
+      for (let j = 0; j <= n; j++) {
+        const f = fin + (fout - fin) * j / n, an = angs[0] + span * j / n;
+        pts.push([f, cx + Math.cos(an) * r, pt(f)[1], cz + Math.sin(an) * r]);
+      }
+      for (let k = a; k <= b; k++) add.set(k, null);                // the road's own points on the ring give way to these
+      add.set(a - 0.5, pts);
+      a = b;
+    }
+  }
+  for (let k = 0; k < rd.length; k++) {
+    const extra = add.get(k - 0.5); if (extra) for (const [f, x, y, z] of extra) { ctrl.push(new V3(x, y, z)); ctrlIdx.push(f); }
+    if (add.has(k)) continue;
+    ctrl.push(new V3(rd[k][0], rd[k][1], rd[k][2])); ctrlIdx.push(k);
+  }
+} else for (let i = 0; i < 22; i++) {
   const a = i / 22 * Math.PI * 2;
   const r = 430 + 110 * Math.sin(a * 3 + 0.6) + 60 * Math.sin(a * 5 + 2.1);
   ctrl.push(new V3(Math.cos(a) * r, 40 + 16 * Math.sin(a * 2 + 1) + 4 * Math.sin(a * 5), Math.sin(a) * r));
@@ -596,8 +639,10 @@ const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
 // New heights for the road while riding (the live upgrade): the line stays where it is (its points, its length, so the
 // rider's place on it does not move); each point is raised or lowered by the change at the course's points round it.
 function liftRoad(oldRoad, newRoad) {
-  const n = ctrl.length, d = newRoad.map((p, k) => p[1] - oldRoad[k][1]);
-  if (!d.some(v => Math.abs(v) > 1e-4)) return false;
+  const n = ctrl.length, dr = newRoad.map((p, k) => p[1] - oldRoad[k][1]);
+  if (!dr.some(v => Math.abs(v) > 1e-4)) return false;
+  const atIdx = (arr, f) => { const k = Math.floor(f), t = f - k; return arr[k] * (1 - t) + arr[Math.min(arr.length - 1, k + 1)] * t; };
+  const nys = newRoad.map(p => p[1]), d = ctrlIdx.map(f => atIdx(dr, f)), ny = ctrlIdx.map(f => atIdx(nys, f));
   const at_ = k => LOOPED ? d[((k % n) + n) % n] : d[Math.max(0, Math.min(n - 1, k))];
   for (let i = 0; i < N; i++) {
     const t = curve.getUtoTmapping(i / N), p = (LOOPED ? n : n - 1) * t, k = Math.floor(p), f = p - k;
@@ -605,7 +650,7 @@ function liftRoad(oldRoad, newRoad) {
     P[i].y += b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
   }
   for (let i = 0; i < N; i++) (LOOPED ? T[i].subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]) : T[i].subVectors(P[Math.min(N - 1, i + 1)], P[Math.max(0, i - 1)])).normalize();
-  for (let k = 0; k < n; k++) ctrl[k].y = newRoad[k][1];
+  for (let k = 0; k < n; k++) ctrl[k].y = ny[k];
   return true;
 }
 
@@ -684,10 +729,44 @@ function nearWater(x, z) {               // how far from the water's edge (negat
 }
 let SIDE = real && real.osm.side || [];
 const sideHash = new Map(), SCELL = 20, skey = (cx, cz) => cx * 8192 + cz;
+// Roundabouts: each ring lies in a plane through the route's own points on it (a roundabout is built level, or on one
+// even slope). out: the outer edge of the ring; ri: the island's radius, kept clear of the lane the route takes.
+let RINGS = [], inRing = null;          // inRing: the route's points on a roundabout (no lines painted, no pavements)
+function fillRings() {
+  RINGS = []; inRing = new Uint8Array(N);
+  for (const [cx, cz, r, w] of real && real.osm.rounds || []) {
+    const out = r + w / 2; let dr = 1e9, bi = 0, n = 0, mx = 0, mz = 0, my = 0;
+    for (let i = 0; i < N; i++) { const d = Math.hypot(P[i].x - cx, P[i].z - cz); if (d < dr) { dr = d; bi = i; } if (d < out + 2) { n++; mx += P[i].x; mz += P[i].z; my += P[i].y; } }
+    let a = P[bi].y, gx = 0, gz = 0;
+    if (n >= 3) {
+      mx /= n; mz /= n; my /= n;
+      // the slopes, held back toward level (a few points on one side of the ring say little about its slope across)
+      let sxx = n * 25, szz = n * 25, sxz = 0, sxy = 0, szy = 0;
+      for (let i = 0; i < N; i++) { const dx = P[i].x - mx, dz = P[i].z - mz; if (Math.hypot(P[i].x - cx, P[i].z - cz) >= out + 2) continue; const dy = P[i].y - my; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; sxy += dx * dy; szy += dz * dy; }
+      const det = sxx * szz - sxz * sxz; gx = (sxy * szz - szy * sxz) / det; gz = (szy * sxx - sxy * sxz) / det;
+      const gl = Math.hypot(gx, gz); if (gl > 0.08) { gx *= 0.08 / gl; gz *= 0.08 / gl; }
+      a = my + gx * (cx - mx) + gz * (cz - mz);
+    }
+    const g = { cx, cz, r, w, out, ri: Math.min(r - w / 2, dr - 4.2), y: (x, z) => a + gx * (x - cx) + gz * (z - cz) };
+    for (let i = 0; i < N; i++) if (Math.hypot(P[i].x - cx, P[i].z - cz) < out) inRing[i] = 1;
+    RINGS.push(g);
+    // the ring counts as a side road for the ground and for what may not stand on it (trees, lamps, houses)
+    const steps = Math.max(12, Math.ceil(2 * Math.PI * r / 2.5));
+    for (let k = 0; k < steps; k++) {
+      const an = k / steps * Math.PI * 2, x = cx + Math.cos(an) * r, z = cz + Math.sin(an) * r, key = skey(Math.floor(x / SCELL), Math.floor(z / SCELL));
+      (sideHash.get(key) || sideHash.set(key, []).get(key)).push([x, g.y(x, z), z, w / 2]);
+    }
+  }
+}
+const ringAt = (x, z, reach = 12) => {   // the nearest roundabout: how far outside its outer edge (negative: on it or its island)
+  let best = null;
+  for (const g of RINGS) { const d = Math.hypot(x - g.cx, z - g.cz) - g.out; if (d < reach && (!best || d < best.d)) best = { g, d }; }
+  return best;
+};
 const fillSide = () => { for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
   const key = skey(Math.floor(f[k] / SCELL), Math.floor(f[k + 2] / SCELL));
   (sideHash.get(key) || sideHash.set(key, []).get(key)).push([f[k], f[k + 1], f[k + 2], w / 2]);
-} };
+} fillRings(); };
 fillSide();
 const sideAt = { d: 0, y: 0 };
 function nearSide(x, z) {             // how far from the edge of a side road (negative: on it), and its height there
@@ -767,6 +846,8 @@ function terrainH(x, z) {
     // asphalt (the side road's own bank takes up the difference)
     if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.15);   // gently: the ground grid is 10 m, and a steep rise would tip over the road's edge
   }
+  const rg = RINGS.length ? ringAt(x, z) : null;          // a roundabout, its ring and island: level with the ring
+  if (rg) { const k = smooth(0.5, 10, rg.d), y = rg.g.y(x, z) - 0.3; h = y * (1 - k) + h * k; }
   // a stream lies in its bed, a little below the meadow (not where the road crosses it)
   const wt = nearWater(x, z);
   if (wt && wt[0] < 5) h -= (wt[1] >= 3 ? 1.8 : 1.0) * smooth(5, -0.5, wt[0]) * (n ? smooth(6, 13, n.d) : 1);
@@ -1026,7 +1107,7 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
   g.computeVertexNormals();
   return g;
 }
-const meta = i => { if (!RM) return 0; const r = Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1)))), m = RM[r]; return m & 8 && (!HOUSES_NEAR || HOUSES_NEAR[r]) ? m : m & ~6; };
+const meta = i => { if (!RM) return 0; const r = Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1)))), m0 = RM[r], m = inRing && inRing[i] ? (m0 | 1) & ~6 : m0; return m & 8 && (!HOUSES_NEAR || HOUSES_NEAR[r]) ? m : m & ~6; };   // round a roundabout: no lines, no pavements
 function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
@@ -1142,6 +1223,8 @@ if (BK) {
     h = h + (coarse - h) * smooth(26, 33, d);                            // and out into the coarse ground
     const sv = nearSide(x, z);
     if (sv && sv.d < 9) h = (sv.y - 0.35) + (h - (sv.y - 0.35)) * smooth(0.5, 9, sv.d);   // side roads keep their level
+    const rg = RINGS.length ? ringAt(x, z) : null;        // and so do roundabouts
+    if (rg) { const y = rg.g.y(x, z) - 0.3; h = y + (h - y) * smooth(0.5, 10, rg.d); }
     return h;
   };
   const stripMat = once('stripMat', () => { const m = terrainMat.clone(); m.onBeforeCompile = terrainMat.onBeforeCompile;
@@ -1184,6 +1267,15 @@ for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
   if (nr.d > 9) break;
   const i = nr.i, right = nr.side > 0 ? 1 : 0, reach = Math.ceil((w / 2 + 2) / (LEN / N));
   for (let d = -reach; d <= reach; d++) mouth[((i + d) % N + N) % N * 2 + right] = 1;
+}
+// and where the route runs round a roundabout, on the side of its island and where the ring goes on beside it
+// (and just outside it, where the corners between the route and the ring are rounded off)
+for (const g of RINGS) for (let i = 0; i < N; i++) {
+  const dc = Math.hypot(P[i].x - g.cx, P[i].z - g.cz); if (dc > g.out + 6) continue;
+  for (const [sg, right] of [[-1, 0], [1, 1]]) {
+    const o = halfW(i) + 1.5, x = P[i].x + R[i].x * o * sg, z = P[i].z + R[i].z * o * sg;
+    if (Math.hypot(x - g.cx, z - g.cz) < g.out + 0.3 || dc > g.out) mouth[i * 2 + right] = 1;
+  }
 }
 const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
 {
@@ -1355,7 +1447,7 @@ if (real && COURSE_INFO.drive !== 'left') {
   let i = 0;
   while (i < N - 8) {
     const k = turn(i);
-    if (Math.abs(k) < 1 / 90 || meta(i) & 8 || onBridge[i]) { i++; continue; }
+    if (Math.abs(k) < 1 / 90 || meta(i) & 8 || onBridge[i] || ringAt(P[i].x, P[i].z, 25)) { i++; continue; }   // (round a roundabout: its own boards, below)
     let j = i; while (j < N - 8 && Math.abs(turn(j)) > 1 / 130 && Math.sign(turn(j)) === Math.sign(k)) j++;
     const dir = Math.sign(k), outSide = -dir, step = Math.max(6, Math.round(12 / (LEN / N)));
     let n = 0;
@@ -1367,6 +1459,23 @@ if (real && COURSE_INFO.drive !== 'left') {
       posts.push(m4.compose(ps.set(x, y + 0.5, z), q, sc.set(0.07, 1.05, 0.07)).clone());
     }
     i = j + 10;
+  }
+  // on a roundabout's island, facing each way in: three boards side by side pointing the way round (Zeichen 625)
+  const rdir = COURSE_INFO.drive === 'left' ? -1 : 1;
+  for (const g of RINGS) {
+    if (g.ri < 2.5) continue;
+    for (let i = 1; i < N; i++) {
+      const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
+      if (!(d0 > g.out + 0.5 && d1 <= g.out + 0.5)) continue;          // the route comes in here
+      const ax = P[i].x - g.cx, az = P[i].z - g.cz, al = Math.hypot(ax, az) || 1, ux = ax / al, uz = az / al;
+      const ex = g.cx + ux * (g.ri - 0.7), ez = g.cz + uz * (g.ri - 0.7), y = g.y(ex, ez) + 0.15;
+      q.setFromAxisAngle(up, Math.atan2(ux, uz));                      // facing out, toward the rider coming in
+      for (const o of [-0.66, 0, 0.66]) {
+        const x = ex + uz * o, z = ez - ux * o;
+        boards[rdir].push(m4.compose(ps.set(x, y + 0.75, z), q, sc.set(0.62, 0.62, 1)).clone());
+      }
+      posts.push(m4.compose(ps.set(ex + uz * 0.66, y + 0.25, ez - ux * 0.66), q, sc.set(0.07, 0.6, 0.07)).clone(), m4.compose(ps.set(ex - uz * 0.66, y + 0.25, ez + ux * 0.66), q, sc.set(0.07, 0.6, 0.07)).clone());
+    }
   }
   const plane = new THREE.PlaneGeometry(1, 1), bx = new THREE.BoxGeometry(1, 1, 1);
   for (const dir of [-1, 1]) if (boards[dir].length) {
@@ -1530,14 +1639,85 @@ if (real) for (const [x, z, kind] of real.signs || []) {
 yield;
 /* ---------- side roads: the first stretch of each road that meets the route ---------- */
 const cornerWalks = [];
-if (SIDE.length) {
+// A side road's height at a point: its surveyed height (fy, from the course), never below the ground; near the route
+// it comes up to the route's height, and where the two overlap it is tucked under the route's asphalt; at a roundabout
+// it meets the ring's level the same way.
+function sideY(px, pz, fy) {
+  const g = meshH(px, pz) + 0.1, nr = nearRoad(px, pz);
+  let y = Math.max(g, fy + 0.04);
+  if (nr && !onBridge[nr.i]) {
+    const t = smooth(4.5, 11, nr.d);
+    y = Math.max(g, (nr.y - 0.07) * (1 - t) + y * t);
+    if (nr.d < 4.2) y = Math.min(y, nr.y - 0.07);
+  }
+  const rg = RINGS.length ? ringAt(px, pz, 8) : null;
+  if (rg) { const ry = rg.g.y(px, pz) - 0.05, t = smooth(0, 7, rg.d); y = rg.d < 0 ? ry : ry * (1 - t) + y * t; }
+  return y;
+}
+let fillets = () => {};
+if (SIDE.length || RINGS.length) {
   const gravelMap = once('gravelMap', () => imgTex(imgGravel, true));
   const bufs = [[], []].map(() => ({ pos: [], uv: [], idx: [] })), bank = { pos: [], uv: [], idx: [] };   // bank: the earth under a way that rides above the ground
+  // Where a side road meets the route (or a roundabout's ring), its two corners are rounded off: asphalt (or gravel)
+  // filling the corner between the two road edges up to a curve that meets both. The curve's size goes by the roads:
+  // 4 m in town, 5 to 7 m out of town, 8 m at a roundabout, 3 m for a track. Not where the route has a pavement on that
+  // side (the kerb turns the corner there), on bridges, or where the side road runs nearly alongside the route.
+  fillets = (w, kind, f, atRing) => {
+    let m = 0, nr0 = null;
+    const n = f.length / 3;
+    if (atRing) m = 0;
+    else {
+      while (m < n - 1) { const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || nr.d > halfW(nr.i) + 0.3) break; m++; }
+      const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || onBridge[nr.i]) return;
+      nr0 = { i: nr.i, side: nr.side, d: nr.d };
+      if (nr0.d > halfW(nr0.i) + 2.5) return;                      // starts well away from the route: nothing to round off
+      if (meta(nr0.i) & (nr0.side > 0 ? 4 : 2)) return;
+    }
+    const q = Math.min(n - 1, m + (atRing && atRing.route ? 12 : 3)); if (q <= m) return;
+    const jx = f[m * 3], jz = f[m * 3 + 2];
+    let ux = f[q * 3] - jx, uz = f[q * 3 + 2] - jz; const ul = Math.hypot(ux, uz); if (ul < 1) return; ux /= ul; uz /= ul;
+    // the main road's edge near the junction: a point on it, and its direction
+    let ex, ez, tx, tz, rc;
+    if (atRing) {
+      const g = atRing.g, ax = jx - g.cx, az = jz - g.cz, al = Math.hypot(ax, az) || 1;
+      ex = g.cx + ax / al * g.out; ez = g.cz + az / al * g.out; tx = -az / al; tz = ax / al; rc = kind ? 3 : atRing.route ? 5 : 8;
+    } else {
+      const i = nr0.i, sg = Math.sign(nr0.side) || 1, tl = Math.hypot(T[i].x, T[i].z) || 1;
+      ex = P[i].x + R[i].x * halfW(i) * sg; ez = P[i].z + R[i].z * halfW(i) * sg; tx = T[i].x / tl; tz = T[i].z / tl;
+      rc = kind ? 3 : meta(i) & 8 ? 4 : w >= 5 ? 7 : 5;
+    }
+    const px = uz, pz = -ux, hw = w / 2;                                // across the side road
+    for (const sg of [-1, 1]) {
+      // the side road's edge on this side meets the main road's edge at C
+      const qx = jx + px * hw * sg, qz = jz + pz * hw * sg;
+      const det = -ux * tz + tx * uz; if (Math.abs(det) < 0.26) continue;
+      const bx = ex - qx, bz = ez - qz, a = (-bx * tz + tx * bz) / det;
+      if (Math.abs(a) > 10) continue;
+      const cxp = qx + ux * a, czp = qz + uz * a;
+      let dx = tx, dz = tz; if (dx * px * sg + dz * pz * sg < 0) { dx = -dx; dz = -dz; }    // along the main edge, away from the side road
+      const cosA = Math.max(-0.95, Math.min(0.95, dx * ux + dz * uz)), half = Math.acos(cosA) / 2;
+      const L = Math.min(atRing && atRing.route ? 6 : 12, rc / Math.tan(half));
+      if (!(L > 0.3)) continue;
+      let A = [cxp + dx * L, czp + dz * L]; const B = [cxp + ux * L, czp + uz * L];
+      if (atRing) {                                                     // round a ring: A on the ring's edge, not on its tangent
+        const g = atRing.g, a0 = Math.atan2(czp - g.cz, cxp - g.cx), turn = Math.sign((cxp - g.cx) * dz - (czp - g.cz) * dx) || 1, an = a0 + turn * L / g.out;
+        A = [g.cx + Math.cos(an) * g.out, g.cz + Math.sin(an) * g.out];
+      }
+      const fy = f[Math.min(n - 1, m + 1) * 3 + 1], b = bufs[kind], base = b.pos.length / 3;
+      // a fan from the corner C out to the curve from A to B (a quadratic curve with C as its control point)
+      const pts = [[cxp, czp]];
+      for (let k = 0; k <= 8; k++) { const t = k / 8, u = 1 - t; pts.push([u * u * A[0] + 2 * u * t * cxp + t * t * B[0], u * u * A[1] + 2 * u * t * czp + t * t * B[1]]); }
+      for (const [x, z] of pts) { b.pos.push(x, sideY(x, z, fy) - 0.01, z); b.uv.push(...(kind ? [x / 3, z / 3] : [x / 6, z / 12])); }
+      const e1 = [pts[1][0] - cxp, pts[1][1] - czp], e2 = [pts[8][0] - cxp, pts[8][1] - czp], up = e1[1] * e2[0] - e1[0] * e2[1] > 0;   // facing up
+      for (let k = 1; k < pts.length - 1; k++) up ? b.idx.push(base, base + k, base + k + 1) : b.idx.push(base, base + k + 1, base + k);
+    }
+  };
   for (const [w, kind, f0] of SIDE) {
     // The stretch starts where the side road leaves the route's centre line by 3.5 m; where it meets at a slant that
     // leaves a wedge of open ground beside the asphalt. So it is carried on back to the centre line, under the route.
     let f = f0;
-    if (f0.length >= 6) {
+    const atRing = RINGS.length && f0.length >= 3 ? ringAt(f0[0], f0[2], 1.5) : null;      // an arm of a roundabout: it starts at the ring
+    if (f0.length >= 6 && !atRing) {
       let tx = f0[0] - f0[3], tz = f0[2] - f0[5]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       let ex = f0[0], ez = f0[2], d0 = nearRoad(ex, ez)?.d ?? 0;
       for (let k = 0; k < 24; k++) { const nr = nearRoad(ex + tx * 0.5, ez + tz * 0.5); if (!nr || nr.d >= d0 || d0 < 0.3) break; ex += tx * 0.5; ez += tz * 0.5; d0 = nr.d; }
@@ -1565,6 +1745,8 @@ if (SIDE.length) {
         }
       }
     }
+    // the corners rounded off where it meets the route or a roundabout (not where a kerb and pavement turn the corner)
+    if (f.length >= 12) fillets(w, kind, f, atRing);
     const b = bufs[kind], n = f.length / 3, base = b.pos.length / 3;
     let run = 0;
     for (let i = 0; i < n; i++) {
@@ -1576,13 +1758,7 @@ if (SIDE.length) {
       // (a hand's breadth above it, at its edges and down the middle) instead of the other way round. Near the route
       // it comes up to the route's height, and where the two overlap it is tucked under the route's asphalt.
       for (const o of [1, 0, -1]) {
-        const px = x + tz * hw * o, pz = z - tx * hw * o, g = meshH(px, pz) + 0.1, nr = nearRoad(px, pz);
-        let y = g;
-        if (nr && !onBridge[nr.i]) {
-          const t = smooth(4.5, 11, nr.d);
-          y = Math.max(g, (nr.y - 0.07) * (1 - t) + g * t);
-          if (nr.d < 4.2) y = Math.min(y, nr.y - 0.07);
-        }
+        const px = x + tz * hw * o, pz = z - tx * hw * o, y = sideY(px, pz, f[i * 3 + 1]);
         b.pos.push(px, y, pz);
         if (o) { const bx = px + tz * o * 1.4, bz = pz - tx * o * 1.4; bank.pos.push(px, y - 0.02, pz, bx, meshH(bx, bz) - 0.15, bz); bank.uv.push(run / 3, 0, run / 3, 0.5); }   // a grassy slope down to the ground beside it
       }
@@ -1590,6 +1766,14 @@ if (SIDE.length) {
       if (i) { const p0 = base + 3 * i - 3, p1 = base + 3 * i; b.idx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1, p0 + 1, p0 + 2, p1 + 1, p0 + 2, p1 + 2, p1 + 1); }
       if (i) for (const e of [0, 2]) { const q1 = bank.pos.length / 3 - 4 + e, q0 = q1 - 4; bank.idx.push(q0, q0 + 1, q1, q0 + 1, q1 + 1, q1); }
     }
+  }
+  // where the route itself goes into and out of a roundabout, the corners between its edges and the ring rounded off too
+  for (const g of RINGS) for (let i = 1; i < N; i++) {
+    const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
+    const inn = d0 > g.out && d1 <= g.out, outw = d0 <= g.out && d1 > g.out;
+    if (!inn && !outw) continue;
+    const f = []; for (let n = 0; n < 14; n++) { const k = inn ? i - n : i - 1 + n; if (k < 0 || k >= N || onBridge[k]) break; f.push(P[k].x, P[k].y, P[k].z); }
+    if (f.length >= 39) fillets(2 * halfW(i), 0, f, { g, d: 0, route: true });
   }
   const mats = [new THREE.MeshStandardMaterial({ map: asphaltPlain, roughnessMap: road.material.roughnessMap, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45) }),
                 new THREE.MeshStandardMaterial({ map: gravelMap, roughness: 1 })];
@@ -1610,6 +1794,13 @@ if (SIDE.length) {
 }
 
 yield;
+// where the route comes into a roundabout: the broken give-way line across its lane
+for (const g of RINGS) for (let i = 1; i < N; i++) {
+  const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
+  if (!(d0 > g.out + 0.3 && d1 <= g.out + 0.3) || onBridge[i]) continue;
+  const k = Math.max(0, i - 1), t = T[k], tl = Math.hypot(t.x, t.z) || 1, ux = t.x / tl, uz = t.z / tl, sg = COURSE_INFO.drive === 'left' ? -1 : 1;
+  for (let lat = 0.6; lat < halfW(k) - 0.3; lat += 0.75) paintQuad(P[k].x + R[k].x * lat * sg, P[k].y + 0.04, P[k].z + R[k].z * lat * sg, ux, uz, 0.5, 0.5);
+}
 // the paint, and the pavements turning the corner into side roads (1.6 m of paving behind a kerb on each side)
 if (paint.length) {
   const pos = [], idx = [];
@@ -1769,6 +1960,7 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
   for (const key of cells) {
     if (++nc % 1200 === 0) yield;
     if (paving && real.pavedSet.has(key)) continue;
+    if (!paving && real.ringSet.has(key)) continue;               // a roundabout's ring is drawn whole, below
     const x = (Math.floor(key / 65536) - 32768) * 2, z = (key % 65536 - 32768) * 2;
     const cx = x + 1, cz = z + 1, nr = nearRoad(cx, cz);
     if (nr && nr.d < halfW(nr.i) + 0.2) continue;                 // the road itself is drawn already
@@ -1782,18 +1974,38 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
     m.receiveShadow = true; scene.add(m);
   }
   if (paving) continue;
-  // roundabout islands: a kerb round a raised lawn, kept clear of the lane the route takes
+  // roundabouts: the ring as one surface of asphalt, level with the route where it runs round it, and the island in the
+  // middle, a raised lawn behind a kerb, kept clear of the lane the route takes
   const lawn = new THREE.MeshStandardMaterial({ color: 0x6f8f45, roughness: 1 }), kerb = PAVE ? PAVE.kerbMat : new THREE.MeshStandardMaterial({ color: 0x8a8882 });
-  for (const [cx, cz, r, w] of real.osm.rounds || []) {
-    let dr = 1e9; for (let i = 0; i < N; i += 2) dr = Math.min(dr, Math.hypot(P[i].x - cx, P[i].z - cz));
-    const ri = Math.min(r - w / 2, dr - 4.2); if (ri < 1.5) continue;
-    const ring = 24, pos2 = [], idx2 = [];
-    pos2.push(cx, meshH(cx, cz) + 0.16, cz);
-    for (let k = 0; k <= ring; k++) { const a = k / ring * Math.PI * 2, x = cx + Math.cos(a) * ri, z = cz + Math.sin(a) * ri; pos2.push(x, meshH(x, z) + 0.15, z); if (k) idx2.push(0, k + 1, k); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); g.setIndex(idx2); g.computeVertexNormals();
-    const isl = new THREE.Mesh(g, lawn); isl.receiveShadow = true; scene.add(isl);
-    const kg = new THREE.CylinderGeometry(ri, ri + 0.05, 0.45, 32, 1, true), km = new THREE.Mesh(kg, kerb);
-    km.position.set(cx, meshH(cx, cz) - 0.06, cz); km.material.side = THREE.DoubleSide; km.receiveShadow = true; scene.add(km);
+  const ringMat = new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  for (const g of RINGS) {
+    const { cx, cz, out } = g, r0 = Math.max(0.5, g.ri > 1.5 ? g.ri : 0.5), seg = Math.max(32, Math.ceil(2 * Math.PI * out / 1.5)), rad = Math.max(3, Math.ceil((out - r0) / 1.5));
+    const pos = [], uv = [], idx = [];
+    for (let k = 0; k <= seg; k++) {
+      const an = k / seg * Math.PI * 2, c = Math.cos(an), sn = Math.sin(an);
+      for (let j = 0; j <= rad; j++) {
+        const rr = r0 + (out - r0) * j / rad, x = cx + c * rr, z = cz + sn * rr, nr = nearRoad(x, z);
+        let y = g.y(x, z);
+        if (nr && !onBridge[nr.i]) { const t = smooth(halfW(nr.i) - 0.3, halfW(nr.i) + 3, nr.d); y = (nr.y - 0.03) * (1 - t) + y * t; }   // into the route's own asphalt without a step
+        pos.push(x, y, z); uv.push(x / 7, z / 14);              // the route's own asphalt, at its scale
+        if (k && j) { const q = k * (rad + 1) + j, p0 = q - rad - 1; idx.push(p0 - 1, p0, q, p0 - 1, q, q - 1); }
+      }
+    }
+    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); rg.setIndex(idx); rg.computeVertexNormals();
+    const rm = new THREE.Mesh(rg, ringMat); rm.receiveShadow = true; scene.add(rm);
+    if (g.ri < 1.5) continue;
+    const ri = g.ri, ring = Math.max(24, Math.ceil(2 * Math.PI * ri / 1.5)), pos2 = [], idx2 = [], kp = [], ki = [];
+    pos2.push(cx, g.y(cx, cz) + 0.16, cz);
+    for (let k = 0; k <= ring; k++) {
+      const a = k / ring * Math.PI * 2, x = cx + Math.cos(a) * ri, z = cz + Math.sin(a) * ri, y = g.y(x, z);
+      pos2.push(x, y + 0.15, z); if (k) idx2.push(0, k + 1, k);
+      kp.push(x, y + 0.15, z, x, y - 0.3, z); if (k) { const q = k * 2; ki.push(q - 2, q, q - 1, q - 1, q, q + 1); }   // the kerb: a band from below the ring up to the lawn
+    }
+    const ig = new THREE.BufferGeometry(); ig.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); ig.setIndex(idx2); ig.computeVertexNormals();
+    const isl = new THREE.Mesh(ig, lawn); isl.receiveShadow = true; scene.add(isl);
+    const kg = new THREE.BufferGeometry(); kg.setAttribute('position', new THREE.Float32BufferAttribute(kp, 3)); kg.setIndex(ki);
+    const kuv = []; for (let n = 0; n < kp.length / 3; n++) kuv.push(Math.floor(n / 2) * 1.5 / 3, n % 2 * 0.15); kg.setAttribute('uv', new THREE.Float32BufferAttribute(kuv, 2)); kg.computeVertexNormals();
+    const km = new THREE.Mesh(kg, kerb.clone()); km.material.side = THREE.DoubleSide; km.receiveShadow = true; km.castShadow = true; scene.add(km);
   }
 }
 
