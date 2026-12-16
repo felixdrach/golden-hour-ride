@@ -36,6 +36,21 @@ export function stats(r) {
     cad: cads.length ? cads.reduce((a, v) => a + v, 0) / cads.length : null, kmh: km / (n * k / 3600) };
 }
 
+// Aerobic decoupling (Pa:HR): how much the heart rate drifts at the same power from the first half of a steady ride to the
+// second. Under 5 %: a good aerobic base for that length and effort. Only for rides of 40 minutes or more (without the first
+// 10 and the last 5), with a heart rate for most of it, ridden steadily (normalised power at most 8 % over the average) and
+// easy (under 80 % of FTP); else null, as intervals or a long freewheel would make the number meaningless.
+export function decoupling(r, ftp) {
+  const S = r.samples, k = r.step || 1, a = Math.round(600 / k), b = S.t.length - Math.round(300 / k);
+  if (!S.hr || b - a < 1500 / k) return null;
+  const half = (i0, i1) => { let p = 0, h = 0, nh = 0; for (let i = i0; i < i1; i++) { p += S.p[i] || 0; if (S.hr[i] != null) { h += S.hr[i]; nh++; } } return nh > (i1 - i0) * 0.8 ? [p / (i1 - i0), h / nh] : null; };
+  const m = (a + b) >> 1, h1 = half(a, m), h2 = half(m, b); if (!h1 || !h2 || h1[0] < 50 || h2[0] < 50) return null;
+  const mid = S.p.slice(a, b), avg = mid.reduce((x, v) => x + (v || 0), 0) / mid.length, p30 = roll(mid, Math.round(30 / k));
+  const np = Math.pow(p30.reduce((x, v) => x + v ** 4, 0) / p30.length, 0.25);
+  if (np > avg * 1.08 || (ftp && avg > ftp * 0.8)) return null;
+  return ((h1[0] / h1[1]) / (h2[0] / h2[1]) - 1) * 100;
+}
+
 // el: where it goes. r: the ride (with samples). opt: { tileUrl(z, x, y) or null, workout (from WORKOUTS) or null, expand, zoneCol, esc }
 export function drawRide(el, r, opt) {
   const S = r.samples, n = S.t.length, st = stats(r), esc = opt.esc, k = r.step || 1;
@@ -47,6 +62,7 @@ export function drawRide(el, r, opt) {
     target = S.wt.map(t => { if (t == null) return null; const e = ends.find(x => t < x[0]); return e ? e[1] * ftp : null; });
   }
   const has = { hr: S.hr.some(v => v != null), cad: (S.cad || []).some(v => v > 0), geo: S.lat.some(v => v != null) };
+  const dc = has.hr ? decoupling(r, ftp) : null;
   const fact = (b, s, col) => `<div class="fact"><b${col ? ` style="color:${col}"` : ''}>${b}</b><span>${s}</span></div>`;
   const day = new Date(S.t[0]);
   el.innerHTML = `
@@ -55,6 +71,7 @@ export function drawRide(el, r, opt) {
       ${fact(Math.round(st.pw) + ' W', 'average power')}${fact(Math.round(st.np) + ' W', 'normalised power')}${fact(Math.round(st.max) + ' W', 'best second')}${fact(Math.round(st.kj) + ' kJ', 'work')}
       ${has.hr ? fact('♥ ' + Math.round(st.hr), 'average heart rate', '#ff8a80') + fact('♥ ' + st.hrMax, 'highest heart rate', '#ff8a80') : ''}
       ${has.cad ? fact(Math.round(st.cad) + ' rpm', 'average cadence') : ''}
+      ${dc != null ? `<div class="fact" title="Aerobic decoupling (Pa:HR): how much your heart rate drifted at the same power from the first half of this steady ride to the second. Under 5 % shows a good aerobic base for this length and effort."><b style="color:${dc < 5 ? '#53d17a' : dc < 8 ? '#ffd166' : '#ff8a6a'}">${dc.toFixed(1)} %</b><span>heart rate drift (${dc < 5 ? 'good base' : dc < 8 ? 'some drift' : 'base still building'})</span></div>` : ''}
       ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
     </div></div>
     <div class="rv-top">${has.geo ? '<div class="glass sec rv-map" id="rv-map"></div>' : ''}<div class="glass sec rv-read" id="rv-read"><h3>THIS MOMENT</h3><div id="rv-now" class="note">Move over the charts to see any moment of the ride.</div></div></div>

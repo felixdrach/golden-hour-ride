@@ -421,7 +421,8 @@ export async function run() {
   /* ---------- TRAINING: the workouts in groups; a tap shows the workout ---------- */
   function drawTrain() {
     const groups = [...new Set(WORKOUTS.map(w => w.group || 'Workouts'))];
-    body().innerHTML = `<div><h1>Training</h1><p class="sub">Tap a workout to see it, then choose it. The trainer holds the power for you (ERG).</p></div>
+    body().innerHTML = `<div><h1>Training</h1><p class="sub">Tap a workout to see it, then choose it. The trainer holds the power for you (ERG).</p>
+      <p class="note" style="margin:8px 0 0;max-width:720px">A good week is mostly easy: about four of every five hours in the easy and endurance zones, and two (at most three) hard sessions. The easy hours build the base and keep you fresh enough for the hard ones to work.</p></div>
       <div class="glass sec">${groups.map(g => `<div class="wgroup">${esc(g.toUpperCase())}</div><div class="tiles">` + WORKOUTS.filter(w => (w.group || 'Workouts') === g).map(w =>
         `<button class="tile${w.id === sel.workout ? ' cur' : ''}" data-w="${w.id}">${woSvg(w, 220, 48, false)}${w.id === sel.workout ? '<span class="badge">CHOSEN</span>' : ''}
           <b>${esc(w.name)}</b><span>${Math.round(woStats(w).T / 60)} min</span></button>`).join('') + '</div>').join('')}</div>`;
@@ -437,7 +438,7 @@ export async function run() {
           <div class="fact"><b>${clock(s.T)} h</b><span>duration</span></div>
           <div class="fact"><b>${w.test ? '–' : Math.round(s.avg * F) + ' W'}</b><span>average at FTP ${F} W</span></div>
           <div class="fact"><b>${w.test ? '–' : Math.round(s.load)}</b><span>training load (TSS)</span></div>
-          <div class="fact"><b>${w.test ? 'until you stop' : Math.round(Math.max(...expand(w).map(x => x[1])) * F) + ' W'}</b><span>${w.test ? 'ramp' : 'hardest step'}</span></div></div></div>
+          <div class="fact"><b>${w.test === 'ramp' ? 'until you stop' : w.test || expand(w).some(x => x[2] && x[2].free) ? 'all out' : Math.round(Math.max(...expand(w).map(x => x[1])) * F) + ' W'}</b><span>${w.test === 'ramp' ? 'ramp' : 'hardest step'}</span></div></div></div>
         <div class="glass sec"><h3>TIME IN EACH ZONE</h3>${s.zones.map(([n, t]) => `<div class="row"><span>${n}</span><span>${t ? clock(t) + ' h' : '–'}</span></div>`).join('')}
           <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
     if ($('w-pick')) $('w-pick').onclick = () => { sel.workout = w.id; keep(); show('start'); };
