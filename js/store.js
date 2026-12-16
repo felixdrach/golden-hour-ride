@@ -48,9 +48,11 @@ export async function clearTiles() { return tx('tiles', 'readwrite', s => s.clea
 
 // house squares of the map grid (js/livehouses.js), kept beside the terrain tiles under 'h_…': the oldest go when there
 // are more than `keep`, so the browser's store stays a few hundred MB at most
-export async function pruneSquares(keep = 30000) {
+export const pruneSquares = (keep = 30000) => pruneKind('h_', keep);
+// the oldest of one kind of saved square ('h_' houses, 'ov_' map areas) beyond the newest `keep`
+export async function pruneKind(prefix, keep) {
   // counted first, and then walked one square at a time: reading them all at once would hold hundreds of MB in memory
-  const d = await db(), range = IDBKeyRange.bound('h_', 'h_\uffff');
+  const d = await db(), range = IDBKeyRange.bound(prefix, prefix + '\uffff');
   if (await req(d.transaction('tiles').objectStore('tiles').count(range)) <= keep) return 0;
   const ages = await new Promise((ok, no) => {
     const out = [], c = d.transaction('tiles').objectStore('tiles').openCursor(range);

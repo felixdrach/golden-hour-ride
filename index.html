@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 140 · 16.12. 12:06';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 141 · 16.12. 12:08';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4777,7 +4777,7 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     worker = new Worker(new URL('./js/refine-worker.js', location.href), { type: 'module' });
     const end = m => { if (worker) { worker.terminate(); worker = null; } freeLock(); ok(m); };
     worker.onmessage = e => {
-      const m = e.data;
+      const m = e.data; if (m.log) console.debug('refine:', Math.round(performance.now() / 1000), m.log);
       if (m.total) { pct = Math.round(m.tile / m.total * 60); say(`${what}: ${pct} % (terrain ${m.tile} of ${m.total} squares)`); }
       else if (m.log && /^Map: .*area (\d+) of (\d+)/.test(m.log)) { const [, a, t] = m.log.match(/area (\d+) of (\d+)/); mapDone[/roads/.test(m.log) ? 0 : 1] = a / t; pct = Math.round(mapStep ? (mapDone[0] + mapDone[1]) * 50 : 60 + (mapDone[0] + mapDone[1]) * 20); say(`${what}: ${pct} % (map area ${a} of ${t})`); }
       else if (m.log && /^(Map|Shaping|Placing)/.test(m.log)) say(`${what}${pct ? ': ' + pct + ' %' : ''}: ` + m.log.replace(/…$/, '').toLowerCase() + '…');
@@ -4797,7 +4797,10 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
   });
   (async () => {
     if (window.__nearHouses) { say('Better data: after the houses round you…', true); await window.__nearHouses; }
-    for (let job = 0; job < 6 && !stopped; job++) {
+    // stretch after stretch (js/refine-worker.js: 2.5 km ahead of you each), until the whole route is in; a job that
+    // brought nothing new twice ends it (tried again on the next ride)
+    let had = -1;
+    for (let job = 0; job < 40 && !stopped; job++) {
       const rec0 = await stageOf(); if (!rec0) break;
       const q0 = rec0.info.quality || 'survey', what = whatFor(rec0);
       // what this ride shows is older than what is saved (another window built it meanwhile): put that in first
@@ -4821,6 +4824,8 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       if (r === 'next start') { say(what + ': saved, the next start has it', true); fade(10000); return; }
       say(what + (r === 'later' ? ': in, ahead of you (the part round you follows)' : ': in'), true);
       if ((rec.info.quality || 'survey') === 'nomap') { say('Map details: the map servers are busy, tried again on a later ride', true); localStorage.setItem(MAP_TRIED, Date.now()); fade(10000); return; }
+      // nothing new came (all saved, or a place the map has no houses in): building it again would bring nothing either
+      if (m.fetched === 0 && (rec.info.quality !== 'part' || ++had > 0)) { if (rec.info.quality === 'part') say(what + ': no more for now, the rest on the next ride', true); fade(10000); return; }
     }
     fade(10000);
   })().catch(err => { console.warn('refine:', err); say('Better data: ' + err.message, true); fade(15000); });

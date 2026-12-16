@@ -54,10 +54,10 @@ async function fetchBlock(zone, sqs) {
   return per;
 }
 
-// the houses of these squares: from the browser where it has them, the rest from the map servers in blocks of up to 4 × 4
-// (2 km square: one quick ask), two blocks at a time, in the order given (nearest first).
+// the houses of these squares: from the browser where it has them, the rest from the map servers in blocks of up to
+// block × block squares (4: 2 km, two at a time; the start screen asks 2: 1 km, three at a time), nearest first.
 // onSquare(i, j, houses) as each square comes; a block the servers fail is left out (the caller asks again later)
-export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
+export async function loadSquares(zone, sqs, onSquare = () => {}, signal, block = 4) {
   const missing = [];
   await Promise.all(sqs.map(async ([i, j]) => {
     const k = sqKey(zone, i, j);
@@ -71,7 +71,7 @@ export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
   missing.sort((p, q) => order.get(p[0] + ',' + p[1]) - order.get(q[0] + ',' + q[1]));
   const i0 = Math.min(...missing.map(q => q[0])), j0 = Math.min(...missing.map(q => q[1]));
   const blocks = new Map();
-  for (const [i, j] of missing) { const b = Math.floor((i - i0) / 4) + ',' + Math.floor((j - j0) / 4); if (!blocks.has(b)) blocks.set(b, []); blocks.get(b).push([i, j]); }
+  for (const [i, j] of missing) { const b = Math.floor((i - i0) / block) + ',' + Math.floor((j - j0) / block); if (!blocks.has(b)) blocks.set(b, []); blocks.get(b).push([i, j]); }
   const queue = [...blocks.values()];
   let failed = 0;
   const one = async sqsIn => {
@@ -82,7 +82,7 @@ export async function loadSquares(zone, sqs, onSquare = () => {}, signal) {
     finally { for (const [i, j] of sqsIn) pending.delete(sqKey(zone, i, j)); }
   };
   const run = async () => { while (queue.length && !signal?.aborted) await one(queue.shift()); };
-  await Promise.all([run(), run()]);
+  await Promise.all(block < 4 ? [run(), run(), run()] : [run(), run()]);       // small blocks (the start): three at a time
   return failed;
 }
 

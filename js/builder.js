@@ -14,6 +14,10 @@ const DGM_API = 'https://api.hoehendaten.de:14444/v1/rawtif';
 const OVERPASS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
 const STEP = 5, CELL = 10, MARGIN = 900, CORRIDOR = 1100;
+const AREA = 1000, AREA_KEEP = 60 * 86400e3;      // the map is asked for in 1 km areas, each kept in the browser so long
+let pruned = false, prunedTr = false;
+// a short fingerprint of a map query: a changed query does not take the answers saved for the old one
+const hash = t => { let h = 0; for (let k = 0; k < t.length; k++) h = (h * 31 + t.charCodeAt(k)) | 0; return (h >>> 0).toString(36); };
 
 /* ---------- places ---------- */
 export async function findPlace(q) {
@@ -313,15 +317,21 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
   }
   else for (let x = Math.floor(tx(minLon)); x <= Math.floor(tx(maxLon)); x++) for (let y = Math.floor(ty(maxLat)); y <= Math.floor(ty(minLat)); y++) jobs.push([x, y]);
   log(`Terrain (quick preview): ${jobs.length} map tiles…`);
+  // each map tile is kept in the browser once read (256 KB): the next build of the route (while riding, every 2.5 km)
+  // reads it from there instead of fetching and decoding it again
   const one = async ([x, y]) => {
+    const key = `tr_${Z}_${x}_${y}`, have = await store.getTile(key).catch(() => null);
+    if (have && have.h) { tiles.set(x + '_' + y, have.h); return; }
     const blob = await (await get(`${TERRARIUM}${Z}/${x}/${y}.png`)).blob();
     const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = new OffscreenCanvas(256, 256), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
     const px = g.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
     for (let k = 0; k < 65536; k++) h[k] = px[k * 4] * 256 + px[k * 4 + 1] + px[k * 4 + 2] / 256 - 32768;
     tiles.set(x + '_' + y, h);
+    store.putTile({ key, at: Date.now(), h }).catch(() => {});
   };
   for (let k = 0; k < jobs.length; k += 8) await Promise.all(jobs.slice(k, k + 8).map(one));
+  if (!prunedTr) { prunedTr = true; store.pruneKind('tr_', 600).catch(() => {}); }
   const pix = (X, Y) => { const t = tiles.get((X >> 8) + '_' + (Y >> 8)); return t ? t[(Y & 255) * 256 + (X & 255)] : null; };
   return {
     tiles,
@@ -343,7 +353,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 21;   // 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0 }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0, next = false }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -413,14 +423,19 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   }
   // near: a first survey build of only what lies close ahead of the rider (the rest on the quick terrain), so the
   // ride gets the 1 m survey in a minute instead of after all of it; the whole route follows in a second build
-  let part = false, roughOnly = false;
+  let part = false, roughOnly = false, from = 0;
   if (near && !quick) {
     const have = await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).then(Boolean, () => false)));
     // corridor: the start screen's build takes only the squares close to the road (what one sees round the start);
     // the wider band follows with the build while riding
-    const close = corridor ? squaresNear(corridor) : null;
-    const inWin = keys.filter((k, n) => have[n] || (close || want).get(k) < near);
-    if (keys.length - inWin.length > 6) { keys = inWin; part = true; log(`First the ${keys.length} squares round you, the rest of the route next`); }
+    const close = corridor ? squaresNear(corridor) : null, sc = close || want;
+    // the window starts where the saved squares end (the first one missing, from the rider on): each build while riding
+    // so takes the next stretch, and a way out and back or a second lap finds its squares saved and asks for none again
+    // (next: the builds while riding; the start screen's window stays at the rider, saved or not)
+    if (next) from = Math.min(...keys.filter((k, n) => !have[n] && sc.has(k)).map(k => sc.get(k)), Infinity);
+    if (from === Infinity) from = 0;
+    const inWin = keys.filter((k, n) => have[n] || sc.get(k) < from + near);
+    if (keys.length - inWin.length > 6) { keys = inWin; part = true; log(`First the ${keys.length - have.filter(Boolean).length} squares ahead (${have.filter(Boolean).length} saved), the rest of the route next`); }
   }
   let rough = null;
   if (part) {
@@ -469,38 +484,53 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const rA = utmToLl(minE - 250, minN - 250, zone), rB = utmToLl(maxE + 250, maxN + 250, zone);
   const rbb = [rA[0], rA[1], rB[0], rB[1]].map(v => v.toFixed(5)).join(',');
   log('Map: roads, bridges, buildings and woods from OpenStreetMap…');
-  let ways = [], els = [], mapOk = false;
+  let ways = [], els = [], mapOk = false, asked = 0;
   {
     const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box});way["highway"~"^(footway|path)$"]["bicycle"~"^(designated|yes)$"](${box}););out tags geom;`;
     const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["amenity"="parking"]["parking"!~"^(underground|multi-storey|rooftop)$"](${box});way["power"~"^(line|minor_line)$"](${box});way["railway"~"^(rail|light_rail|narrow_gauge|tram)$"](${box});way["natural"="water"](${box});way["waterway"="riverbank"](${box});way["landuse"~"^(reservoir|basin)$"](${box});way["highway"="pedestrian"]["area"="yes"](${box});way["place"="square"](${box});way["area:highway"~"^(footway|pedestrian)$"](${box});way["amenity"~"^(marketplace|fuel)$"](${box});way["landuse"="garages"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way|crossing|mini_roundabout)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
     // both at once; the quick build waits 25 s at most, and the survey build in the background fetches them again
     // A long route covers a big square, far too much for one request to the public map servers (they give up on it).
-    // So the map is asked for in 2 km areas along the route, a few at a time, and put together.
+    // So the map is asked for in 1 km areas along the route, a few at a time, and put together. Each area's answer is
+    // kept in this browser (60 days): the next build of the route, a way back past the same place, another route through
+    // it, all take it from there instead of asking again.
     let partial = false;
+    const lim = part || (quick && near) ? from + (mapNear || near * 1.5) : Infinity;     // the stretch this build is for
     const areas = R => {
-      const best = new Map();                                            // 2 km square -> how soon the rider gets there
+      const best = new Map();                                            // 1 km square -> how soon the rider gets there
       for (let k = 0; k < line.length; k += 20) {
         const [E, N] = line[k], sc = score(k);
-        for (let a = Math.floor((E - R) / 2000); a <= Math.floor((E + R) / 2000); a++)
-          for (let b = Math.floor((N - R) / 2000); b <= Math.floor((N + R) / 2000); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
+        for (let a = Math.floor((E - R) / AREA); a <= Math.floor((E + R) / AREA); a++)
+          for (let b = Math.floor((N - R) / AREA); b <= Math.floor((N + R) / AREA); b++) { const key = a + '_' + b; if (!(best.get(key) <= sc)) best.set(key, sc); }
       }
-      return [...best.entries()].filter(e => !(part || (quick && near)) || e[1] < (mapNear || near * 1.5)).sort((p, q) => p[1] - q[1]).map(([key]) => {
+      return [...best.entries()].sort((p, q) => p[1] - q[1]).map(([key, sc]) => {
         const [a, b] = key.split('_').map(Number);
-        const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * 2000 + (x > a ? 100 : -100), y * 2000 + (y > b ? 100 : -100), zone));
-        return [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',');
+        const c2 = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]].map(([x, y]) => utmToLl(x * AREA + (x > a ? 60 : -60), y * AREA + (y > b ? 60 : -60), zone));
+        return { key, sc, box: [Math.min(...c2.map(q => q[0])), Math.min(...c2.map(q => q[1])), Math.max(...c2.map(q => q[0])), Math.max(...c2.map(q => q[1]))].map(v => v.toFixed(5)).join(',') };
       });
     };
     // until: a time limit (the quick build); what has come by then is kept, the rest comes with the survey build
-    const chunked = async (boxes, mk, what, until = Infinity) => {
-      const got = new Map(); let next = 0, done = 0, failed = 0;
+    const chunked = async (all, mk, what, until = Infinity) => {
+      const got = new Map(), kind = `ov_${hash(mk('B'))}_${zone}_`;
+      // saved areas come along whatever stretch this is for (they cost nothing); of the others only this stretch's
+      const saved = await Promise.all(all.map(a => store.getTile(kind + a.key).then(t => t && Date.now() - t.at < AREA_KEEP ? t.els : null, () => null)));
+      const boxes = [];
+      all.forEach((a, n) => { if (saved[n]) for (const e of saved[n]) got.set(e.type + e.id, e); else if (a.sc < lim) boxes.push(a); });
+      if (saved.some(Boolean)) log(`Map: ${what}, ${saved.filter(Boolean).length} areas saved, ${boxes.length} to ask for…`);
+      let next = 0, done = 0, failed = 0;
       const run = async () => {
         while (next < boxes.length && Date.now() < until - 3000) {
-          const box = boxes[next++], left = until - Date.now();
-          try { for (const e of await overpass(mk(box), () => {}, Math.min(90000, left), until === Infinity ? 2 : 1, OVERPASS, mapWait ? 4000 : 0)) got.set(e.type + e.id, e); } catch { failed++; }
+          const { box, key } = boxes[next++], left = until - Date.now();
+          try {
+            const els = await overpass(mk(box), () => {}, Math.min(90000, left), until === Infinity ? 2 : 1, OVERPASS, mapWait ? 4000 : 0);
+            for (const e of els) got.set(e.type + e.id, e);
+            asked++;
+            store.putTile({ key: kind + key, at: Date.now(), els }).catch(() => {});
+          } catch { failed++; }
           log(`Map: ${what}, area ${++done} of ${boxes.length}…`);
         }
       };
       await Promise.all([run(), run()]);
+      if (!pruned) { pruned = true; store.pruneKind('ov_', 1500).catch(() => {}); }
       if (next < boxes.length) partial = true;
       if (failed && failed === done) throw new Error('OpenStreetMap (Overpass) did not answer; try again in a few minutes');
       if (failed) partial = true;
@@ -511,9 +541,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     // you set off on the ground and the road, and the map follows while you ride, the part ahead of you first (the
     // background build is asked for the next 4 km, then the next 3 km at survey detail, then all of it)
     const until = hurry ? Date.now() + 15000 : mapWait ? Date.now() + mapWait : Infinity;      // mapWait: the start screen's build waits so long at most
-    const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 3), mkRoads, 'roads', until), Promise.resolve([])])
+    const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 6), mkRoads, 'roads', until), Promise.resolve([])])
       : quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
-      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
+      // (the time limit only for the start screen's build: the build while riding takes its time, it must not end up without its map)
+      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads', mapWait ? until : Infinity), chunked(areas(800), mkMap, 'houses and woods', mapWait ? until : Infinity)])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
       [ways, els] = await both;
@@ -1071,5 +1102,5 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   await store.putCourse({ id, info: { id, name: old ? old.info.name : title, short: old ? old.info.short : title, km, climb: Math.round(climb), start: 0, drive: 'right', quality: saved, mapVersion: MAP_VERSION, ...(old && old.info.bundled ? { bundled: true } : {}) },
     places: names, resolved: places, loop, track: ll.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]), fav: old ? old.fav : false, created: old ? old.created : Date.now(), ...(old && old.bundled ? { bundled: true } : {}), course, osm });
   log(`Done in ${Math.round((performance.now() - t0) / 1000)} s: ${km} km, ${Math.round(climb)} m of climbing.`);
-  return { id, warnings, quality: saved };
+  return { id, warnings, quality: saved, fetched: fresh + asked };      // fetched: squares and areas newly got (0: nothing new)
 }

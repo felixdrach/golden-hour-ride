@@ -5,16 +5,18 @@ import { getCourse } from './store.js';
 import { utmToLl } from './geo.js';
 
 onmessage = async e => {
-  // start: asked by the start screen (js/prepare.js), which needs only the start: survey heights for the first 1.5 km and
-  // the map round them (the houses come in squares of their own); heights only for the squares within 600 m of the road
-  // there (the wider band follows while riding), which halves the squares to fetch at 3 s each; the rest of the route follows while riding
+  // start: asked by the start screen (js/prepare.js), which needs only the start: survey heights for the first 800 m,
+  // only the squares within 400 m of the road, and the map round them (the houses come in squares of their own).
+  // While riding the route then comes in stretches of 2.5 km ahead of the rider, each put into the ride as it comes
+  // (index.html asks again after each); squares and map areas already saved are never asked for again; the rest of the route follows while riding
   const { id, focus = 0, start = false } = e.data;
   try {
     const rec = await getCourse(id);
     if (!rec || ((rec.info.quality || 'survey') === 'survey' && rec.osm?.buildings?.length && (rec.info.mapVersion || 1) >= MAP_VERSION)) return postMessage({ done: true, already: true });
     // the routed line it was built on (stored since map version 3); older routes are routed again, and only if the
-    // routing server is down rebuilt along a curve smoothed through the stored road (every 15 m)
-    const c = rec.course, fallback = c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
+    // routing server is down rebuilt along a curve smoothed through the stored road (every 15 m; only worked out when
+    // needed: for a long route it takes a while, and each stretch while riding would pay it again)
+    const c = rec.course, fallback = !rec.track && c?.road?.length && c.origin && c.zone ? smoothLine(c.road, rec.loop).map(([x, z]) => utmToLl(x + c.origin[0], c.origin[1] - z, c.zone)) : undefined;
     // a quick course that came without its map (the map servers were slow when it was planned): first the map on the
     // quick heights, which takes a minute or two, so the houses are there long before the survey heights are
     if (!start && rec.info.quality === 'quick' && !rec.osm?.buildings?.length) {
@@ -32,9 +34,9 @@ onmessage = async e => {
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
     }
     // a shipped course is built again along its own road, not routed afresh
-    const { warnings, quality } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: rec.info.quality === 'quick' ? (start ? 1500 : 3000) : 0, ...(start ? { mapNear: 1500, mapWait: 25000, hurry: false, corridor: 600 } : {}) },
+    const { warnings, quality, fetched } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: start ? 800 : ['quick', 'part'].includes(rec.info.quality) ? 2500 : 0, ...(start ? { mapNear: 800, mapWait: 25000, hurry: false, corridor: 400 } : { next: true }) },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
-    postMessage({ done: true, warnings, quality });
+    postMessage({ done: true, warnings, quality, fetched });
   } catch (err) { postMessage({ error: err.message }); }
 };
 

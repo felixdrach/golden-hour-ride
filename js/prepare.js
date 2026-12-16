@@ -4,7 +4,7 @@
 import * as store from './store.js';
 import { loadSquares, squaresRound } from './livehouses.js';
 
-const RADIUS = 1200;          // the houses round the start: about what one sees from there
+const RADIUS = 700;           // the houses round the start: what one sees close by (the ride fetches those ahead as it goes)
 const SLOW = 60e3;            // after that "Start anyway" is offered (a bad night on the map servers must not keep you off the bike)
 const GOOD = ['part', 'survey'];
 const MAPCAP = 25;            // the start build waits for the map at most so long (js/refine-worker.js: mapWait), in s
@@ -90,7 +90,7 @@ export function prepare(id, s = 0, onState = () => {}) {
       }
       let got = 0; const want = sqs.length;
       clock.sqTotal = want; clock.sq = 0; clock.sqStart = clock.sqAt = Date.now();
-      const failed = await loadSquares(rec.course.zone, sqs, () => { got++; clock.sq = got; clock.sqAt = Date.now(); part.houses = Math.max(part.houses, got / want); sum(); say(); }, hstop.signal);
+      const failed = await loadSquares(rec.course.zone, sqs, () => { got++; clock.sq = got; clock.sqAt = Date.now(); part.houses = Math.max(part.houses, got / want); sum(); say(); }, hstop.signal, 2);
       if (!failed) { part.houses = 1; return true; }
     }
     return false;
