@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 141 · 16.12. 12:08';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 142 · 16.12. 12:26';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -577,12 +577,19 @@ function demH(x, z) {                 // the real ground under a point
 const st0 = {};        // build counts, for checking
 
 /* ---------- the road line ---------- */
+const LOOPED_ROAD = !real || real.loop !== false;
 const ctrl = [], ctrlIdx = [];          // ctrlIdx: each control point's place in the course's road (fractional where one was added)
 if (real) {
   // The course's road has a point every 15 m: too few for the way round a roundabout, which the curve through them
   // turns into a sweep across its island. Where the road runs round a mapped roundabout, the way round is put in
   // along the ring itself (a point every 3 m), from where the road meets the ring to where it leaves it.
-  const rd = real.road, rr = (real.osm && real.osm.rounds) || [], add = new Map();
+  const rd = real.road, rr = (real.osm && real.osm.rounds) || [], add = new Map(), busy = new Set();
+  // a height between the road's points: the same smooth curve through their heights as the road's own
+  const yAt = f => {
+    const n = rd.length, at = k => rd[LOOPED_ROAD ? ((k % n) + n) % n : Math.max(0, Math.min(n - 1, k))][1], k = Math.floor(f), t = f - k;
+    const a = at(k - 1), b = at(k), c = at(k + 1), e = at(k + 2);
+    return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
+  };
   for (const [cx, cz, r, w] of rr) {
     const out = r + w / 2, inn = k => Math.hypot(rd[k][0] - cx, rd[k][2] - cz) < out;
     for (let a = 1; a < rd.length - 1; a++) {
@@ -610,17 +617,25 @@ if (real) {
       const n = Math.max(2, Math.ceil(Math.abs(span) * r / 3)), pts = [];
       for (let j = 0; j <= n; j++) {
         const f = fin + (fout - fin) * j / n, an = angs[0] + span * j / n;
-        pts.push([f, cx + Math.cos(an) * r, pt(f)[1], cz + Math.sin(an) * r]);
+        pts.push([f, cx + Math.cos(an) * r, yAt(f), cz + Math.sin(an) * r]);
       }
       for (let k = a; k <= b; k++) add.set(k, null);                // the road's own points on the ring give way to these
+      for (let k = a - 1; k <= b; k++) busy.add(k);
       add.set(a - 0.5, pts);
       a = b;
     }
+  }
+  // in tight bends, the line's own points every 5 m between the road's (from the course; map data 22 on)
+  const fine = new Map();
+  for (const [r0, r1, ...xz] of real.fine || []) {
+    let q = 0;
+    for (let k = 3 * r0 + 1; k < 3 * r1 && q + 1 < xz.length; k++) { if (k % 3 === 0) continue; const r = Math.floor(k / 3); (fine.get(r) || fine.set(r, []).get(r)).push([k / 3, xz[q], xz[q + 1]]); q += 2; }
   }
   for (let k = 0; k < rd.length; k++) {
     const extra = add.get(k - 0.5); if (extra) for (const [f, x, y, z] of extra) { ctrl.push(new V3(x, y, z)); ctrlIdx.push(f); }
     if (add.has(k)) continue;
     ctrl.push(new V3(rd[k][0], rd[k][1], rd[k][2])); ctrlIdx.push(k);
+    if (!busy.has(k) && !busy.has(k + 1) && !add.has(k + 1)) for (const [f, x, z] of fine.get(k) || []) { ctrl.push(new V3(x, yAt(f), z)); ctrlIdx.push(f); }
   }
 } else for (let i = 0; i < 22; i++) {
   const a = i / 22 * Math.PI * 2;
@@ -1089,6 +1104,12 @@ const TILES = Math.round(LEN / 12);
 const MEMO = new Map(), once = (k, f) => { if (!MEMO.has(k)) MEMO.set(k, f()); return MEMO.get(k); };
 // the road is as wide as the map says (4.2 to 11 m; 7 to 8.5 m for main roads where it says nothing): everything built from the edge outwards
 // (kerbs, pavements, verges) moves with it
+// asphalt beside the route (side roads, roundabout rings): kept the same colour and sheen as the route's own, whatever the weather
+const ASPH = new Set(), asphaltLike = m => {
+  m.userData.asphalt = true; ASPH.add(m); m.addEventListener('dispose', () => ASPH.delete(m));
+  if (road) { m.color.copy(road.material.color); m.roughness = road.material.roughness * 0.74; }      // (0.74: the route's damp surface, its roughness map's ground)
+  return m;
+};
 let RW = null, RM = null, RP = null, HOUSES_NEAR = null, mouth = new Uint8Array(N * 2), road = null, shoulderMat = null, PAVE = null;
 const at01 = (a, i) => a[Math.max(0, Math.min(a.length - 1, Math.round(i / N * (a.length - 1))))];
 const halfW = i => RW ? at01(RW, i) / 20 : 3.5;
@@ -1672,6 +1693,9 @@ if (SIDE.length || RINGS.length) {
       nr0 = { i: nr.i, side: nr.side, d: nr.d };
       if (nr0.d > halfW(nr0.i) + 2.5) return;                      // starts well away from the route: nothing to round off
       if (meta(nr0.i) & (nr0.side > 0 ? 4 : 2)) return;
+      // where the route itself turns at the junction (it takes the side road's corner), its edge is no straight line
+      const ka = Math.max(0, nr0.i - 7), kb = Math.min(N - 1, nr0.i + 7);
+      if (T[ka].x * T[kb].x + T[ka].z * T[kb].z < Math.cos(0.45)) return;
     }
     const q = Math.min(n - 1, m + (atRing && atRing.route ? 12 : 3)); if (q <= m) return;
     const jx = f[m * 3], jz = f[m * 3 + 2];
@@ -1703,6 +1727,7 @@ if (SIDE.length || RINGS.length) {
         const g = atRing.g, a0 = Math.atan2(czp - g.cz, cxp - g.cx), turn = Math.sign((cxp - g.cx) * dz - (czp - g.cz) * dx) || 1, an = a0 + turn * L / g.out;
         A = [g.cx + Math.cos(an) * g.out, g.cz + Math.sin(an) * g.out];
       }
+      if (!atRing) { const na = nearRoad(A[0], A[1]); if (!na || Math.abs(na.d - halfW(na.i)) > 0.8) continue; }   // A has to lie on the route's edge
       const fy = f[Math.min(n - 1, m + 1) * 3 + 1], b = bufs[kind], base = b.pos.length / 3;
       // a fan from the corner C out to the curve from A to B (a quadratic curve with C as its control point)
       const pts = [[cxp, czp]];
@@ -1731,7 +1756,12 @@ if (SIDE.length || RINGS.length) {
       if (nr0 && !onBridge[nr0.i]) {
         let tx = f[m * 3 + 3] - f[m * 3], tz = f[m * 3 + 5] - f[m * 3 + 2]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
         const mt = meta(nr0.i), x0 = f[m * 3], z0 = f[m * 3 + 2], y0 = f[m * 3 + 1] + 0.12;
-        if (!kind && !(mt & 1) && w <= 6.5) for (let lat = -w / 2 + 0.25; lat < w / 2 - 0.2; lat += 0.75) paintQuad(x0 + tz * lat, y0 - 0.08, z0 - tx * lat, tx, tz, 0.5, 0.5);
+        // only across the lane coming in (on its driver's right); at lights a solid stop line instead
+        if (!kind && !(mt & 1) && w <= 6.5) {
+          const sg = COURSE_INFO.drive === 'left' ? -1 : 1, lights = (real.signs || []).some(([sx, sz, sk]) => sk === 1 && Math.hypot(sx - x0, sz - z0) < 30);
+          if (lights) { const lat = sg * w / 4; paintQuad(x0 + tz * lat + tx * 0.6, y0 - 0.08, z0 - tx * lat + tz * 0.6, tx, tz, 0.3, w / 2 - 0.3); }
+          else for (let lat = 0.25; lat < w / 2 - 0.2; lat += 0.75) paintQuad(x0 + tz * lat * sg, y0 - 0.08, z0 - tx * lat * sg, tx, tz, 0.5, 0.5);
+        }
         const side = nr0.side > 0 ? 4 : 2;
         if (mt & side) {
           // the side road's pavements start beyond the route's own (no overlap at the corner) and run on while the
@@ -1775,7 +1805,7 @@ if (SIDE.length || RINGS.length) {
     const f = []; for (let n = 0; n < 14; n++) { const k = inn ? i - n : i - 1 + n; if (k < 0 || k >= N || onBridge[k]) break; f.push(P[k].x, P[k].y, P[k].z); }
     if (f.length >= 39) fillets(2 * halfW(i), 0, f, { g, d: 0, route: true });
   }
-  const mats = [new THREE.MeshStandardMaterial({ map: asphaltPlain, roughnessMap: road.material.roughnessMap, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45) }),
+  const mats = [asphaltLike(new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45) })),
                 new THREE.MeshStandardMaterial({ map: gravelMap, roughness: 1 })];
   bufs.forEach((b, kind) => {
     if (!b.idx.length) return;
@@ -1977,7 +2007,7 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
   // roundabouts: the ring as one surface of asphalt, level with the route where it runs round it, and the island in the
   // middle, a raised lawn behind a kerb, kept clear of the lane the route takes
   const lawn = new THREE.MeshStandardMaterial({ color: 0x6f8f45, roughness: 1 }), kerb = PAVE ? PAVE.kerbMat : new THREE.MeshStandardMaterial({ color: 0x8a8882 });
-  const ringMat = new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const ringMat = asphaltLike(new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
   for (const g of RINGS) {
     const { cx, cz, out } = g, r0 = Math.max(0.5, g.ri > 1.5 ? g.ri : 0.5), seg = Math.max(32, Math.ceil(2 * Math.PI * out / 1.5)), rad = Math.max(3, Math.ceil((out - r0) / 1.5));
     const pos = [], uv = [], idx = [];
@@ -3711,7 +3741,8 @@ function stepWeather(dt) {
   terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
-  road.material.roughness = wx.rough; road.material.color.setRGB(wx.tint * 1.34, wx.tint * 1.28, wx.tint * 1.15);     // the local chippings: a little yellow-brown     // wet tarmac: darker and glossier
+  road.material.roughness = wx.rough; road.material.color.setRGB(wx.tint * 1.34, wx.tint * 1.28, wx.tint * 1.15);
+  for (const m of ASPH) { m.color.copy(road.material.color); m.roughness = wx.rough * 0.74; }     // the local chippings: a little yellow-brown     // wet tarmac: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 // the weathers on offer: snow only at Christmas, the starry night only in the lab

@@ -351,7 +351,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 21;   // 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
+export const MAP_VERSION = 22;   // 22: the line every 5 m in tight bends, 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0, next = false }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -687,6 +687,23 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const road = [];
   for (let k = 0; k < line.length - 1; k += 3) road.push([+(line[k][0] - cE).toFixed(2), +H[k].toFixed(2), +(-(line[k][1] - cN)).toFixed(2)]);
+  // Where the road bends tightly (a turn at a junction, a hairpin, a tight corner in a village), the points every 15 m
+  // would cut the bend: the ride's curve through them runs across the corner. There the line's own points every 5 m go
+  // in between: [first road point, last road point, x, z, x, z, …] (the two points between each pair of road points).
+  const fine = [];
+  {
+    const n = road.length, tight = new Uint8Array(n);
+    const turn = k => { const a = line[k - 3], b = line[k], c = line[k + 3], ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1]; return Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)); };
+    for (let k = 3; k + 3 < Math.min(line.length, 3 * n); k++) if (turn(k) > 0.3) { const r = Math.floor(k / 3); for (let q = r - 1; q <= r + 2; q++) if (q >= 1 && q < n - 2) tight[q] = 1; }
+    for (let r = 1; r < n; r++) {
+      if (!tight[r]) continue;
+      let e = r; while (e + 1 < n && tight[e + 1]) e++;
+      const out = [r, e + 1];
+      for (let k = 3 * r + 1; k < 3 * (e + 1); k++) if (k % 3 && k < line.length) out.push(+(line[k][0] - cE).toFixed(2), +(-(line[k][1] - cN)).toFixed(2));
+      if (3 * (e + 1) < line.length) fine.push(out);
+      r = e;
+    }
+  }
   // The ground beside the road at 1 m survey detail: for each road point, 35 heights across from 34 m left to 34 m right,
   // every 2 m, relative to the road (in 5 cm; -32768 where the survey has none). The 10 m ground grid smooths away the
   // banks of a cutting or an embankment; with these the ride draws them as they are. Survey courses only.
@@ -1091,7 +1108,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   const title = name || (names.length > 1 ? `${names[0]} – ${names.slice(1, loop ? undefined : -1).join(' – ')}${loop ? ' loop' : ` – ${names[names.length - 1]}`}` : names[0]);
   const course = {
-    name: title, loop, tiles: tileOut, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, bridges, tunnels, banks,
+    name: title, loop, tiles: tileOut, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, fine, bridges, tunnels, banks,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
   };
   const osm = { buildings, trees, lines, side, lamps, signs, water, power, parking, rounds, rail, over: overRoads, ponds, squares, rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rturn: bytesToB64(rturn), rpath: bytesToB64(rpath), places: towns, credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
