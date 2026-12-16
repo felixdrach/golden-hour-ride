@@ -56,10 +56,12 @@ export function drawRide(el, r, opt) {
   const S = r.samples, n = S.t.length, st = stats(r), esc = opt.esc, k = r.step || 1;
   const wo = opt.workout, ftp = (r.workout && r.workout.ftp) || opt.ftp;
   // the workout's target at each second (from the seconds into it that were recorded)
-  let target = null;
+  let target = null, free = null;          // free: a step with no set power (sprint, 20-minute test): as hard as you can
   if (wo && S.wt && S.wt.some(v => v != null)) {
-    const steps = opt.expand(wo), ends = []; let acc = 0; for (const [sec, f] of steps) { acc += sec; ends.push([acc, f]); }
-    target = S.wt.map(t => { if (t == null) return null; const e = ends.find(x => t < x[0]); return e ? e[1] * ftp : null; });
+    const steps = opt.expand(wo), ends = []; let acc = 0; for (const [sec, f, o] of steps) { acc += sec; ends.push([acc, f, !!(o && o.free)]); }
+    const endOf = t => t == null ? null : ends.find(x => t < x[0]);
+    free = S.wt.map(t => { const e = endOf(t); return !!(e && e[2]); });
+    target = S.wt.map(t => { const e = endOf(t); return e && !e[2] ? e[1] * ftp : null; });
   }
   const has = { hr: S.hr.some(v => v != null), cad: (S.cad || []).some(v => v > 0), geo: S.lat.some(v => v != null) };
   const dc = has.hr ? decoupling(r, ftp) : null;
@@ -94,6 +96,8 @@ export function drawRide(el, r, opt) {
   if (target && pr) {
     const H = 120; let i = 0;
     while (i < n) {
+      if (free[i]) { let j = i; while (j < n && free[j]) j++;      // all out: the whole height, in the hardest zone's colour
+        under += `<rect x="${(i / (n - 1) * W).toFixed(1)}" y="0" width="${Math.max(1, (j - i) / (n - 1) * W).toFixed(1)}" height="${H}" fill="${opt.zoneCol(2)}" opacity=".35"/>`; i = j; continue; }
       if (target[i] == null) { i++; continue; }
       let j = i; while (j < n && target[j] === target[i]) j++;
       const y = H - 2 - (target[i] - pr[0]) / (pr[1] - pr[0]) * (H - 6);
@@ -143,7 +147,7 @@ export function drawRide(el, r, opt) {
     const row = (k, v, col) => `<div class="row"><span>${k}</span><b${col ? ` style="color:${col}"` : ''}>${v}</b></div>`;
     now.className = 'rv-rows';
     now.innerHTML = row('time', fmt(i * k)) + row('distance', ((S.d[i] - S.d[0]) / 1000).toFixed(2) + ' km') + row('height', Math.round(S.alt[i]) + ' m · ' + grade.toFixed(1) + ' %')
-      + row('power', Math.round(p3[i]) + ' W' + (target && target[i] != null ? ` <small>(target ${Math.round(target[i])})</small>` : ''))
+      + row('power', Math.round(p3[i]) + ' W' + (free && free[i] ? ' <small>(all out)</small>' : target && target[i] != null ? ` <small>(target ${Math.round(target[i])})</small>` : ''))
       + (has.hr ? row('heart rate', S.hr[i] != null ? '♥ ' + S.hr[i] : '–', '#ff8a80') : '') + (has.cad ? row('cadence', (S.cad[i] || 0) + ' rpm', '#8fd3ff') : '')
       + row('speed', (S.v[i] * 3.6).toFixed(1) + ' km/h', '#9be39b');
     mark(i);
