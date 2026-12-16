@@ -60,6 +60,10 @@ export async function run() {
   // the ride you were on before the page went (a new version, the browser closed): carry on with it, the same recording
   const contOf = () => LAST && LAST.logT && LAST.course === sel.course && (LAST.dist > 50 || LAST.secs > 60) && Date.now() - LAST.at < 45 * 60e3 ? LAST : null;
   if (contOf()) sel.from = 'cont';
+  // the workout that was under way in that ride (the tab was closed, a new version): still chosen, carried on at its minute
+  // (after "Remove" it stays off: the start writes no workout at all, a removal writes null)
+  const WO_NOW = (() => { try { const w = JSON.parse(ls(K('workout-now')) || 'null'); return w && Date.now() - w.at < 45 * 60e3 && WORKOUTS.some(x => x.id === w.id) ? w : null; } catch { return null; } })();
+  if (contOf() && WO_NOW && !('workout' in NEXT)) sel.workout = WO_NOW.id;
   const startS = () => { const cont = sel.from === 'cont' ? contOf() : null; return (cont ? cont.s : sel.from !== 'start' ? lastAt() : null) || 0; };
   const prepKey = () => sel.course + '@' + Math.round(startS() / 500);
   function ensurePrep() {
@@ -330,9 +334,10 @@ export async function run() {
       if (planner) planner.togglePlanner({});
       const W = Math.max(50, Math.min(600, +(ls(K('demo-w')) || 180)));
       try { history.replaceState(null, '', '?course=' + encodeURIComponent(sel.course)); } catch {}
-      const wo = sel.workout; sel.workout = null; keep();          // a workout is for this ride; the route and the trainer or demo stay
+      const wo = sel.workout; delete sel.workout; keep();          // a workout is for this ride; the route and the trainer or demo stay
       home.remove(); css.remove(); document.body.classList.remove('home');
       const cont = sel.from === 'cont' ? contOf() : null;
+      if (!cont || wo !== (WO_NOW && WO_NOW.id)) ls(K('workout-now'), null);   // the workout under way carries on only with the same ride and the same workout
       resolve({ course: sel.course, s: cont ? cont.s : sel.from !== 'start' ? lastAt() : null, cont: cont ? { logT: cont.logT, secs: cont.secs, dist: cont.dist } : null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr });
     };
     ridesTable($('s-rides'), 3, true);

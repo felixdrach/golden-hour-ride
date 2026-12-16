@@ -531,6 +531,7 @@ export async function init(ctx) {
   // for the start screen
   st.workouts = WORKOUTS.map(w => ({ id: w.id, name: w.name, mins: w.steps.reduce((a, s) => a + s[0], 0), steps: expand(w) }));
   st.startWorkout = id => { const w = WORKOUTS.find(x => x.id === id); if (w) start(w); };
+  st.workoutNow = () => wo.plan ? wo.plan.id : null;
   st.allRides = () => allRides();
   st.ftpNow = () => FTP;
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;

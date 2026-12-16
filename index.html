@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 135 · 14.12. 23:10';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 136 · 16.12. 10:31';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -3943,7 +3943,7 @@ setInterval(() => {
     #startcard button { display: block; width: 100%; font: inherit; font-size: 15px; color: #fff; padding: 13px; margin-top: 8px; border-radius: 12px; cursor: pointer;
       background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); }
     #startcard button.go { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
-    #startcard .demo { display: flex; gap: 8px; align-items: center; margin-top: 8px; } #startcard .demo button { margin: 0; flex: 1; }
+    #startcard .demo { display: flex; gap: 8px; align-items: center; margin-top: 8px; } #startcard .demo button { margin: 0; flex: 1; } #startcard .demo[hidden] { display: none; }
     #startcard .demo input { width: 78px; font: inherit; font-size: 15px; padding: 12px 8px; border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; text-align: center; }
     #startcard .wait { font-size: 12.5px; opacity: .8; margin-top: 10px; min-height: 1em; }
     body.clean #startcard { display: none; }`;
@@ -3959,13 +3959,20 @@ function waitAtStart() {
   const demo = !st.trainer && (CHOICE ? !!CHOICE.demo : resumeDemo);
   if (!demo) { st.target = 0; $('pwr').value = 0; }                       // waiting for the trainer: no made-up power meanwhile
   const card = document.createElement('div'); card.id = 'startcard';
-  card.innerHTML = `<h3>Ready at the start</h3><p id="wt-msg">${demo ? 'Set off when you are ready.' : 'Waiting for the trainer…'}</p><button class="go" id="wt-bt">${demo ? 'Set off' : 'Connect the trainer'}</button>`;
+  const demoW = +(localStorage.getItem('golden-hour-ride-demo-w') || 180);
+  card.innerHTML = `<h3>Ready at the start</h3><p id="wt-msg">${demo ? 'Set off when you are ready.' : 'Waiting for the trainer…'}</p><button class="go" id="wt-bt">${demo ? 'Set off' : 'Connect the trainer'}</button>` +
+    (demo ? '' : `<div class="demo" id="wt-dm"><input id="wt-w" type="number" min="50" max="600" step="10" value="${demoW}" aria-label="Demo power in watts"><button id="wt-demo">Demo ride (watts)</button></div>`);
   document.body.append(card);
   const go = () => { card.remove(); clearInterval(waitTimer); st.hold = st.holdTrainer = false; };
   $('wt-bt').onclick = () => { if (demo || st.trainer) go(); else $('bt').click(); };
+  // no trainer at hand: ride this one as a demo with a set power (in a workout the workout sets the power)
+  if (!demo) {
+    $('wt-w').addEventListener('keydown', e => e.stopPropagation());
+    $('wt-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('wt-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); go(); };
+  }
   waitTimer = setInterval(() => {
     if (demo) return;
-    if (st.trainer) { $('wt-msg').textContent = 'Trainer connected: pedal to set off.'; $('wt-bt').hidden = true; }
+    if (st.trainer) { $('wt-msg').textContent = 'Trainer connected: pedal to set off.'; $('wt-bt').hidden = true; if ($('wt-dm')) $('wt-dm').hidden = true; }
     else if (st.autoJoin) $('wt-msg').textContent = `Looking for ${st.autoJoin}… (wake it by pedalling)`;
     if (st.trainer && st.power > 5) go();
   }, 300);
@@ -4175,11 +4182,17 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   // what was picked on the start screen
   if (CHOICE && !resume) {
     if (CHOICE.demo) setTarget(CHOICE.demo);
-    if (CHOICE.workout && st.startWorkout) st.startWorkout(CHOICE.workout);
+    // (carrying on with the ride carries on with its workout at the same minute: js/training.js; not started again here)
+    if (CHOICE.workout && st.startWorkout && !(st.workoutNow && st.workoutNow() === CHOICE.workout)) st.startWorkout(CHOICE.workout);
   }
   // back to the start screen from the Ride menu (the ride so far is kept)
   const homeBtn = document.createElement('button'); homeBtn.id = 'homebtn'; homeBtn.textContent = '⌂ Start screen'; homeBtn.title = 'Routes, rides, workouts and settings';
-  homeBtn.onclick = async () => { try { if (st.flush) await st.flush(); } catch {} location.href = '?home'; };
+  // the workout under way stays chosen there, as the route does
+  homeBtn.onclick = async () => {
+    try { if (st.flush) await st.flush(); } catch {}
+    try { const id = st.workoutNow && st.workoutNow(); if (id) { const n = JSON.parse(localStorage.getItem('golden-hour-ride-next') || '{}') || {}; n.workout = id; localStorage.setItem('golden-hour-ride-next', JSON.stringify(n)); } } catch {}
+    location.href = '?home';
+  };
   $('ctl').append(homeBtn);
 }
 // where you are, kept now and then: the start screen offers to ride on from there next time
