@@ -199,7 +199,7 @@ import { note as loadNote } from './js/loadlog.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 153 · 18.12. 20:12';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 154 · 18.12. 20:47';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -253,9 +253,15 @@ const imgTex = (img, srgb) => {
 /* ---------- cloud shadows: patches of shade drifting across everything the sun lights (houses, roads, trees, land).
    Added to three's own light code, so every lit material has it; how dark, and whether at all, follows the weather. ---------- */
 const CLOUD_SH = { value: { x: 0, y: 0, z: 5, w: 2.2 } };          // time, strength, drift (m/s east, south)
-for (const k of ['standard', 'physical', 'lambert', 'phong']) THREE.ShaderLib[k].uniforms.uCloudSh = CLOUD_SH;
+// how much of the light in the shade comes from the sky (the environment map): on a clear day far less than the sun's, so
+// shadows read and a wall turned from the sun is darker than one facing it. x: diffuse, y: reflections. Set by the weather.
+const SKY_AMT = { value: { x: 1, y: 1 } };
+for (const k of ['standard', 'physical', 'lambert', 'phong']) { THREE.ShaderLib[k].uniforms.uCloudSh = CLOUD_SH; THREE.ShaderLib[k].uniforms.uSkyAmt = SKY_AMT; }
+THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
+  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', 'iblIrradiance += getIBLIrradiance( geometryNormal ) * uSkyAmt.x;')
+  .replace('radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * uSkyAmt.y;');
 THREE.ShaderChunk.lights_pars_begin += `
-uniform vec4 uCloudSh;
+uniform vec4 uCloudSh; uniform vec2 uSkyAmt;
 float clH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float clN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(clH(i), clH(i + vec2(1, 0)), f.x), mix(clH(i + vec2(0, 1)), clH(i + vec2(1, 1)), f.x), f.y); }
 float cloudShadeAt(vec3 vp) {
@@ -2874,7 +2880,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       float rect(vec2 p, vec2 lo, vec2 hi, vec2 aa) { vec2 a = smoothstep(lo - aa, lo + aa, p) * (1. - smoothstep(hi - aa, hi + aa, p)); return a.x * a.y; }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(fh(vec3(i, 1.)), fh(vec3(i + vec2(1, 0), 1.)), f.x), mix(fh(vec3(i + vec2(0, 1), 1.)), fh(vec3(i + vec2(1, 1), 1.)), f.x), f.y); }
       ` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      vec3 facGlow = vec3(0.); float facGlass = 0.;
+      vec3 facGlow = vec3(0.); float facGlass = 0., facH = 0.;     // facH: the wall's relief in metres (bump, see normal_fragment_maps)
       if (vInfo2.w >= 0.) {
         vec3 base = diffuseColor.rgb, c = base;
         float u = vFac.x, v = vFac.y, W = vFac.z, Hs = vInfo.x, style = vInfo.y, seed = vInfo.z, front = vInfo.w;
@@ -2889,12 +2895,17 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           float mort = (1. - rect(f, vec2(0.04, 0.12), vec2(0.96, 0.88), fwidth(f))) * (1. - smoothstep(0.01, 0.04, fwidth(v)));
           c = base * vec3(0.62, 0.3, 0.22) * (0.85 + 0.3 * fh(vec3(row, col, seed)));
           c = mix(c, vec3(0.68, 0.65, 0.6), mort * 0.7);
+          facH -= mort * 0.01;
         } else if (style == 3.) {                            // boards
           float bd = floor(u / 0.3); c = base * (0.82 + 0.28 * fh(vec3(bd, seed, 3.)));
           c *= 1. - 0.35 * (1. - smoothstep(0.0, 0.08, fract(u / 0.3))) * (1. - smoothstep(0.01, 0.05, fwidth(u)));
+          facH -= 0.012 * (1. - smoothstep(0.0, 0.06, fract(u / 0.3)));
         } else {                                             // render: its grain, cloudy patches where it has weathered
           float near = 1. - smoothstep(0.02, 0.08, fwidth(u));
-          c = base * (0.9 + 0.07 * vn(vec2(u, v) * 0.9 + seed) + near * 0.06 * (vn(vec2(u, v) * 14.) - 0.5));
+          c = base * (0.88 + 0.1 * vn(vec2(u, v) * 0.9 + seed) + near * 0.06 * (vn(vec2(u, v) * 14.) - 0.5));
+          // the render's texture: a coarse throw (scratch or rough-cast, by house) that catches the low sun; it fades with distance
+          float rough = 0.6 + 0.8 * fh(vec3(seed, 4., 4.));
+          facH += near * rough * (0.004 * vn(vec2(u, v) * 9.) + 0.0025 * vn(vec2(u, v) * 31. + 5.));
         }
         c *= 0.9 + 0.1 * smoothstep(0., 1.2, v);              // a little grime along the foot
         c *= 0.86 + 0.14 * smoothstep(0., 0.35, min(u, W - u));  // the corners a shade darker
@@ -2931,6 +2942,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           if (b.x < 0.24) beam = max(beam, 1. - smoothstep(0.05, 0.05 + aa.y * 4., bl * 0.35));
           if (b.x > 0.76) beam = max(beam, 1. - smoothstep(0.05, 0.05 + aa.y * 4., br * 0.35));
           c = mix(c, vec3(0.2, 0.12, 0.07), beam);
+          facH += beam * 0.03;
         }
         // shutters
         if (win && !shopHere && shut > 0. && style < 3.) {
@@ -2938,6 +2950,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           float sh = rect(b, vec2(wl.x - 0.15, wl.y), vec2(wl.x - 0.01, wh.y), aa) + rect(b, vec2(wh.x + 0.01, wl.y), vec2(wh.x + 0.15, wh.y), aa);
           sc *= 0.85 + 0.15 * step(0.5, fract(b.y * 28.));
           c = mix(c, sc, sh);
+          facH += sh * 0.03;
         }
         // newer houses have roller shutters instead: the box over the window, and on some windows the shutter part way down
         float roll = 0.;
@@ -2952,6 +2965,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           if (lit) { glass = shopHere ? vec3(1., 0.86, 0.62) : vec3(1., 0.72, 0.4) * (0.7 + 0.3 * fh(vec3(seed, bi, si + 9.))); facGlow = glass * gl * (1. - bars) * (shopHere ? 1.6 : 1.1) * smoothstep(0.2, 0.6, uWinLit); }
           c = mix(c, frame, fr); c = mix(c, mix(glass, frame, bars), gl);
           facGlass = gl * (1. - bars);                         // the glass is smooth: it mirrors the sky and the street
+          facH -= fr * 0.06 + gl * (1. - bars) * 0.1;          // set back in the wall: the frame a little, the glass more
           if (shut == 0. && (style == 0. || style == 1.) && !shopHere && fh(vec3(seed, 31., 2.)) < 0.75) {
             vec3 rc = fh(vec3(seed, 32., 2.)) < 0.6 ? vec3(0.74, 0.74, 0.72) : vec3(0.27, 0.28, 0.3);
             float slat = 0.85 + 0.15 * step(0.5, fract(b.y * 40.));
@@ -2964,7 +2978,8 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           float rv = rect(b, wl, vec2(wh.x, wh.y), aa) * (1. - rect(b, wl + vec2(0.04, 0.), wh - vec2(0., 0.06), aa));
           c *= 1. - 0.45 * rv * (1. - bars);
           if (style != 2.) {
-            c = mix(c, vec3(0.8, 0.79, 0.76), rect(b, vec2(wl.x - 0.05, wl.y - 0.06), vec2(wh.x + 0.05, wl.y - 0.025), aa));
+            float sill = rect(b, vec2(wl.x - 0.05, wl.y - 0.06), vec2(wh.x + 0.05, wl.y - 0.025), aa);
+            c = mix(c, vec3(0.8, 0.79, 0.76), sill); facH += sill * 0.05;
             c *= 1. - 0.08 * rect(b, vec2(wl.x, wl.y - 0.35), vec2(wh.x, wl.y - 0.06), aa) * smoothstep(wl.y - 0.35, wl.y - 0.06, b.y);
           }
         }
@@ -2979,12 +2994,22 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
           float dr = rect(b, dl, dh, aa), fr = rect(b, dl - vec2(0.03, 0.), dh + vec2(0.03, 0.03), aa);
           wood *= 0.88 + 0.12 * step(0.5, fract((doorK > 1.5 ? b.x * 9. : b.y * 6.)));
           c = mix(c, vec3(0.85, 0.84, 0.8), fr * (doorK > 1.5 ? 0. : 1.)); c = mix(c, wood, dr);
+          facH -= dr * 0.12;
         }
         c = mix(c, base * vec3(0.5, 0.48, 0.46) + vec3(0.1), plinth);     // the plinth
+        facH += plinth * 0.04;
         if (v < 0.) c = mix(vec3(0.42, 0.4, 0.38), base * 0.5, 0.3);
         diffuseColor.rgb = c;
       }`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += facGlow * 2.5;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.06, facGlass);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.06, facGlass);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {                                                    // the relief: tilt the wall's facing by how facH changes across the pixel
+        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+        float det = dot(sx, r1) * faceDirection;
+        vec3 tilt = sign(det) * (dFdx(facH) * r1 + dFdy(facH) * r2) / max(abs(det), 1e-12);
+        tilt *= min(1., 1.5 / max(length(tilt), 1e-6));                 // never more than a steep edge, never NaN (a stray NaN lets the glow smear it over the screen)
+        normal = normalize(normal - tilt);
+      }`);
   };
   const hip = new THREE.BufferGeometry();          // a hipped roof: four slopes up to a short ridge
   hip.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -3713,7 +3738,7 @@ const hz = [hazeCol.r, hazeCol.g, hazeCol.b], grey = (r, g, b) => [r * hazeLum, 
 const warmLit = grey(2.6, 1.75, 1.05), warmDark = grey(0.42, 0.45, 0.58);
 const WEATHER = {
   day:      { sun: 8.5, sunCol: [1, 0.97, 0.9], hemi: 3.0, fog: 0.00012, fogCol: grey(0.5, 0.6, 0.76), dome: 1, domeH: grey(0.2, 0.32, 0.62), domeZ: grey(0.05, 0.12, 0.46), envH: grey(0.62, 0.64, 0.68), envZ: grey(0.5, 0.55, 0.64),
-              cloud: 0.85, cLit: grey(1.5, 1.5, 1.52), cDark: grey(0.68, 0.72, 0.82), mote: 0, rays: 0.3, rain: 0, rough: 1, tint: 1.12, ground: 1.08, paint: 0, expo: 0.42 },
+              cloud: 0.85, cLit: grey(1.5, 1.5, 1.52), cDark: grey(0.68, 0.72, 0.82), mote: 0, rays: 0.3, rain: 0, rough: 1, tint: 1.12, ground: 1.08, paint: 0, expo: 0.47 },
   golden:   { sun: 10,  sunCol: [1, 0.69, 0.44], hemi: 2.7, fog: 0.0007, fogCol: hz, dome: 0, domeH: hz, domeZ: hz,
               cloud: 1, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1, rain: 0, rough: 1, tint: 1, ground: 1, paint: 0, expo: 0.37 },
   overcast: { sun: 1.5, sunCol: [1, 1, 1], hemi: 7, fog: 0.0008, fogCol: grey(0.8, 0.83, 0.88), dome: 1, domeH: grey(0.8, 0.83, 0.88), domeZ: grey(0.5, 0.53, 0.6),
@@ -3742,6 +3767,7 @@ function refreshHaze() {
 }
 for (const k in WEATHER) WEATHER[k].snow ??= 0;
 // how dark the shadows of passing clouds are: some on a fair day and in the evening, none under a closed sky or at night
+for (const k in WEATHER) WEATHER[k].sky ??= { day: 0.3, golden: 0.5, snow: 0.75, mist: 0.85 }[k] ?? 1;      // sky light in the shade (SKY_AMT)
 for (const k in WEATHER) WEATHER[k].cshade = { day: 0.8, golden: 0.55, snow: 0.3 }[k] || 0;
 // how many windows are lit: a few in the golden hour, most under the stars
 for (const [k, v] of Object.entries({ golden: 0.4, overcast: 0.3, rain: 0.55, mist: 0.5, starry: 1, snow: 0.6 })) if (WEATHER[k]) WEATHER[k].lit ??= v;
@@ -3774,6 +3800,7 @@ function stepWeather(dt) {
     if (Array.isArray(a)) for (let i = 0; i < a.length; i++) a[i] += (b[i] - a[i]) * k;
     else wx[key] += (b - a) * (key === 'dome' ? Math.min(1, dt * (SCENERY !== null ? 0.25 : 4)) : k);      // the cloud lid closes fast, so the sun doesn't linger
   }
+  SKY_AMT.value.x = wx.sky; SKY_AMT.value.y = 0.5 + 0.5 * wx.sky;
   CLOUD_SH.value.y = wx.cshade; CLOUD_SH.value.x = uTime.value % 20000;
   sun.intensity = wx.sun; sun.color.setRGB(wx.sunCol[0], wx.sunCol[1], wx.sunCol[2], THREE.SRGBColorSpace);
   hemi.intensity = wx.hemi;
@@ -4041,7 +4068,7 @@ try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); session
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
 else if (CHOICE && CHOICE.s != null) st.s = CHOICE.s;               // ride on from the spot of last time
-window.ride = st; st.cloudSh = CLOUD_SH; st.sunDir = sunDir; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
+window.ride = st; st.cloudSh = CLOUD_SH; st.skyAmt = SKY_AMT; st.sunDir = sunDir; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
