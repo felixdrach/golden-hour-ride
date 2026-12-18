@@ -411,10 +411,10 @@ export async function run() {
     };
   }
   function drawPlan() {
-    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>Plan a new route</h1><p class="sub">Places along the way, or a GPX file. Building takes about a minute.</p></div>
+    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>Plan a new route</h1><p class="sub">Places along the way, a GPX file, or a ride or route from Strava. Building takes about a minute.</p></div>
       <div class="glass sec" id="p-box"></div>`;
-    import('./planner.js').then(p => { if (view !== 'plan') return; planner = p;
-      p.togglePlanner({ embed: $('p-box'), onClose: () => { planner = null; if (view === 'plan') show('routes'); },
+    import('./planner.js').then(p => { if (view !== 'plan') return; planner = p; const sv = svBack; svBack = false;
+      p.togglePlanner({ embed: $('p-box'), strava: sv, onClose: () => { planner = null; if (view === 'plan') show('routes'); },
         onBuilt: id => { sel.course = id; sel.from = 'start'; keep(); location.href = '?home'; } }); });
   }
 
@@ -520,7 +520,12 @@ export async function run() {
     for (const id of ['h-sv', 'h-sv3']) if ($(id)) $(id).onclick = signIn;
   }
 
-  drawMe(); show('start');
+  // back from Strava after allowing it to read your rides (the planner's "From Strava" asked): straight back to that list
+  let svBack = false;
+  if (new URLSearchParams(location.search).get('plan') === 'strava') {
+    svBack = true; try { history.replaceState(null, '', location.pathname + location.search.replace(/&plan=strava\b|\bplan=strava&?/, '')); } catch {}
+  }
+  drawMe(); show(svBack ? 'plan' : 'start');
   pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)
   // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
   if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })

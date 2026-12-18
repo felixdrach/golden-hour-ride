@@ -33,12 +33,17 @@ const CSS = `
   #planner .star { border: none; background: none; font-size: 17px; padding: 0 4px; color: #ffcf6b; }
   #planner .muted { opacity: .65; }
   #planner .top { display: flex; justify-content: space-between; align-items: center; }
+  #planner #pl-sv h4 { margin: 12px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
+  #planner .svrow { display: flex; align-items: center; gap: 10px; padding: 6px 2px; border-top: 1px solid rgba(255,255,255,.14); }
+  #planner .svrow .n { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; } #planner .svrow .n small { display: block; opacity: .6; margin-top: 2px; } #planner .svrow button { flex: none; }
+  #planner #pl-svr, #planner #pl-svt { max-height: 330px; overflow: auto; }
+  #planner button.svb { background: #fc4c02; border-color: #ff7a40; font-weight: 600; }
 `;
 
 let panel = null, onCloseNow = null;
 
 // embed: drawn into the start screen (a box given), without the list of routes (the start screen shows those)
-export async function togglePlanner({ current, embed, onClose, onBuilt }) {
+export async function togglePlanner({ current, embed, onClose, onBuilt, strava }) {
   if (panel) { panel.remove(); panel = null; if (onCloseNow) { const f = onCloseNow; onCloseNow = null; f(); } return; }
   onCloseNow = onClose || null;
   if (!document.getElementById('planner-css')) { const s = document.createElement('style'); s.id = 'planner-css'; s.textContent = CSS; document.head.append(s); }
@@ -60,7 +65,8 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px" class="listpart">Your routes</h3>
     <div id="pl-list"></div>
-    <div class="row" style="margin-top:8px"><button id="pl-import" title="A GPX file from Komoot, Strava, Garmin Connect and the like, or a route saved here">Open a route or GPX file…</button><input type="file" id="pl-file" accept=".json,.gpx,application/json,application/gpx+xml" style="display:none"></div>
+    <div class="row" style="margin-top:8px"><button id="pl-import" title="A GPX file from Komoot, Strava, Garmin Connect and the like, or a route saved here">Open a route or GPX file…</button><button id="pl-strava" title="A ride you recorded on Strava, or a route you planned there">From Strava…</button><input type="file" id="pl-file" accept=".json,.gpx,application/json,application/gpx+xml" style="display:none"></div>
+    <div id="pl-sv"></div>
     <div class="muted listpart" style="margin-top:10px;font-size:11px">Saved in this browser. Terrain tiles are kept too, so routes nearby build faster.</div>`;
   const $ = id => panel.querySelector('#' + id);
   $('pl-close').onclick = () => togglePlanner({});
@@ -179,27 +185,137 @@ export async function togglePlanner({ current, embed, onClose, onBuilt }) {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     const text = await f.text();
     if (/\.gpx$/i.test(f.name) || /<gpx[\s>]/.test(text.slice(0, 2000))) {          // a GPX route: built along its own track
-      logBox.textContent = ''; $('pl-build').disabled = true;
-      try {
-        const { buildCourse, readGpx, placeAt } = await import('./builder.js');
+      await buildTrack(async () => {
+        const { readGpx } = await import('./builder.js');
         const g = readGpx(text);
         log(`GPX: ${g.ll.length} points${g.loop ? ', a round trip' : ''}`);
-        const a = await placeAt(...g.ll[0]), mid = await placeAt(...g.ll[Math.floor(g.ll.length / 2)]);
-        const places = g.loop ? [a, mid] : [a, mid, await placeAt(...g.ll[g.ll.length - 1])];
-        const { id, warnings, quality: built } = await buildCourse({ places, loop: g.loop, track: g.ll, name: $('pl-name').value.trim() || g.name || f.name.replace(/\.gpx$/i, ''),
-          quality: $('pl-wait').checked ? 'survey' : 'quick' }, log);
-        log(built === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
-        for (const w of warnings) { const sp = document.createElement('div'); sp.className = 'warn'; sp.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(sp); }
-        await drawList();
-        const go = document.createElement('button'); go.className = 'go'; go.textContent = onBuilt ? 'Choose this route' : 'Ride it now'; go.style.marginTop = '8px';
-        go.onclick = () => ride(id); logBox.after(go);
-      } catch (err) { log('Could not build that route: ' + err.message); }
-      $('pl-build').disabled = false;
+        return { ...g, name: g.name || f.name.replace(/\.gpx$/i, '') };
+      });
       return;
     }
     try { const r = await store.importCourse(text); await drawList(); log('Opened: ' + r.info.name); }
     catch (err) { log('Could not open that file: ' + err.message); }
   };
+  // A route along a track of its own (a GPX file, a ride or route from Strava): the places named from its start, middle
+  // and end, then built like any other. One at a time; id: a fixed one (a Strava ride is kept once, under its own id).
+  let building = false;
+  async function buildTrack(get, id) {
+    if (building) return false;
+    building = true; logBox.textContent = ''; $('pl-build').disabled = true; svButtons(true);
+    panel.querySelectorAll('.pl-go').forEach(b => b.remove());
+    try { logBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {}
+    let ok = false;
+    try {
+      const g = await get();
+      const { buildCourse, placeAt } = await import('./builder.js');
+      const a = await placeAt(...g.ll[0]), mid = await placeAt(...g.ll[Math.floor(g.ll.length / 2)]);
+      const places = g.loop ? [a, mid] : [a, mid, await placeAt(...g.ll[g.ll.length - 1])];
+      const r = await buildCourse({ places, loop: g.loop, track: g.ll, id, name: $('pl-name').value.trim() || g.name, quality: $('pl-wait').checked ? 'survey' : 'quick' }, log);
+      log(r.quality === 'quick' ? 'The 1 m survey heights load in the background while you ride.' : 'Built with the 1 m survey heights.');
+      for (const w of r.warnings) { const sp = document.createElement('div'); sp.className = 'warn'; sp.textContent = '⚠ ' + w; logBox.append('\n'); logBox.append(sp); }
+      await drawList();
+      const go = document.createElement('button'); go.className = 'go pl-go'; go.textContent = onBuilt ? 'Choose this route' : 'Ride it now'; go.style.marginTop = '8px';
+      go.onclick = () => ride(r.id); logBox.after(go); ok = true;
+    } catch (err) { log('Could not build that route: ' + err.message); }
+    building = false; $('pl-build').disabled = !plan; svButtons(false);
+    return ok;
+  }
+
+  // ---- From Strava: your recorded rides (with GPS) and your planned routes, each built here along its own track ----
+  const svBox = $('pl-sv');
+  const svButtons = off => svBox.querySelectorAll('button[data-sv]').forEach(b => { b.disabled = off; });
+  const fmtKm = m => (m / 1000).toFixed(m < 100000 ? 1 : 0) + ' km';
+  async function svFetch(path) {               // { r } or { need } (sign in again, with reading allowed) or { err }
+    let tk = null;
+    try { tk = await (await import('./training.js')).stravaAccess(); } catch (e) { return { err: 'Could not reach Strava: ' + e.message }; }
+    if (!tk) return { need: true };
+    const r = await fetch(path, { headers: { Authorization: 'Bearer ' + tk } }).catch(() => null);
+    if (!r) return { err: 'No connection to the server.' };
+    if (r.status === 401 || r.status === 403) return { need: true };
+    if (r.status === 429) return { err: 'Strava is busy with too many requests just now. Try again in a quarter of an hour.' };
+    if (r.status === 503) return { err: 'Strava is not set up on this server.' };
+    if (!r.ok) return { err: `Strava did not answer (${r.status}). Try again in a moment.` };
+    return { r };
+  }
+  const svNeed = () => {
+    svBox.innerHTML = `<h4>From Strava</h4><p>To list your rides and routes, Strava needs your OK for this app to read them (until now it could only upload).</p>
+      ${embed ? '<button class="svb" id="pl-svgo">Connect with Strava</button>' : '<p class="muted">Do that on the start screen: Routes → Plan a new route → From Strava.</p>'}`;
+    if (embed) $('pl-svgo').onclick = () => { location.href = '/strava/login?back=' + encodeURIComponent('/?home&plan=strava'); };
+  };
+  const RIDES = new Set(['Ride', 'GravelRide', 'MountainBikeRide', 'EBikeRide', 'EMountainBikeRide', 'Handcycle', 'Velomobile']);
+  let svPage = 1, svRides = [], svRoutes = [], svMore = false, svOpen = false;
+  async function svList() {
+    if (svOpen) { svOpen = false; svBox.innerHTML = ''; return; }
+    svOpen = true; svPage = 1; svRides = []; svRoutes = [];
+    svBox.innerHTML = '<h4>From Strava</h4><p class="muted">Asking Strava…</p>';
+    const [a, b] = await Promise.all([svFetch('/strava/activities?page=1'), svFetch('/strava/routes?page=1')]);
+    if (!svOpen || !panel) return;
+    if (a.need || b.need) return svNeed();
+    if (a.err) { svBox.innerHTML = `<h4>From Strava</h4><p class="warn">⚠ ${hx(a.err)}</p>`; return; }
+    const acts = await a.r.json().catch(() => []);
+    svMore = Array.isArray(acts) && acts.length === 50;
+    svRides = (Array.isArray(acts) ? acts : []).filter(x => RIDES.has(x.sport_type || x.type) && !x.trainer && x.map && x.map.summary_polyline);
+    svRoutes = b.r ? await b.r.json().catch(() => []) : [];
+    if (!Array.isArray(svRoutes)) svRoutes = [];
+    await svDraw();
+  }
+  async function svDraw() {
+    const { cloud } = await import('./cloud.js');
+    const have = async id => !!(await store.getCourse(id).catch(() => null)) || !!(cloud.routes || []).some(x => x.id === id && !x.gone);
+    svBox.innerHTML = `<h4>From Strava · your rides</h4><div id="pl-svr"></div>${svMore ? '<button id="pl-svmore" style="margin-top:6px">Older rides…</button>' : ''}
+      <h4>From Strava · your routes</h4><div id="pl-svt"></div>`;
+    const table = async (box, items, none) => {
+      if (!items.length) { box.innerHTML = `<div class="muted">${none}</div>`; return; }
+      box.innerHTML = '';
+      for (const it of items) {
+        const tr = document.createElement('div'), there = await have(it.id); tr.className = 'svrow';
+        tr.innerHTML = `<div class="n"></div><button data-sv>${there ? (onBuilt ? 'Choose' : 'Ride') : 'Build'}</button>`;
+        const n = tr.querySelector('.n'); n.textContent = it.name || 'Untitled';
+        const sm = document.createElement('small'); sm.textContent = it.sub + (there ? ' · already in your routes' : ''); n.append(sm);
+        tr.querySelector('button').onclick = () => there ? ride(it.id) : buildTrack(it.get, it.id).then(ok => { if (ok) svDraw(); });
+        box.append(tr);
+      }
+      if (building) svButtons(true);
+    };
+    const day = s => { const d = new Date(String(s).slice(0, 10) + 'T12:00');      // (Strava's local time, marked as if UTC)
+      return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
+    await table($('pl-svr'), svRides.map(x => ({ id: 'my-sva' + x.id, name: x.name, sub: [day(x.start_date_local), fmtKm(x.distance || 0), Math.round(x.total_elevation_gain || 0) + ' m up'].filter(Boolean).join(' · '),
+      get: async () => {
+        log('Strava: the track of “' + (x.name || 'your ride') + '”…');
+        const q = await svFetch('/strava/activity/' + x.id);
+        if (q.need) { svNeed(); throw new Error('Strava needs your OK to read your rides'); }
+        if (q.err) throw new Error(q.err);
+        const { readRide } = await import('./builder.js');
+        const g = readRide(await q.r.json());
+        log(`  ${g.ll.length} points${g.loop ? ', a round trip' : ''} (stops and short turnarounds left out)`);
+        return { ...g, name: x.name };
+      } })), 'No rides with GPS among your latest on Strava.');
+    await table($('pl-svt'), svRoutes.filter(x => x.id_str || x.id).map(x => ({ id: 'my-svr' + (x.id_str || String(x.id)), name: x.name, sub: [fmtKm(x.distance || 0), Math.round(x.elevation_gain || 0) + ' m up'].join(' · '),
+      get: async () => {
+        log('Strava: the route “' + (x.name || 'your route') + '”…');
+        const q = await svFetch('/strava/route/' + (x.id_str || String(x.id)));
+        if (q.need) { svNeed(); throw new Error('Strava needs your OK to read your routes'); }
+        if (q.err) throw new Error(q.err);
+        const { readGpx } = await import('./builder.js');
+        const g = readGpx(await q.r.text());
+        log(`  ${g.ll.length} points${g.loop ? ', a round trip' : ''}`);
+        return { ...g, name: x.name || g.name };
+      } })), 'No routes saved on Strava.');
+    if ($('pl-svmore')) $('pl-svmore').onclick = async () => {
+      $('pl-svmore').disabled = true;
+      const a = await svFetch('/strava/activities?page=' + (svPage + 1));
+      if (!panel || !svOpen) return;
+      if (a.need) return svNeed();
+      if (a.err) { $('pl-svmore').disabled = false; log(a.err); return; }
+      const acts = await a.r.json().catch(() => []); svPage++;
+      svMore = Array.isArray(acts) && acts.length === 50;
+      svRides.push(...(Array.isArray(acts) ? acts : []).filter(x => RIDES.has(x.sport_type || x.type) && !x.trainer && x.map && x.map.summary_polyline));
+      svDraw();
+    };
+  }
+  $('pl-strava').onclick = () => svList();
+  if (strava) svList();
+
   store.keepStorage();
   drawList();
 }

@@ -42,7 +42,9 @@ er ist der einzige Tester.
 - `js/refine-worker.js` + `js/builder.js` — baut Routen (quick → part → survey), Overpass-Abfragen.
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).
-- `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen).
+- `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen); „From Strava…“ baut gefahrene Touren (GPS-Spur,
+  `readRide` in `builder.js`) und Strava-Routen nach, Id `my-sva<id>` / `my-svr<id>`. Braucht die Strava-Freigabe
+  `activity:read_all,read_all` (`/strava/activities`, `/strava/activity/<id>`, `/strava/routes`, `/strava/route/<id>` in `serve.py`).
 
 ## Offen
 

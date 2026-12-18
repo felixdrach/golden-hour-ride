@@ -50,6 +50,43 @@ export function readGpx(text) {
   return { ll: out, name: nm.trim(), loop: haversine(out[0], out[out.length - 1]) < 250 };
 }
 
+// A ride recorded on Strava (its GPS streams), to be ridden again here: the points while standing (at lights, at the
+// baker's) and the GPS wobble there dropped, and short turnarounds (a wrong turn and back, circling while waiting) cut
+// out. Anything longer than 400 m out and back is kept: a climb up to a viewpoint and down again was ridden on purpose.
+export function readRide(st) {
+  const ll = st && st.latlng && st.latlng.data, dist = st && st.distance && st.distance.data;
+  if (!Array.isArray(ll) || ll.length < 2) throw new Error('that ride has no GPS track');
+  const pts = [ll[0]]; let at = dist ? dist[0] : 0;
+  for (let i = 1; i < ll.length; i++) {
+    const p = ll[i]; if (!Array.isArray(p) || !isFinite(p[0]) || !isFinite(p[1])) continue;
+    const moved = haversine(pts[pts.length - 1], p);
+    const nx = ll[i + 1];                                                // a lone GPS jump, straight back after: dropped
+    if (moved > 150 && Array.isArray(nx) && haversine(pts[pts.length - 1], nx) < 60) continue;
+    if (moved > 5 && (!dist || dist[i] - at > 4)) { pts.push(p); at = dist ? dist[i] : 0; }
+  }
+  if (pts.length < 2) throw new Error('that ride has no GPS track');
+  const out = cutTurnarounds(pts, 400);
+  return { ll: out, loop: haversine(out[0], out[out.length - 1]) < 250 };
+}
+// A short way out and straight back (under `most` metres there and back) is cut, but only where the ride then goes on
+// somewhere else: 30 m before it and 30 m after it lie apart. The far end of a longer way out and back (a climb to a
+// viewpoint, the turning point of a whole out-and-back ride) and a hairpin are kept, as there the ride goes on back
+// alongside the way it came.
+function cutTurnarounds(pts, most) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
+  const at = (k, dir, m) => { let j = k; while (j + dir >= 0 && j + dir < pts.length && Math.abs(cum[j] - cum[k]) < m) j += dir; return pts[j]; };
+  const out = []; let i = 0;
+  while (i < pts.length) {
+    out.push(pts[i]);
+    let skip = -1;
+    for (let j = i + 1; j < pts.length && cum[j] - cum[i] < most; j++) if (cum[j] - cum[i] > 20 && haversine(pts[i], pts[j]) < 8) skip = j;
+    if (skip > 0 && (skip === pts.length - 1 || haversine(at(i, -1, 30), at(skip, 1, 30)) < 25)) skip = -1;
+    i = skip > 0 ? skip + 1 : i + 1;
+  }
+  return out;
+}
+
 /* ---------- route ---------- */
 // keep: the places asked for (lat, lon), in the order the route takes them. A stretch that reaches one of them is never
 // cut (an out-and-back to the place you want to ride to is the point of the route, not a detour). "Reaches" is where the

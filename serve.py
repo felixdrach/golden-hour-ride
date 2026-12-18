@@ -213,7 +213,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/strava/login':
             back = safe_back((q.get('back') or ['/'])[0])
             url = 'https://www.strava.com/oauth/authorize?' + urllib.parse.urlencode({'client_id': STRAVA_ID, 'response_type': 'code', 'approval_prompt': 'auto',
-                  'scope': 'activity:write', 'redirect_uri': self._base() + '/strava/callback', 'state': back})
+                  'scope': 'activity:write,activity:read_all,read_all', 'redirect_uri': self._base() + '/strava/callback', 'state': back})
             self.send_response(302); self.send_header('Location', url); self.end_headers(); return
         if path == '/strava/callback':
             back = safe_back((q.get('state') or ['/'])[0])
@@ -226,6 +226,31 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(data)))
             if tok and tok.get('athlete'): self.send_header('Set-Cookie', self._cookie(tok['athlete']))
             self.end_headers(); self.wfile.write(data); return
+        # reading your own rides and routes, to build one of them here (js/planner.js, "From Strava"): passed on as they
+        # are, with your own token; needs the reading scopes (an older sign-in that only allowed uploads gets a 401)
+        auth = ['-H', 'Authorization: ' + (self.headers.get('Authorization') or '')]
+        page = (q.get('page') or ['1'])[0]
+        page = page if page.isdigit() and 0 < int(page) < 100 else '1'
+        if path == '/strava/activities':
+            code, body = curl(auth + [f'https://www.strava.com/api/v3/athlete/activities?per_page=50&page={page}'])
+            return self._send(code, body, 'application/json')
+        if path.startswith('/strava/activity/'):
+            aid = path.rsplit('/', 1)[1]
+            if not aid.isdigit(): return self._json(400, {'error': 'bad id'})
+            code, body = curl(auth + [f'https://www.strava.com/api/v3/activities/{aid}/streams?keys=latlng,distance,time&key_by_type=true'])
+            return self._send(code, body, 'application/json')
+        if path == '/strava/routes':
+            code, body = curl(auth + ['https://www.strava.com/api/v3/athlete'])
+            try: who = json.loads(body).get('id') if code == 200 else None
+            except ValueError: who = None
+            if not who: return self._send(code if code != 200 else 502, body, 'application/json')
+            code, body = curl(auth + [f'https://www.strava.com/api/v3/athletes/{int(who)}/routes?per_page=50&page={page}'])
+            return self._send(code, body, 'application/json')
+        if path.startswith('/strava/route/'):
+            rid = path.rsplit('/', 1)[1]
+            if not rid.isdigit(): return self._json(400, {'error': 'bad id'})
+            code, body = curl(auth + ['-L', f'https://www.strava.com/api/v3/routes/{rid}/export_gpx'])
+            return self._send(code, body, 'application/gpx+xml' if code == 200 else 'application/json')
         if path.startswith('/strava/upload/'):
             up = path.rsplit('/', 1)[1]
             if not up.isdigit(): return self._json(400, {'error': 'bad id'})
