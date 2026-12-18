@@ -8,7 +8,7 @@ import { note } from './loadlog.js';
 const RADIUS = 700;           // the houses round the start: what one sees close by (the ride fetches those ahead as it goes)
 const SLOW = 60e3;            // after that "Start anyway" is offered (a bad night on the map servers must not keep you off the bike)
 const GOOD = ['part', 'survey'];
-const MAPCAP = 25;            // the start build waits for the map at most so long (js/refine-worker.js: mapWait), in s
+const MAPCAP = 15;            // the start build waits for the map at most so long (js/refine-worker.js: mapWait), in s
 // how long the map and the last steps took here last time (s), so the time left is told from this browser's own
 // experience with the map servers, not from a guess
 const KEEP = 'ghr-prep-times';

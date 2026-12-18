@@ -34,7 +34,7 @@ onmessage = async e => {
       postMessage({ log: 'Map: the map servers did not answer, on with the survey heights…' });     // (never a reload for nothing)
     }
     // a shipped course is built again along its own road, not routed afresh
-    const { warnings, quality, fetched } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: start ? 800 : ['quick', 'part'].includes(rec.info.quality) ? 2500 : 0, ...(start ? { mapNear: 800, mapWait: 25000, hurry: false, corridor: 400 } : { next: true }), status: st => postMessage({ status: st }) },
+    const { warnings, quality, fetched } = await buildCourse({ places: rec.resolved, names: rec.places, loop: rec.loop, id, quality: 'survey', track: rec.track || (rec.bundled ? fallback : undefined), fallback, focus, near: start ? 800 : ['quick', 'part'].includes(rec.info.quality) ? 2500 : 0, ...(start ? { mapNear: 800, mapWait: 15000, hurry: false, corridor: 400 } : { next: true }), status: st => postMessage({ status: st }) },
       msg => postMessage({ log: msg }), (n, total) => postMessage({ tile: n, total }));
     postMessage({ done: true, warnings, quality, fetched });
   } catch (err) { postMessage({ error: err.message }); }

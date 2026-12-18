@@ -586,7 +586,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
           mapAsk.done++; status({ stage: 'map', ...mapAsk });
         }
       };
-      await Promise.all([run(), run()]);
+      await Promise.all(mapWait ? [run(), run(), run()] : [run(), run()]);      // the start screen: three at a time
       if (!pruned) { pruned = true; store.pruneKind('ov_', 1500).catch(() => {}); }
       if (next < boxes.length) partial = true;
       if (failed && failed === done) throw new Error('OpenStreetMap (Overpass) did not answer; try again in a few minutes');
@@ -622,7 +622,9 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 6), mkRoads, 'roads', until), Promise.resolve([])])
       : quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
       // (the time limit only for the start screen's build: the build while riding takes its time, it must not end up without its map)
-      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads', mapWait ? until : Infinity), chunked(areas(800), mkMap, 'houses and woods', mapWait ? until : Infinity)])
+      // (the start screen's build: houses and woods only in a 400 m band, what one sees round the start; the houses
+      // themselves come in squares of their own, and the wider band with the first stretch while riding)
+      : big ? Promise.all([chunked(areas(300), mkRoads, 'roads', mapWait ? until : Infinity), chunked(areas(corridor ? Math.max(300, corridor) : 800), mkMap, 'houses and woods', mapWait ? until : Infinity)])
       : Promise.all([overpass(mkRoads(rbb), log, 150000, 2), overpass(mkMap(bb), log, 150000, 2)]);
     try {
       [ways, els] = await both;
