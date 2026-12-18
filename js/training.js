@@ -746,6 +746,36 @@ export async function init(ctx) {
     const cyy = c => Math.max(2, Math.min(H - 3, hBot - (c / HRMAX - 0.5) / 0.5 * (hBot - hTop)));
     const cadLine = (xs, cs) => { if (cs.some(c => c)) { g.globalAlpha = 0.85; line(xs, cs.map(c => c ? cyy(c) : null), '#9fd3ff', 1.3); g.globalAlpha = 1; } };
     const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
+    // at the white "now" line: a dot where each line is, and beside it a small tag with its number; tags that would
+    // touch slide apart (a thin stroke leads from the dot to its tag), so they never cover each other
+    const tags = (x, items) => {
+      items = items.filter(t => t.y != null && isFinite(t.y)).sort((a, b) => a.y - b.y);
+      if (!items.length) return;
+      g.font = '600 11px system-ui, sans-serif';
+      const th = 16, gap = 2, top = 2, bot = H - 22;
+      for (const t of items) { t.w = g.measureText(t.txt).width + 10; t.ty = Math.max(top + th / 2, Math.min(bot - th / 2, t.y)); }
+      for (let k = 0; k < 4; k++) {                      // push down, then back up from the foot, until nothing touches
+        for (let i = 1; i < items.length; i++) items[i].ty = Math.max(items[i].ty, items[i - 1].ty + th + gap);
+        if (items[items.length - 1].ty > bot - th / 2) items[items.length - 1].ty = bot - th / 2;
+        for (let i = items.length - 2; i >= 0; i--) items[i].ty = Math.min(items[i].ty, items[i + 1].ty - th - gap);
+        if (items[0].ty < top + th / 2) items[0].ty = top + th / 2;
+      }
+      const tw = Math.max(...items.map(t => t.w)), pr = pls.style.left === 'auto' ? pls.offsetWidth + 16 : 0;
+      const right = x + 14 + tw < W - pr, tx = right ? x + 12 : x - 12 - tw;
+      for (const t of items) {
+        const ex = right ? tx : tx + tw;
+        { g.strokeStyle = t.col; g.globalAlpha = 0.7; g.lineWidth = 1; g.beginPath(); g.moveTo(x, t.y); g.lineTo(ex, t.ty); g.stroke(); g.globalAlpha = 1; }
+        g.fillStyle = t.col; g.beginPath(); g.arc(x, t.y, 3.5, 0, 7); g.fill();
+        g.fillStyle = 'rgba(20,16,12,.78)'; g.beginPath(); g.roundRect(right ? tx : tx + tw - t.w, t.ty - th / 2, t.w, th, 5); g.fill();
+        g.fillStyle = t.col; g.textAlign = right ? 'left' : 'right'; g.textBaseline = 'middle';
+        g.fillText(t.txt, right ? tx + 5 : tx + tw - 5, t.ty + 0.5);
+      }
+      g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    };
+    const nowTags = (x, pY) => tags(x, [
+      { y: pY, col: '#ffcf8f', txt: Math.round(st.power) + ' W' },
+      hrNow ? { y: hy(hrNow), col: HZ.c[zoneOf(hrNow / HRMAX, HZ)], txt: '♥ ' + hrNow } : null,
+      sens.cad ? { y: cyy(sens.cad), col: '#9fd3ff', txt: '↻ ' + sens.cad } : null].filter(Boolean));
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
       for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
       g.strokeStyle = col; g.stroke(); };
@@ -770,6 +800,7 @@ export async function init(ctx) {
       for (let i = 1; i < xs.length; i++) if (hs[i] != null && hs[i - 1] != null) { g.beginPath(); g.moveTo(xs[i - 1], hy(hs[i - 1])); g.lineTo(xs[i], hy(hs[i])); g.strokeStyle = HZ.c[zoneOf(hs[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke();
       place(nx);
+      nowTags(nx, wy(st.power));
       sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), '−' + clock(Math.max(0, total - now)));      // ridden | still to go
       // (the gradient stands at the marker in the minimap's height profile)
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
@@ -814,10 +845,11 @@ export async function init(ctx) {
     for (let i = 1; i < xs.length; i++) if (sh[i] != null && sh[i - 1] != null && xs[i] - xs[i - 1] < 12) { g.beginPath(); g.moveTo(xs[i - 1], hy(sh[i - 1])); g.lineTo(xs[i], hy(sh[i])); g.strokeStyle = HZ.c[zoneOf(sh[i] / HRMAX, HZ)]; g.lineWidth = 2.4; g.stroke(); }
     g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx, H); g.stroke();
     const dot = (y, c, r) => { g.fillStyle = c; g.beginPath(); g.arc(mx, y, r, 0, 7); g.fill(); };
-    dot(py(st.power), '#ffcf8f', 4); if (hrNow) dot(hy(hrNow), HZ.c[zoneOf(hrNow / HRMAX, HZ)], 4); dot(ey(el[mx]), '#fff', 5);
+    dot(ey(el[mx]), '#fff', 5);
     const gr = (el[Math.min(cols, mx + 8)] - el[Math.max(0, mx - 8)]) / (16 * mpx) * 100;
     g.font = '500 13px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'right'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
     g.fillText((gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %', mx - 8, ey(el[mx]) - 8); g.shadowBlur = 0; g.textAlign = 'left';
+    nowTags(mx, py(st.power));
     nowLabels(mx, n);
     $('rb-a1').textContent = `LAST ${back / 1000} KM`; $('rb-a2').textContent = `NEXT ${ahead / 1000} KM ›`;
     $('rb-a3').textContent = ((st.dist - back) / 1000 > 0 ? ((st.dist - back) / 1000).toFixed(1) + ' km' : '');
