@@ -51,12 +51,22 @@ export function readGpx(text) {
 }
 
 /* ---------- route ---------- */
-// keep: the places asked for (lat, lon): a stretch that reaches one of them is never cut (an out-and-back to the place
-// you want to ride to is the point of the route, not a detour)
+// keep: the places asked for (lat, lon), in the order the route takes them. A stretch that reaches one of them is never
+// cut (an out-and-back to the place you want to ride to is the point of the route, not a detour). "Reaches" is where the
+// line comes nearest that place, in turn along the route: the router stops on the road nearest the address, which for a
+// house set back from the road, a works yard or a street found as a whole can be well over 80 m from the point found.
 function cutSpurs(pts, keep = []) {          // the router likes to dip into a village centre and back out: cut those out-and-back stretches
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
   const total = cum[cum.length - 1], LIMIT = Math.min(3500, total * 0.3), out = [];
+  // the point nearest each place, each searched from the one before (a place passed twice, as at the far end of a way
+  // out and back, is taken where the route gets to it in its turn), and the last point of the line
+  const hold = new Set([pts.length - 1]);
+  for (let m = 0, from = 0; m < keep.length; m++) {
+    let b = from, bd = Infinity;
+    for (let k = from; k < pts.length; k++) { const d = haversine(keep[m], pts[k]); if (d < bd) { bd = d; b = k; } }
+    if (m) hold.add(b); from = b;
+  }
   let i = 0;
   while (i < pts.length) {
     out.push(pts[i]);
@@ -65,7 +75,7 @@ function cutSpurs(pts, keep = []) {          // the router likes to dip into a v
       const run = cum[j] - cum[i], d = haversine(pts[i], pts[j]);
       if ((run > 20 && d < 8) || (run > 150 && d < 25 && d < run * 0.06)) skip = j;
     }
-    if (skip > 0 && keep.length) for (let k = i + 1; k < skip && skip > 0; k++) if (keep.some(w => haversine(w, pts[k]) < 80)) skip = -1;
+    if (skip > 0) for (let k = i + 1; k <= skip && skip > 0; k++) if (hold.has(k) || keep.some(w => haversine(w, pts[k]) < 80)) skip = -1;
     i = skip > 0 ? skip + 1 : i + 1;
   }
   return out;
