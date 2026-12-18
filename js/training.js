@@ -169,6 +169,13 @@ const WORKOUTS = [
   { id: 'quick20', warm: 'short', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [...WU.short, ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
   { id: 'ramp', goal: 'A test, not a training. Finds your current FTP, so that all workouts and zones are set to the right power. Repeat it every 4 to 6 weeks. The 75 % fits most riders, but it reads high if you have a strong sprint or short punch, and low if you are a steady "diesel". If the workouts then feel too hard or too easy, the 20-minute test is closer.', group: 'Test', name: 'Ramp test (FTP)', about: 'One-minute steps getting harder until you cannot hold them. Your FTP: 75 % of your best minute.', test: 'ramp', steps: [[5, 0.45], ...ramp] },
   { id: 'ftp20', warm: 'hard', goal: 'A test, not a training: 20 minutes as hard as you can hold them evenly. Your FTP is 95 % of the average. Harder to pace than the ramp, but closer for most riders, especially steady ones. The trainer lets go of the power (no ERG): you set the pace with your gears. Start at about your FTP, and only push on in the last five minutes.', group: 'Test', name: '20-minute test (FTP)', about: 'Twenty minutes all you can hold. Your FTP: 95 % of the average.', test: 'ftp20', steps: [...WU.hard, [5, 0.55], [20, 1.0, { free: true, cue: 'Even pace: start near FTP, push on in the last 5 minutes' }], [10, 0.5]] },
+  // RPO 1-12 (Gotti, Filipas et al., University of Milan, Int J Sports Med 2026): 1 minute all out, 20 minutes easy (about
+  // 100 W), 12 minutes all out; threshold = average of the 12 minutes − 5 % of the average of the 1 minute
+  { id: 'rpo112', warm: 'hard', group: 'Test', name: '1-12 test (FTP)', test: 'rpo112',
+    about: 'One minute all out, 20 minutes easy, twelve minutes all out. Your FTP: the 12 minutes less 5 % of the minute.',
+    goal: 'A test, not a training: the "Record Power Output 1-12" test from the University of Milan (2026). The one minute measures your punch, the twelve minutes your engine; taking 5 % of the minute off the twelve corrects for riders with a strong sprint, which makes a short test read too high. Shorter to suffer than the 20-minute test. Both efforts are all out and the trainer lets go of the power (no ERG): you set the pace with your gears. Go hard from the start in the minute; pace the twelve minutes evenly, start a little above FTP and push on in the last two. Honestly: the study was small (23 trained cyclists) and fits the group well, the single rider less exactly, so compare it with your other tests.',
+    steps: [...WU.hard, [1, 1.5, { free: true, cue: 'One minute all out: go from the start, hang on' }], [20, 0.4, { cue: 'Easy, about 100 W: let the legs come back' }],
+      [12, 1.05, { free: true, cue: 'Twelve minutes all out: even pace, push on in the last two' }], [10, 0.5]] },
 ];
 // "ou": a minute just over threshold, two just under, three times over
 // a step comes out as [seconds, share of FTP, options or undefined]
@@ -563,7 +570,7 @@ export async function init(ctx) {
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.marks = {}; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
@@ -585,7 +592,7 @@ export async function init(ctx) {
     const [dur, f, opt] = wo.steps[k], left = acc + dur - wo.t, target = targetOf(wo.steps[k]);
     const next = wo.steps[k + 1], free = !!(opt && opt.free);
     // a free step (sprint, 20-minute test): what you rode in it so far, from the recorded seconds
-    if (free && wo.fk !== k) { wo.fk = k; wo.fi0 = ride.samples.p.length; }
+    if (free && wo.fk !== k) { wo.fk = k; wo.fi0 = ride.samples.p.length; (wo.marks = wo.marks || {})[k] = wo.fi0; }
     let fAvg = 0, fPeak = 0;
     if (free) { const p = ride.samples.p.slice(wo.fi0); for (const v of p) { fAvg += v || 0; fPeak = Math.max(fPeak, v || 0); } fAvg = p.length ? fAvg / p.length : 0; }
     else if (wo.fk >= 0 && wo.fk === k - 1) { wo.lastFree = { k: wo.fk, avg: wo.fAvg, peak: wo.fPeak }; wo.fk = -1; }
@@ -594,9 +601,9 @@ export async function init(ctx) {
     const cap = wo.plan.hrCap && f >= 0.85 ? Math.round(hrMax() * wo.plan.hrCap) : 0;
     // what the ride bar shows: this step's target (or how hard you go in a free step) and a few words for the step
     wo.free = free; wo.shown = target;
-    wo.fNow = free ? (dur >= 120 ? `AVG ${Math.round(fAvg)} W` : `PEAK ${Math.round(fPeak)} W`) : '';
+    wo.fNow = free ? (dur >= 60 ? `AVG ${Math.round(fAvg)} W` : `PEAK ${Math.round(fPeak)} W`) : '';
     wo.cues = [opt && opt.cue,
-      after && (wo.steps[after.k][0] < 120 ? `That one: peak ${Math.round(after.peak)} W` : `That one: average ${Math.round(after.avg)} W`),
+      after && (wo.steps[after.k][0] < 60 ? `That one: peak ${Math.round(after.peak)} W` : `That one: average ${Math.round(after.avg)} W`),
       cap && `Heart rate ceiling ${cap} bpm${wo.cut < 1 ? ` · blocks ${Math.round((1 - wo.cut) * 100)} % easier` : ''}`].filter(Boolean);
     let x = 0; const bars = wo.steps.map(([d, ff], i) => {
       const w = d / total * 300, h = Math.min(1.3, ff) / 1.3 * 32, c = ff >= 1.05 ? '#ff8a6a' : ff >= 0.88 ? '#ffc46a' : ff >= 0.7 ? '#9fd88a' : '#8ab8e8';
@@ -604,7 +611,7 @@ export async function init(ctx) {
       x += w; return r;
     }).join('');
     box.innerHTML = `<button title="End the workout">✕</button><div class="t">${wo.name} · step ${k + 1} of ${wo.steps.length}${st.ergOn && st.ergOn() ? ' · ERG' : ''}</div>` +
-      (free ? `<div class="big">${Math.round(st.power || 0)} W<small>${mmss(left)} left · ${dur >= 120 ? `average ${Math.round(fAvg)} W · aim ~${target} W` : `peak ${Math.round(fPeak)} W`}</small></div>`
+      (free ? `<div class="big">${Math.round(st.power || 0)} W<small>${mmss(left)} left · ${dur >= 120 ? `average ${Math.round(fAvg)} W · aim ~${target} W` : dur >= 60 ? `average ${Math.round(fAvg)} W` : `peak ${Math.round(fPeak)} W`}</small></div>`
         : `<div class="big">${target} W<small>${mmss(left)} left${next ? ` · then ${next[2] && next[2].free ? 'all out' : targetOf(next) + ' W'}` : ''}</small></div>`) +
       wo.cues.map(c => `<div class="cue">${c}</div>`).join('') +
       `<svg viewBox="0 0 300 34" preserveAspectRatio="none">${bars}<rect x="${(wo.t / total * 300).toFixed(1)}" y="0" width="1.2" height="34" fill="#fff"/></svg>`;
@@ -619,19 +626,34 @@ export async function init(ctx) {
     // the ramp test ends when the step can no longer be held for eight seconds
     if (wo.plan && wo.plan.test === 'ramp' && k > 0) { wo.low = st.power < target * 0.6 ? (wo.low || 0) + 0.5 : 0; if (wo.low >= 8) testDone(); }
   }
-  // a test's result: the ramp 75 % of the best minute, the 20-minute test 95 % of the best 20 minutes; you decide whether it
+  // a test's result: the ramp 75 % of the best minute, the 20-minute test 95 % of the best 20 minutes, the 1-12 test the 12 minutes
+  // less 5 % of the minute; you decide whether it
   // becomes your FTP
   function testDone() {
-    const twenty = wo.plan.test === 'ftp20', win = twenty ? 1200 : 60, share = twenty ? 0.95 : 0.75, what = twenty ? '20 minutes' : 'minute';
-    const p = ride.samples.p.slice(wo.i0 || 0); let best = 0, sum = 0;
-    for (let i = 0; i < p.length; i++) { sum += p[i] || 0; if (i >= win) sum -= p[i - win] || 0; if (i >= win - 1) best = Math.max(best, sum / win); }
-    const name = twenty ? '20-minute test' : 'Ramp test';
+    const kind = wo.plan.test, twenty = kind === 'ftp20', rpo = kind === 'rpo112';
+    const p = ride.samples.p.slice(wo.i0 || 0);
+    // best average over win seconds in samples [a, b) of the test
+    const bestOf = (win, a = 0, b = p.length) => { let best = 0, sum = 0; for (let i = a; i < b; i++) { sum += p[i] || 0; if (i - a >= win) sum -= p[i - win] || 0; if (i - a >= win - 1) best = Math.max(best, sum / win); } return best; };
+    let best, ftp, what, name, extra = '';
+    if (rpo) {
+      // the two all-out steps, by where their recorded seconds start (a reload in the middle loses those marks: then the best
+      // minute before the last 23 minutes, and the best 12 minutes in them)
+      const steps = wo.steps, fk = steps.map((s, i) => s[2] && s[2].free ? i : -1).filter(i => i >= 0), m = wo.marks || {}, i0 = wo.i0 || 0;
+      const at1 = m[fk[0]] != null ? m[fk[0]] - i0 : 0, at12 = m[fk[1]] != null ? m[fk[1]] - i0 : Math.max(0, p.length - 23 * 60);
+      const one = bestOf(60, at1, Math.max(at1, at12)), twelve = bestOf(720, at12);
+      best = twelve; ftp = Math.round(twelve - 0.05 * one); what = '12 minutes'; name = '1-12 test';
+      extra = `<p style="margin:0 0 4px;opacity:.8">Best minute ${Math.round(one)} W · 12 minutes ${Math.round(twelve)} W</p><p style="margin:0 0 6px;opacity:.6;font-size:12px;max-width:300px">${one < twelve * 1.1 ? 'The minute was hardly above the 12 minutes: was it really all out? Then the result reads high.' : 'FTP = 12 minutes − 5 % of the minute (Milan 2026). Close for most riders, not exact for each; compare with your other tests.'}</p>`;
+    } else {
+      const win = twenty ? 1200 : 60, share = twenty ? 0.95 : 0.75; what = twenty ? '20 minutes' : 'minute';
+      best = bestOf(win); ftp = Math.round(best * share); name = twenty ? '20-minute test' : 'Ramp test';
+      if (!twenty) extra = '<p style="margin:0 0 6px;opacity:.6;font-size:12px;max-width:300px">Reads high for riders with a strong sprint, low for steady ones. If workouts feel off, try the 20-minute test.</p>';
+    }
     stop();
-    const ftp = Math.round(best * share), card = document.createElement('div'); card.id = 'ftpres';
+    const card = document.createElement('div'); card.id = 'ftpres';
     card.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;background:rgba(20,16,12,.94);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:20px 24px;color:#fff;text-align:center;font-size:14px;min-width:280px';
     card.innerHTML = best < 100 ? `<h3 style="margin:0 0 8px">${name}</h3><p>Not enough to go on (best ${what} ${Math.round(best)} W).</p><button id="fr-no">OK</button>`
-      : `<h3 style="margin:0 0 6px">${name} done</h3><p style="margin:0 0 4px;opacity:.8">Best ${what} ${Math.round(best)} W</p><div style="font-size:34px;font-weight:600;color:#ffcf8f;margin:6px 0">${ftp} W</div>
-         <p style="margin:0 0 ${twenty ? 14 : 6}px;opacity:.8">your FTP (until now ${FTP} W)</p>${twenty ? '' : '<p style="margin:0 0 14px;opacity:.6;font-size:12px;max-width:300px">Reads high for riders with a strong sprint, low for steady ones. If workouts feel off, try the 20-minute test.</p>'}<button id="fr-yes" style="background:#ffcf8f;color:#1b140c;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer">Use ${ftp} W</button>
+      : `<h3 style="margin:0 0 6px">${name} done</h3>${rpo ? '' : `<p style="margin:0 0 4px;opacity:.8">Best ${what} ${Math.round(best)} W</p>`}<div style="font-size:34px;font-weight:600;color:#ffcf8f;margin:6px 0">${ftp} W</div>
+         <p style="margin:0 0 ${extra ? 6 : 14}px;opacity:.8">your FTP (until now ${FTP} W)</p>${extra}${extra ? '<div style="height:8px"></div>' : ''}<button id="fr-yes" style="background:#ffcf8f;color:#1b140c;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer">Use ${ftp} W</button>
          <button id="fr-no" style="background:none;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:10px 16px;margin-left:6px;cursor:pointer">Keep ${FTP} W</button>`;
     document.body.append(card);
     card.querySelector('#fr-no').onclick = () => card.remove();
