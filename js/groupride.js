@@ -1,0 +1,213 @@
+// Riding together, in the ride: the others on the road as riders with their names, a small list (gap, watts, heart
+// rate), everyone setting off at once, and (in "Stay together") the group kept together. Physics, trainer and heart rate
+// strap stay in this browser; the network only brings the others' positions. When it fails the ride goes on as it is:
+// the others stand still and turn grey, the list says "reconnecting", nothing waits for it and nothing is reloaded.
+import * as THREE from 'three';
+import * as G from './group.js';
+
+const BAND = 12;          // m from the middle of the group that are free (about 25 m between two riders)
+const SNAP = 150;         // m: further from the group than this for 3 s (a jump, a late start) and you are put back in it
+const SEEN = 400;         // m: the others are drawn this far ahead and behind
+
+export async function init(ctx) {
+  const { st, at, mkPose, scene, camera, LANE, LEN, COURSE_INFO, $ } = ctx;
+  if (new URLSearchParams(location.search).has('scenery')) return;
+  const choice = window.__ghrChoice;
+  let grp = choice ? choice.group : null;
+  // a reload in the middle of the ride (the graphics were lost, the Strava sign-in): back into the same group, riding on
+  if (!choice && ctx.resumed) { const g = G.current(); if (g && g.course === COURSE_INFO.id) grp = g; }
+  if (!grp || !G.codeOk(grp.code)) { if (choice) G.remember(null); return; }
+  const fresh = !!choice;                                    // set off from the start screen (not back from a reload)
+  const me = G.riderId(), name = G.riderName() || 'Rider';
+  const room = { mode: grp.mode || 'together', route: grp.route || null, startU: grp.startU || 0, started: grp.started || null, go: grp.go || null, host: grp.host || null };
+  let off = grp.off || 0, offRtt = 1e9, fails = 0, lap = 0, lastS = st.s, okAt = Date.now(), busy = false, stopped = false, needRestore = false, track = null;
+  let t0 = 0;                                                 // (the first frame: the wait at the start counts from there)
+
+  // where you are in the group's count: laps of the route plus the part of this lap (the same on every screen, even
+  // where the route came out a few metres longer or shorter in another browser)
+  if (fresh) {
+    const u = grp.joinU != null ? grp.joinU : room.startU;
+    lap = Math.floor(u); st.s = ((u - lap) % 1) * LEN; lastS = st.s;
+  } else lap = grp.lap || 0;
+  const pos = () => lap + st.s / LEN;
+  const serverNow = () => Date.now() + off;
+  // held at the start until everyone is there and the countdown has run (never longer than 90 s, nor when the server can't be reached)
+  st.groupHold = fresh && grp.joinU == null;
+  let placed = !fresh || grp.joinU == null;                  // a late start: put with the group once its positions are in
+
+  /* ----- the list, the countdown ----- */
+  const css = document.createElement('style');
+  css.textContent = `#grp { position: fixed; right: 18px; top: 120px; z-index: 3; color: #fff; font: 12px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif; min-width: 190px;
+      padding: 8px 10px; border-radius: 12px; background: rgba(20,16,12,.55); backdrop-filter: blur(8px); font-variant-numeric: tabular-nums; pointer-events: none; }
+    #grp .h { font-size: 10px; letter-spacing: .14em; opacity: .8; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 8px; }
+    #grp .h i { font-style: normal; color: #ffb08a; letter-spacing: 0; } #grp .r { display: flex; gap: 7px; align-items: center; padding: 2px 0; }
+    #grp .r b { font-weight: 500; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; } #grp .r.me b { color: #ffcf8f; }
+    #grp .r.q { opacity: .45; } #grp .d { width: 8px; height: 8px; border-radius: 50%; flex: none; } #grp .r span { min-width: 38px; text-align: right; opacity: .9; }
+    #grpgo { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); z-index: 16; color: #fff; text-align: center; pointer-events: none;
+      font: 600 15px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 14px 22px; border-radius: 16px; background: rgba(20,16,12,.6); backdrop-filter: blur(8px); }
+    #grpgo b { display: block; font-size: 54px; font-weight: 300; color: #ffcf8f; } #grpgo[hidden], #grp[hidden] { display: none; }
+    body.clean #grp { display: none; }
+    @media (max-width: 640px) { #grp { top: auto; bottom: 120px; right: 10px; min-width: 0; } }`;
+  document.head.append(css);
+  const box = document.createElement('div'); box.id = 'grp'; document.body.append(box);
+  const goBox = document.createElement('div'); goBox.id = 'grpgo'; goBox.hidden = !st.groupHold; document.body.append(goBox);
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const say = (big, small) => { goBox.innerHTML = (big ? `<b>${esc(big)}</b>` : '') + esc(small || ''); goBox.hidden = false; };
+  let sayTimer = 0;
+  const flash = (small, ms = 2500) => { say('', small); clearTimeout(sayTimer); sayTimer = setTimeout(() => { if (!st.groupHold) goBox.hidden = true; }, ms); };
+
+  /* ----- the others: a rider on a bike in each one's colour, the name above ----- */
+  const riders = new Map();             // id -> { m, name, p, v, w, hr, at, disp, mesh, slot }
+  const gp = mkPose(), gq = mkPose();
+  const makeMesh = (col, label) => {
+    const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) }), dark = new THREE.MeshLambertMaterial({ color: 0x222222 });
+    const g = new THREE.Group();
+    for (const z of [-0.52, 0.52]) { const w = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.03, 6, 24), dark); w.rotation.y = Math.PI / 2; w.position.set(0, 0.34, z); g.add(w); }
+    const bar = (len, r, x, y, z, rx, m = mat) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), m); b.position.set(x, y, z); b.rotation.x = rx; g.add(b); };
+    bar(0.62, 0.03, 0, 0.6, 0, Math.PI / 2 - 0.25, dark);
+    bar(0.75, 0.16, 0, 1.15, -0.12, 0.75);
+    bar(0.55, 0.06, 0.12, 1.12, 0.22, 1.1); bar(0.55, 0.06, -0.12, 1.12, 0.22, 1.1);
+    bar(0.8, 0.07, 0.11, 0.7, -0.2, 0.25, dark); bar(0.8, 0.07, -0.11, 0.7, -0.2, -0.15, dark);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), mat); head.position.set(0, 1.6, 0.25); g.add(head);
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+    const c2 = cv.getContext('2d'); c2.fillStyle = 'rgba(20,16,12,.6)'; c2.beginPath(); c2.roundRect(4, 8, 248, 48, 20); c2.fill();
+    c2.fillStyle = '#fff'; c2.font = '600 30px system-ui, sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(label.slice(0, 14), 128, 33);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })); sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 2.15, 0); g.add(sp);
+    g.visible = false; scene.add(g); return g;
+  };
+  const dropMesh = r => {
+    if (!r.mesh) return; scene.remove(r.mesh);
+    r.mesh.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+    r.mesh = null;
+  };
+  const SLOTS = [-0.9, -1.7, 0.55, -2.5, -1.3, -0.4, -2.1];      // side by side across the lane, so nobody rides through anybody
+
+  /* ----- the beat: once a second, what you are doing; back, everyone else ----- */
+  const hrNow = () => { const s = st.sens; return s && s.hr && performance.now() - s.hrAt < 5000 ? s.hr : null; };
+  const cadNow = () => { const s = st.sens; return s && s.cad != null && performance.now() - s.cadAt < 5000 ? s.cad : null; };
+  async function restoreData() {        // the server forgot the group (a restart): what it needs to know again, the track if we have it
+    if (!room.route) return null;
+    if (!room.route.builtin && !track) track = (await G.routeFor(room.route.id, COURSE_INFO, false).catch(() => null)) || 'none';
+    return { host: room.host, route: { ...room.route, ...(track && track !== 'none' ? { track: track.track, meta: track.meta } : {}) }, startU: room.startU, mode: room.mode, started: room.started, go: room.go };
+  }
+  async function beat() {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const body = { id: me, name, phase: 'ride', ready: true, pct: 100, st: { p: pos(), v: st.v, w: st.power, hr: hrNow(), cad: cadNow() } };
+      if (needRestore) body.restore = await restoreData();
+      const r = await G.call(grp.code, body, 4000);
+      if (r.ok && r.j && r.j.members) { okAt = Date.now(); fails = 0; needRestore = false; take(r.j, r); }
+      else if (r.status === 404 && r.j && r.j.gone) { needRestore = true; fails++; }
+      else if (r.status === 409) { stopped = true; st.groupHold = false; flash('This group is full: riding on alone', 5000); }
+      else fails++;
+    } finally { busy = false; }
+  }
+  function take(j, r) {
+    const rtt = r.got - r.sent;
+    if (rtt <= offRtt * 1.3 + 30) { off = j.now - (r.sent + r.got) / 2; offRtt = Math.min(offRtt, rtt); }
+    offRtt *= 1.02;
+    Object.assign(room, { mode: j.mode, route: j.route, startU: j.startU, started: j.started, go: j.go, host: j.host });
+    G.remember({ ...grp, ...room, lap, off, course: COURSE_INFO.id });
+    const seen = new Set();
+    for (const m of j.members) {
+      if (m.id === me) continue;
+      seen.add(m.id);
+      let x = riders.get(m.id);
+      if (!x) { x = { id: m.id, slot: riders.size, disp: null, mesh: null }; riders.set(m.id, x); }
+      x.name = m.name; x.phase = m.phase; x.age = m.age; x.at = Date.now() - m.age * 1000;
+      if (m.phase === 'ride') x.rideSince ||= Date.now(); else x.rideSince = 0;
+      if (m.st && m.st.p != null) Object.assign(x, { p: m.st.p, v: m.st.v || 0, w: m.st.w, hr: m.st.hr });
+      if (x.name !== x.meshName) { dropMesh(x); x.meshName = x.name; }
+    }
+    for (const [id, x] of riders) if (!seen.has(id)) { dropMesh(x); riders.delete(id); }
+  }
+  const beatTimer = setInterval(beat, 1000); beat();
+  addEventListener('pagehide', () => clearInterval(beatTimer));
+
+  /* ----- staying together: a pull to the middle of the group (a headwind ahead of it, a tow behind it). It grows while
+     you stay off the middle (a strong rider needs a lasting headwind, not just a nudge), and fades once you are back in ----- */
+  let mid = null, vmid = 0, farT = 0, hold = 0;
+  const exOf = () => { if (mid == null) return 0; const gap = (mid - pos()) * LEN; return gap > BAND ? gap - BAND : gap < -BAND ? gap + BAND : 0; };
+  st.groupPull = v => {
+    if (mid == null || room.mode !== 'together' || st.groupHold) return 0;
+    const ex = exOf();
+    let a = hold + (ex ? 0.03 * ex + 0.5 * (vmid - v) : 0);
+    if (ex > 0) a = Math.max(0, a); else if (ex < 0) a = Math.min(0, a);      // outside the middle: only ever toward the group
+    if (a > 0 && st.power < 30) a = 0;                                         // no tow for someone who has stopped pedalling
+    return Math.max(-2, Math.min(2, a));
+  };
+
+  window.__ghrGroup = { room, riders, pos: () => pos(), st, code: grp.code, len: LEN, okAt: () => okAt };          // (for looking into it, and for the tests)
+
+  /* ----- every frame ----- */
+  let listT = 0, released = !st.groupHold, lastF = performance.now();
+  return () => {
+    const tf = performance.now(), dt = Math.min(3, (tf - lastF) / 1000); lastF = tf;     // (real time: frames can be slow)
+    if (st.s < lastS - LEN / 2) lap++; else if (st.s > lastS + LEN / 2) lap--;
+    lastS = st.s;
+    const now = Date.now(), quiet = fails >= 2 && now - okAt > 4000;
+    if (!t0) t0 = now;
+    // the others now: where they were at their last beat, carried on at their speed (at most 5 s), eased in on screen
+    const live = [];
+    for (const [, x] of riders) {
+      if (x.p == null) continue;
+      const age = (now - x.at) / 1000, f = age < 8 && !quiet && x.phase === 'ride';      // (how old the news really is: a beat of ours may have failed)
+      const target = x.p + x.v * Math.min(age, f ? 8 : 15) / LEN;      // (one gone quiet rides on a little, then stands)
+      if (x.disp == null || Math.abs(target - x.disp) * LEN > 60) x.disp = target; else x.disp += (target - x.disp) * Math.min(1, dt * 2);
+      x.fresh = f;
+      if (f && now - x.rideSince > 10000) live.push(x);          // (one who has only just come is put in with us first: not pulled toward)
+    }
+    // the middle of the group, and who (if anyone) is far off it: the rider furthest from the rest is put back with them
+    mid = null;
+    if (live.length && room.go && !st.groupHold) {
+      const all = [{ id: me, p: pos(), v: st.v }, ...live.map(x => ({ id: x.id, p: x.disp, v: x.v }))];
+      mid = all.reduce((a, r) => a + r.p, 0) / all.length; vmid = all.reduce((a, r) => a + r.v, 0) / all.length;
+      const sum = all.reduce((a, r) => a + r.p, 0), awayOf = r => Math.abs((sum - r.p) / (all.length - 1) - r.p) * LEN;
+      const out = all.reduce((o, r) => (awayOf(r) > awayOf(o) + 1 || (Math.abs(awayOf(r) - awayOf(o)) <= 1 && r.id > o.id)) ? r : o, all[0]);
+      const rest = (sum - pos()) / (all.length - 1);
+      if (!placed) {                                            // a late start: straight in among the others
+        placed = true; lap = Math.floor(rest); st.s = (rest - lap) * LEN; lastS = st.s; farT = 0;
+      } else if (room.mode === 'together' && out.id === me && awayOf(out) > SNAP) {
+        farT += dt;
+        if (farT > 3) { farT = 0; lap = Math.floor(rest); st.s = (rest - lap) * LEN; lastS = st.s; flash('Back with the group'); }
+      } else farT = 0;
+    } else if (!placed && room.go && serverNow() > room.go + 20000) placed = true;      // nobody else riding: start where you are
+    if (mid != null && room.mode === 'together' && !st.groupHold) { const ex = exOf(); hold = Math.max(-1.6, Math.min(1.6, ex ? hold + 0.004 * ex * dt : hold * (1 - 0.1 * dt))); }
+    else hold = 0;
+    // the start: wait for everyone, count down together, go
+    if (st.groupHold) {
+      st.v = 0;
+      const n = riders.size + 1, inRide = 1 + [...riders.values()].filter(x => x.phase === 'ride' && x.age < 6).length;
+      if (room.go && serverNow() >= room.go) { st.groupHold = false; say('GO', ''); setTimeout(() => { if (!st.groupHold) goBox.hidden = true; }, 1500); }
+      else if (room.go) say(String(Math.ceil((room.go - serverNow()) / 1000)), 'Setting off together');
+      else if ((fails >= 4 && now - okAt > 20000) || now - t0 > 90000) { st.groupHold = false; flash(fails >= 4 && now - okAt > 20000 ? 'The group server is not answering: off you go, the others come in when it is back' : 'Off you go: the others join when they are ready', 6000); }
+      else say('', `Waiting for the group: ${inRide} of ${n} ready`);
+    } else if (!released) released = true;
+    // the riders on the road
+    const me0 = pos();
+    for (const [id, x] of riders) {
+      const gap = x.disp != null ? (x.disp - me0) * LEN : 1e9;
+      const show = x.disp != null && Math.abs(gap) < SEEN && x.phase === 'ride' && x.age < 60;
+      if (!show) { if (x.mesh) x.mesh.visible = false; continue; }
+      if (!x.mesh) x.mesh = makeMesh(G.colourOf(id), x.name || 'Rider');
+      const s = (((x.disp % 1) + 1) % 1) * LEN;
+      at(s, gp); at(s + 1, gq);
+      x.mesh.position.copy(gp.p).addScaledVector(gp.r, LANE + SLOTS[x.slot % SLOTS.length]); x.mesh.position.y = gp.p.y;
+      x.mesh.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z);
+      x.mesh.visible = true;
+      const sp = x.mesh.children[x.mesh.children.length - 1], d = camera.position.distanceTo(x.mesh.position), k = Math.max(1, d / 30);
+      sp.scale.set(1.6 * k, 0.4 * k, 1); sp.position.y = 2.15 + 0.2 * (k - 1);            // the name stays readable further off
+      for (const o of x.mesh.children) if (o.material && o.material.opacity !== undefined && !o.isSprite) { o.material.transparent = !x.fresh; o.material.opacity = x.fresh ? 1 : 0.45; }
+    }
+    // the list, four times a second
+    listT -= dt; if (listT > 0) return; listT = 0.25;
+    const rows = [{ id: me, name: 'You', gap: 0, w: st.power, hr: hrNow(), fresh: true, mine: true },
+      ...[...riders].map(([id, x]) => ({ id, name: x.name, gap: x.disp != null ? (x.disp - me0) * LEN : null, w: x.w, hr: x.hr, fresh: x.fresh, lobby: x.phase !== 'ride' }))]
+      .sort((a, b) => (b.gap ?? -1e9) - (a.gap ?? -1e9));
+    const gapTxt = r => r.mine ? '' : r.lobby ? 'starting' : r.gap == null ? '–' : Math.abs(r.gap) < 5 ? 'here' : (r.gap > 0 ? '+' : '−') + (Math.abs(r.gap) >= 1000 ? (Math.abs(r.gap) / 1000).toFixed(1) + ' km' : Math.round(Math.abs(r.gap)) + ' m');
+    box.innerHTML = `<div class="h"><span>GROUP ${esc(grp.code)} · ${room.mode === 'together' ? 'TOGETHER' : 'FREE'}</span>${quiet ? '<i>reconnecting…</i>' : ''}</div>` +
+      rows.map(r => `<div class="r${r.mine ? ' me' : ''}${r.fresh && !quiet ? '' : r.mine ? '' : ' q'}"><i class="d" style="background:${G.colourOf(r.id)}"></i><b>${esc(r.name)}</b><span>${gapTxt(r)}</span><span>${r.w != null ? Math.round(r.w) + ' W' : ''}</span><span>${r.hr ? '♥ ' + Math.round(r.hr) : ''}</span></div>`).join('');
+  };
+}

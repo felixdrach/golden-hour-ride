@@ -9,6 +9,7 @@ import { utmToLl } from './geo.js';
 import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
 import { lines as loadLines } from './loadlog.js';
+import * as G from './group.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -53,6 +54,7 @@ export async function run() {
   };
   // the chosen route is got ready in the background as soon as it is chosen (js/prepare.js); another choice calls it off
   let prep = null;
+  let GRP = null, grpTimer = null;          // riding together (below): { code, room, err, acq, build, wantStart, sentRoute, restore }
   const keep = () => { ls(K('next'), JSON.stringify(sel)); if (prep && prep.key !== prepKey()) ensurePrep(); };
   const devs = { trainer: null, hr: null };
   const course = () => COURSES.find(c => c.id === sel.course) || { id: sel.course, name: sel.course };
@@ -65,7 +67,9 @@ export async function run() {
   // (after "Remove" it stays off: the start writes no workout at all, a removal writes null)
   const WO_NOW = (() => { try { const w = JSON.parse(ls(K('workout-now')) || 'null'); return w && Date.now() - w.at < 45 * 60e3 && WORKOUTS.some(x => x.id === w.id) ? w : null; } catch { return null; } })();
   if (contOf() && WO_NOW && !('workout' in NEXT)) sel.workout = WO_NOW.id;
-  const startS = () => { const cont = sel.from === 'cont' ? contOf() : null; return (cont ? cont.s : sel.from !== 'start' ? lastAt() : null) || 0; };
+  const ownStart = () => { const cont = sel.from === 'cont' ? contOf() : null; return (cont ? cont.s : sel.from !== 'start' ? lastAt() : null) || 0; };
+  // in a group the start is the group's (where its host starts, or where the others are now for one who comes later)
+  const startS = () => { if (!GRP || !GRP.room) return ownStart(); const u = grpJoinU() ?? GRP.room.startU ?? 0, km = course().km || (GRP.room.route && GRP.room.route.km) || 0; return Math.max(0, ((u % 1) + 1) % 1 * km * 1000); };
   const prepKey = () => sel.course + '@' + Math.round(startS() / 500);
   function ensurePrep() {
     const k = prepKey(); if (prep && prep.key === k) return;
@@ -84,6 +88,7 @@ export async function run() {
       bar.querySelector('span').textContent = st.line + (st.step && !st.failed ? ' · ' + st.step : '') + (st.left && !st.failed ? ` (${st.left})` : '');
       const any = bar.querySelector('button'); any.hidden = !st.slow;
     }
+    grpButton();
   }
 
   const css = document.createElement('style');
@@ -297,6 +302,7 @@ export async function run() {
           <div class="fact"><b style="color:${lr.strava ? '#fc4c02' : '#fff'}">${lr.strava ? '✓ Strava' : lr.demo ? 'demo' : strava ? 'uploading…' : '–'}</b><span>${lr.strava ? 'uploaded' : lr.demo ? 'not sent to Strava' : strava ? 'to Strava' : 'not on Strava yet'}</span></div></div>
         ${!lr.strava && !lr.demo && !strava ? '<p class="note" style="margin-top:8px">Sign in with Strava and it goes up by itself (rides of the last 14 days on the trainer). <button class="svb" id="lr-sv">Sign in with Strava</button></p>' : ''}</div>` : ''}
       <div><h1>Your next ride</h1></div>
+      <div class="glass card" id="s-grp"></div>
       <div class="plan">
         <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
@@ -331,6 +337,14 @@ export async function run() {
     $('s-any').onclick = () => { if (prep) prep.state.ready = true; $('s-go').disabled = false; $('s-go').click(); };
     $('s-go').onclick = () => {
       if (prep && !prep.state.ready) return;
+      if (GRP) return grpStart();
+      goRide(null);
+    };
+    drawGroup();
+    ridesTable($('s-rides'), 3, true);
+  }
+  // off to the ride (with the group's details when riding together)
+  function goRide(group) {
       if (prep) { prep.cancel(); prep = null; }          // what is not in yet is fetched while riding
       if (planner) planner.togglePlanner({});
       const W = Math.max(50, Math.min(600, +(ls(K('demo-w')) || 180)));
@@ -339,9 +353,176 @@ export async function run() {
       home.remove(); css.remove(); document.body.classList.remove('home');
       const cont = sel.from === 'cont' ? contOf() : null;
       if (!cont || wo !== (WO_NOW && WO_NOW.id)) ls(K('workout-now'), null);   // the workout under way carries on only with the same ride and the same workout
+      if (group) { clearInterval(grpTimer); grpTimer = null; }
+      G.remember(group ? { ...group, course: sel.course } : null);
+      if (group) return resolve({ course: sel.course, s: startS(), cont: null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr, group });
       resolve({ course: sel.course, s: cont ? cont.s : sel.from !== 'start' ? lastAt() : null, cont: cont ? { logT: cont.logT, secs: cont.secs, dist: cont.dist } : null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr });
+  }
+
+  /* ---------- RIDE TOGETHER: a group by a five-letter code or a link; the host's route comes to everyone and is got
+     ready here, the host starts, everyone sets off together (js/group.js, js/groupride.js, serve.py) ---------- */
+  const ME = G.riderId();
+  const isHost = () => !!(GRP && GRP.room && GRP.room.host === ME);
+  const builtin = id => id === 'valley' || (window.RIDE_COURSE_LIST || []).some(b => b.id === id);
+  // where the others are now (a group already riding): you start there
+  function grpJoinU() {
+    const r = GRP && GRP.room; if (!r || !r.go || Date.now() < r.go - 1000) return null;
+    const ps = r.members.filter(m => m.id !== ME && m.phase === 'ride' && m.age < 6 && m.st && m.st.p != null).map(m => m.st.p);
+    return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null;
+  }
+  async function grpNew() {
+    const name = grpName(); if (!name) return;
+    const c = course(), km = c.km || 0, route = await G.routeFor(c.id, c, builtin(c.id));
+    if (!route) { grpMsg('This route cannot be shared yet (it has no track). Choose another one, or plan it again.'); return; }
+    grpMsg('Opening a group…');
+    const startU = km ? Math.min(0.999, ownStart() / (km * 1000)) : 0;
+    const r = await G.call('new', { id: ME, name, route, startU, mode: 'together' });
+    if (!r.ok || !r.j || !r.j.code) { grpMsg(r.status ? 'The server said no: ' + ((r.j && r.j.error) || r.status) : 'The server cannot be reached just now (it may be waking up: try again in a minute).'); return; }
+    GRP = { code: r.j.code, room: r.j, sentRoute: c.id }; grpRun(); drawStart();
+  }
+  // join a group (a code typed in, a link, the group this tab was in); quiet: no message when it has gone
+  async function grpOpen(code, ask = true, quiet = false) {
+    if (ask && !grpName()) return;
+    GRP = { code, room: null }; grpRun();
+    if (quiet) GRP.quiet = true;
+  }
+  function grpLeave() {
+    if (GRP) G.call(GRP.code, { id: ME, leave: true });
+    clearInterval(grpTimer); grpTimer = null; GRP = null; G.remember(null);
+    try { history.replaceState(null, '', '?home'); } catch {}
+    ensurePrep(); drawStart();
+  }
+  function grpRun() { clearInterval(grpTimer); grpBeat(); grpTimer = setInterval(grpBeat, 1500); }
+  let grpBusy = false;
+  async function grpBeat() {
+    if (!GRP || grpBusy) return; grpBusy = true;
+    const g = GRP;
+    try {
+      const body = { id: ME, name: G.riderName() || 'Rider', phase: 'lobby', pct: prep ? prep.state.pct : 0, ready: !!(prep && prep.state.ready && g.room && g.room.route && sel.course === g.room.route.id) };
+      if (isHost()) {
+        body.mode = g.mode || g.room.mode;
+        if (g.sentRoute !== sel.course && !g.room.started) {           // the host chose another route: it goes to everyone
+          const c = course(), route = await G.routeFor(c.id, c, builtin(c.id));
+          if (route) { body.route = route; body.startU = c.km ? Math.min(0.999, ownStart() / (c.km * 1000)) : 0; g.sentRoute = c.id; }
+        }
+        if (g.wantStart) body.start = true;
+      }
+      if (g.restore) body.restore = g.restore;
+      const r = await G.call(g.code, body);
+      if (GRP !== g) return;
+      if (r.ok && r.j && r.j.members) {
+        g.room = r.j; g.err = null; g.quiet = false; g.restore = null;
+        g.room.now0 = r.j.now - (r.sent + r.got) / 2;                   // the server's clock against ours
+        if (g.room.go) g.room.go -= g.room.now0;                        // (go in our clock from here on)
+        if (g.room.started) g.wantStart = false;
+        if (!isHost()) grpRoute();
+        if (g.room.started) grpMaybeGo();
+      } else if (r.status === 404 && r.j && r.j.gone) {
+        // the server forgot the group (a restart): the host brings it back; for the others it is gone after a while
+        if (isHost() && g.room && g.room.route) {
+          const c = course(), route = await G.routeFor(c.id, c, builtin(c.id));
+          g.restore = { host: ME, route: route || g.room.route, startU: g.room.startU, mode: g.room.mode, started: null, go: null };
+        } else if ((g.goneSince ||= Date.now()) < Date.now() - 12000) {          // (a few beats: after a server restart the group is back within seconds)
+          clearInterval(grpTimer); grpTimer = null; GRP = null; G.remember(null);
+          if (!g.quiet) grpMsg(`There is no group ${g.code} (any more). Check the code, or start a group of your own.`);
+          return drawStart();
+        }
+      } else if (r.status === 409) { grpLeave(); grpMsg((r.j && r.j.error) || 'This group is full.'); return; }
+      else g.err = r.status ? 'The server had a problem (' + r.status + ')' : 'reconnecting…';
+      if (r.ok) g.goneSince = 0;
+    } finally { grpBusy = false; }
+    drawGroup(); grpButton();
+  }
+  // a guest: the host's route, here (one that came with the app or is here already at once; another is built from its track)
+  async function grpRoute() {
+    const r = GRP.room.route; if (!r || !r.id || GRP.acq === r.id) return;
+    if (sel.course === r.id && (pick(r.id) || builtin(r.id))) return;
+    if (pick(r.id) || builtin(r.id)) { sel.course = r.id; keep(); ensurePrep(); if (view === 'start') drawStart(); return; }
+    const g = GRP; g.acq = r.id; g.build = 'Getting the route…';
+    try {
+      if (await store.getCourse(r.id).catch(() => null)) { /* there already (built in this browser before) */ }
+      else {
+        const t = await G.call(g.code + '/route', undefined, 15000);
+        if (!t.ok || !t.j || !t.j.track) throw new Error('the host has not sent it yet');
+        const m = t.j.meta || {}, { buildCourse } = await import('./builder.js');
+        await buildCourse({ places: m.resolved, names: m.places, loop: m.loop !== false, name: m.name || r.name, id: r.id, quality: 'quick', track: t.j.track },
+          msg => { if (GRP === g) { g.build = 'Building the route: ' + String(msg).slice(0, 70); drawGroup(); } });
+      }
+      if (GRP !== g) return;
+      if (!COURSES.some(c => c.id === r.id)) COURSES.push({ id: r.id, name: r.name, km: r.km, climb: r.climb });
+      for (const c of COURSES) if (c.id === r.id) c.away = false;
+      gone.delete(r.id);
+      sel.course = r.id; sel.from = 'start'; keep(); ensurePrep(); g.build = null;
+    } catch (err) { if (GRP === g) g.build = 'Could not build the route: ' + err.message + ' (trying again)'; }
+    finally { if (GRP === g) g.acq = null; }
+    if (view === 'start') drawStart();
+  }
+  function grpStart() {                          // the host's Start; Start for one who comes when the group is already riding
+    if (!GRP || !GRP.room || !prep || !prep.state.ready) return;
+    if (GRP.room.started) return grpMaybeGo(true);
+    if (!isHost()) return;
+    GRP.wantStart = true; grpBeat(); grpButton();
+  }
+  // the ride has started: off you go as soon as the route is ready here (or the wait has been long: the rest comes while riding)
+  const grpLate = () => { const r = GRP && GRP.room; return !!(r && r.started && r.go && Date.now() > r.go + 3000); };
+  function grpMaybeGo(asked) {
+    const g = GRP, r = g.room; if (!r.route || sel.course !== r.route.id || g.going || (grpLate() && !asked)) return;
+    if (!prep) ensurePrep();
+    if (!(prep && (prep.state.ready || prep.state.slow || prep.state.failed))) return;
+    g.going = true;
+    const ju = grpJoinU();
+    goRide({ code: g.code, mode: r.mode, startU: r.startU, route: r.route, host: r.host, started: r.started, go: r.go ? r.go + r.now0 : null, off: r.now0, joinU: ju });
+  }
+  function grpName() {
+    const el = $('g-name'), n = (el ? el.value : G.riderName()).trim();
+    if (!n) { grpMsg('Your name first: the others see it next to you.'); if (el) el.focus(); return ''; }
+    G.setRiderName(n); return n;
+  }
+  function grpMsg(t) { const m = $('g-msg'); if (m) m.textContent = t; else GRP_MSG = t; }
+  let GRP_MSG = '';
+  // the Start button in a group: the host starts the ride; the others wait for it (and then set off by themselves)
+  function grpButton() {
+    const go = $('s-go'); if (!go || !GRP || !GRP.room || !prep) return;
+    const r = GRP.room, ready = prep.state.ready, hostName = ((r.members.find(m => m.id === r.host) || {}).name) || 'the host';
+    if (grpLate()) { go.disabled = !ready; go.classList.toggle('wait', !ready); go.textContent = ready ? '▶ Join the ride' : `Getting ready ${prep.state.pct} %`; return; }
+    if (r.started) { go.disabled = true; go.classList.add('wait'); go.textContent = ready ? 'Setting off…' : `Getting ready ${prep.state.pct} %`; return; }
+    if (isHost()) { if (ready) { go.textContent = GRP.wantStart ? 'Starting…' : '▶ Start the group ride'; go.disabled = !!GRP.wantStart; } return; }
+    if (ready) { go.disabled = true; go.classList.add('wait'); go.textContent = `Ready · ${hostName} starts the ride`; }
+  }
+  function drawGroup() {
+    const box = $('s-grp'); if (!box) return;
+    if (GRP && document.activeElement && document.activeElement.tagName === 'INPUT' && box.contains(document.activeElement)) return;   // (not while typing)
+    if (!GRP) {
+      box.innerHTML = `<div class="head">RIDE TOGETHER</div>
+        <div class="withrow"><label class="dev">Your name <input class="wattin" id="g-name" style="width:130px;text-align:left" maxlength="24" value="${esc(G.riderName())}"></label>
+          <button class="b" id="g-new">Start a group on this route</button>
+          <span class="dev"><input class="wattin" id="g-code" style="width:84px;text-align:center;text-transform:uppercase" maxlength="5" placeholder="CODE" autocomplete="off"><button class="b" id="g-join">Join</button></span></div>
+        <p class="note" id="g-msg">${esc(GRP_MSG)}</p>`;
+      GRP_MSG = '';
+      $('g-new').onclick = grpNew;
+      const join = () => { const c = $('g-code').value.trim().toUpperCase(); if (!G.codeOk(c)) return grpMsg('A code is five letters, like KTRWZ.'); if (grpName()) grpOpen(c); drawStart(); };
+      $('g-join').onclick = join; $('g-code').onkeydown = e => { if (e.key === 'Enter') join(); };
+      $('g-name').onchange = () => { if ($('g-name').value.trim()) G.setRiderName($('g-name').value); };
+      return;
+    }
+    const r = GRP.room, host = isHost();
+    if (!r) { box.innerHTML = `<div class="head">RIDE TOGETHER · ${esc(GRP.code)} <button class="link" id="g-leave">Leave</button></div><div class="info">${GRP.err ? esc(GRP.err) : GRP.goneSince ? 'Looking for the group…' : 'Joining…'}</div>`; $('g-leave').onclick = grpLeave; return; }
+    const state = m => m.phase === 'ride' ? (m.age < 6 ? 'riding' : 'gone quiet') : m.age > 6 ? 'gone quiet' : m.ready ? '✓ ready' : `getting ready ${m.pct} %`;
+    box.innerHTML = `<div class="head">RIDE TOGETHER · ${esc(GRP.code)} <span><button class="link" id="g-share">Copy the link</button> <button class="link" id="g-leave">Leave</button></span></div>
+      <div class="withrow"><div><div class="name">${esc((r.route && r.route.name) || '')}</div><div class="info">${r.route && r.route.km ? (+r.route.km).toFixed(1) + ' km' : ''}${r.startU > 0.001 && r.route && r.route.km ? ' · from km ' + (r.startU * r.route.km).toFixed(1) : ''}${GRP.err ? ' · <span style="color:#ffb08a">' + esc(GRP.err) + '</span>' : ''}</div></div>
+        <div class="seg" id="g-mode">${[['together', 'Stay together'], ['free', 'Everyone at their own pace']].map(([k, l]) => `<button data-m="${k}" class="${(GRP.mode || r.mode) === k ? 'on' : ''}"${host ? '' : ' disabled'}>${l}</button>`).join('')}</div></div>
+      ${GRP.build ? `<div class="note">${esc(GRP.build)}</div>` : ''}
+      ${G.riderName() ? '' : `<div class="withrow"><label class="dev">Your name <input class="wattin" id="g-name" style="width:130px;text-align:left" maxlength="24"></label><button class="b" id="g-nameok">OK</button></div>`}
+      <div class="devrows">${r.members.map(m => `<div class="row"><span class="dev"><span class="dot" style="background:${G.colourOf(m.id)}"></span>${esc(m.name)}${m.id === ME ? ' (you)' : ''}${m.id === r.host ? ' · host' : ''}</span><span class="note" style="opacity:.85">${state(m)}</span></div>`).join('')}</div>
+      <p class="note" id="g-msg">${grpLate() ? 'The group is already riding: Start puts you in with them.' : r.started ? 'Starting: everyone sets off together.' : host ? `Send the code <b>${esc(GRP.code)}</b> or the link to your friends. Start once everyone is ready.` : 'The route gets ready here meanwhile; the host starts the ride.'}</p>`;
+    $('g-leave').onclick = grpLeave;
+    if ($('g-nameok')) $('g-nameok').onclick = () => { if (grpName()) { $('g-nameok').blur(); drawGroup(); grpBeat(); } };
+    $('g-share').onclick = async () => {
+      const link = G.linkOf(GRP.code);
+      try { if (navigator.share && /iPhone|iPad|Android/.test(navigator.userAgent)) await navigator.share({ title: 'Ride with me', text: 'Golden Hour Ride, group ' + GRP.code, url: link }); else { await navigator.clipboard.writeText(link); $('g-share').textContent = '✓ Copied'; } }
+      catch { $('g-msg').textContent = link; }
     };
-    ridesTable($('s-rides'), 3, true);
+    if (host) for (const b of $('g-mode').querySelectorAll('button')) b.onclick = () => { GRP.mode = b.dataset.m; drawGroup(); grpBeat(); };
   }
 
   /* ---------- devices: picked here (the browser needs the tap), joined at Start ---------- */
@@ -528,7 +709,10 @@ export async function run() {
   if (new URLSearchParams(location.search).get('plan') === 'strava') {
     svBack = true; try { history.replaceState(null, '', location.pathname + location.search.replace(/&plan=strava\b|\bplan=strava&?/, '')); } catch {}
   }
-  drawMe(); show(svBack ? 'plan' : 'start');
+  drawMe();
+  // a link to a group (?group=CODE), or the group this tab was in (back from the ride to the start screen): straight into it
+  { const c = (q.get('group') || '').toUpperCase(), cur = G.current(); if (G.codeOk(c)) grpOpen(c, false); else if (cur && G.codeOk(cur.code)) grpOpen(cur.code, false, true); }
+  show(svBack ? 'plan' : 'start');
   pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)
   // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
   if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })

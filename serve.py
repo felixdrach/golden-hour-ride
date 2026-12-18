@@ -6,7 +6,7 @@ services a web page can't read directly (hessenschau.de's news feed, BBC News, a
 
 Only the hosts listed in ALLOWED can be reached through /proxy?url=..., and only over https.
 """
-import base64, hashlib, hmac, json, os, subprocess, sys, time, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -77,6 +77,95 @@ def curl(args, data=None):
     return int(code or 502), body
 
 
+# Riding together: a group is a short code, the route of whoever opened it, and where each rider is. Nobody needs an
+# account. Kept in memory only: after a restart (a deploy, Render waking up) the riders' browsers bring their group back
+# by themselves with their next beat (they know the route, the start and the code). Each browser beats about once a second.
+GROUPS, GLOCK = {}, threading.Lock()
+GCHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+GSTALE, GDROP, GHOST = 6, 90, 45                     # s: shown as gone quiet / taken off the list / the host's role passes on
+
+
+def gstr(v, n): return str(v if v is not None else '')[:n]
+
+
+def gnum(v, lo, hi):
+    try: v = float(v)
+    except (TypeError, ValueError): return None
+    return None if v != v else max(lo, min(hi, v))
+
+
+def groute(r):               # the route as given by the host: what is shown, and the track to build it from
+    if not isinstance(r, dict) or not r.get('id'): return None
+    out = {'id': gstr(r['id'], 80), 'name': gstr(r.get('name'), 80), 'km': gnum(r.get('km'), 0, 5000), 'climb': gnum(r.get('climb'), 0, 100000),
+           'builtin': bool(r.get('builtin')), 'meta': r.get('meta') if isinstance(r.get('meta'), dict) else None}
+    if isinstance(r.get('track'), list): out['track'] = r['track'][:20000]
+    return out
+
+
+def gview(g, now):
+    r = g['route'] or {}
+    return {'code': g['code'], 'host': g['host'], 'mode': g['mode'], 'startU': g['startU'], 'started': g['started'], 'go': g['go'], 'now': int(now * 1000),
+            'route': {k: v for k, v in r.items() if k != 'track'}, 'hasTrack': bool(r.get('track')),
+            'members': [{'id': i, 'name': m['name'], 'phase': m['phase'], 'pct': m['pct'], 'ready': m['ready'], 'st': m['st'], 'age': round(now - m['seen'], 1)}
+                        for i, m in sorted(g['members'].items(), key=lambda kv: kv[1]['joined'])]}
+
+
+def group_beat(code, j):
+    now = time.time(); rid = gstr(j.get('id'), 40)
+    if not rid: return 400, {'error': 'no rider id'}
+    with GLOCK:
+        g = GROUPS.get(code)
+        if g is None:
+            rs = j.get('restore')
+            if not isinstance(rs, dict) or not groute(rs.get('route')): return 404, {'gone': True}
+            g = GROUPS[code] = {'code': code, 'host': gstr(rs.get('host') or rid, 40), 'route': groute(rs['route']), 'startU': gnum(rs.get('startU'), 0, 1) or 0,
+                                'mode': 'free' if rs.get('mode') == 'free' else 'together', 'started': rs.get('started') and int(gnum(rs['started'], 0, 1e14)),
+                                'go': rs.get('go') and int(gnum(rs['go'], 0, 1e14)), 'members': {}, 'at': now, 'born': now}
+        elif j.get('restore') and isinstance(j['restore'], dict) and not (g['route'] or {}).get('track') and isinstance(j['restore'].get('route', {}).get('track'), list):
+            g['route']['track'] = j['restore']['route']['track'][:20000]          # (a rider who has the track hands it back after a restart)
+        ms = g['members']
+        if j.get('leave'):
+            ms.pop(rid, None)
+            if g['host'] == rid and ms: g['host'] = min(ms.items(), key=lambda kv: kv[1]['joined'])[0]
+            if not ms: GROUPS.pop(code, None)
+            return 200, {'left': True}
+        if rid not in ms and len([m for m in ms.values() if now - m['seen'] < GDROP]) >= 8: return 409, {'error': 'This group is full (8 riders).'}
+        m = ms.setdefault(rid, {'joined': now, 'name': '', 'phase': 'lobby', 'pct': 0, 'ready': False, 'st': None})
+        st = j.get('st') if isinstance(j.get('st'), dict) else None
+        m.update(seen=now, name=gstr(j.get('name'), 24) or 'Rider', phase='ride' if j.get('phase') == 'ride' else 'lobby', pct=int(gnum(j.get('pct'), 0, 100) or 0), ready=bool(j.get('ready')),
+                 st={'p': gnum(st.get('p'), -1e5, 1e5), 'v': gnum(st.get('v'), 0, 40), 'w': gnum(st.get('w'), 0, 3000), 'hr': gnum(st.get('hr'), 0, 250), 'cad': gnum(st.get('cad'), 0, 250)} if st else m['st'])
+        for i in [i for i, x in ms.items() if now - x['seen'] > GDROP]: del ms[i]
+        h = ms.get(g['host'])            # the host gone quiet for long (or never back after a restart): the longest here takes over
+        if (h is None and now - g['born'] > 15) or (h is not None and now - h['seen'] > GHOST):
+            fresh = sorted((x['joined'], i) for i, x in ms.items() if now - x['seen'] < GSTALE)
+            if fresh: g['host'] = fresh[0][1]
+        if rid == g['host']:
+            if j.get('mode') in ('free', 'together'): g['mode'] = j['mode']
+            if groute(j.get('route')) and not g['started']: g['route'] = groute(j['route']); g['startU'] = gnum(j.get('startU'), 0, 1) or 0
+            if j.get('start') and not g['started']: g['started'] = int(now * 1000)
+        # everyone set off at once: when all who are here have the ride on screen, or a minute after Start at the latest
+        if g['started'] and not g['go']:
+            here = [x for x in ms.values() if now - x['seen'] < 30]          # (quiet for a while is normal: the ride is loading)
+            if (here and all(x['phase'] == 'ride' for x in here)) or now * 1000 - g['started'] > 60000: g['go'] = int(now * 1000) + 5000
+        g['at'] = now
+        return 200, gview(g, now)
+
+
+def group_new(j):
+    r = groute(j.get('route'))
+    if not r: return 400, {'error': 'no route'}
+    now = time.time()
+    with GLOCK:
+        for c in [c for c, g in GROUPS.items() if now - g['at'] > 6 * 3600]: del GROUPS[c]          # groups nobody has beaten for 6 h
+        if len(GROUPS) > 500: return 503, {'error': 'too many groups on this server just now'}
+        while True:
+            code = ''.join(GCHARS[b % len(GCHARS)] for b in os.urandom(5))
+            if code not in GROUPS: break
+        GROUPS[code] = {'code': code, 'host': gstr(j.get('id'), 40), 'route': r, 'startU': gnum(j.get('startU'), 0, 1) or 0,
+                        'mode': 'free' if j.get('mode') == 'free' else 'together', 'started': None, 'go': None, 'members': {}, 'at': now, 'born': now}
+    return group_beat(code, j)
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw): super().__init__(*a, directory=ROOT, **kw)
 
@@ -97,6 +186,9 @@ class Handler(SimpleHTTPRequestHandler):
         data, _, tail = r.stdout.rpartition(b'\n')
         code, _, ctype = tail.decode().partition(' ')
         self._send(int(code or 502), data, ctype or 'application/octet-stream')
+
+    def log_message(self, fmt, *a):                         # the beats of a group ride (one a second per rider) are not logged
+        if not self.path.startswith('/api/group/'): super().log_message(fmt, *a)
 
     def _send(self, code, data, ctype):
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data)))
@@ -141,6 +233,19 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e: print('database:', e)
 
     def _api(self, method, path, body):
+        if path.startswith('/api/group/'):                   # riding together (no account needed): see group_beat
+            code = path[11:].split('/')[0].upper()
+            if len(body) > 1_500_000: return self._json(413, {'error': 'too big'})
+            try: j = json.loads(body or b'{}')
+            except ValueError: return self._json(400, {'error': 'not json'})
+            if not isinstance(j, dict): return self._json(400, {'error': 'not json'})
+            if code == 'NEW' and method == 'POST': return self._json(*group_new(j))
+            if not (len(code) == 5 and all(c in GCHARS for c in code)): return self._json(404, {'gone': True})
+            if path.endswith('/route'):
+                with GLOCK: g = GROUPS.get(code); r = g and g['route']
+                return self._json(200, r) if r and r.get('track') or r and r.get('builtin') else self._json(404, {'error': 'route not here'})
+            if method == 'POST': return self._json(*group_beat(code, j))
+            return self._json(405, {'error': 'POST'})
         if path == '/api/login' and method == 'POST':           # an access token from this browser's Strava sign-in: ask Strava whose it is
             try: tok = json.loads(body).get('access', '')
             except ValueError: tok = ''

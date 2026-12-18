@@ -248,6 +248,7 @@ export async function init(ctx) {
 
   /* ----- sensors: heart rate strap, or a cadence sensor; cadence also from the trainer's crank data ----- */
   const sens = { hr: null, hrAt: 0, cad: null, cadAt: 0 };
+  st.sens = sens;                     // (the group ride shows your heart rate to the others: js/groupride.js)
   // cadence from cumulative crank revolutions and their event time (1/1024 s): over the last few seconds of events, not
   // from one event to the next (some trainers repeat or bunch events, which read as 200 rpm); a new event only when
   // the count moved, and nothing above 180 rpm is believed

@@ -198,7 +198,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { note as loadNote } from './js/loadlog.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 149 · 18.12. 18:51';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 151 · 18.12. 19:15';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4427,10 +4427,10 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
 
 /* ---------- add-ons (js/): web radio, news boards, oncoming traffic ---------- */
 {
-  const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $,
+  const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $, resumed: !!resume,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
-  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'parked', 'video']) {
+  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'groupride', 'parked', 'video']) {
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
@@ -4974,9 +4974,11 @@ function tick(now) {
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
   const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
   // below 0.5 m/s the push is capped (as a real rider's is), not at 2 m/s: that stalled 220 W on 15 % climbs
-  const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;     // 97.5 % of the pedal power gets to the wheel
+  const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake     // 97.5 % of the pedal power gets to the wheel
+    + (st.groupPull ? MASS * st.groupPull(v) : 0);     // riding in a group that stays together: a pull toward its middle (js/groupride.js)
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
   if (st.hold && (st.holdTrainer ? !(st.trainer && st.power > 5) : st.power < 5)) st.v = 0;             // at the start line, feet on the ground, until you pedal off
+  if (st.groupHold) st.v = 0;                          // a group ride: everyone sets off together after the countdown
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
