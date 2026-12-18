@@ -741,7 +741,9 @@ export async function init(ctx) {
     const pTop = 22, pBot = H * 0.42, hTop = H * 0.4, hBot = H * 0.72;
     const pMax = Math.max(400, FTP * 1.6), py = p => pBot - Math.max(0, Math.min(1, p / pMax)) * (pBot - pTop);
     // cadence, light blue like its number
-    const cyy = c => py(c);                     // cadence on the power's scale (90 rpm sits low, under the other lines)
+    // cadence on the heart rate's scale (both per minute): the same number sits at the same height, so 90 rpm runs
+    // under a pulse of 140; below the heart rate band the scale simply carries on down (to the chart's foot)
+    const cyy = c => Math.max(2, Math.min(H - 3, hBot - (c / HRMAX - 0.5) / 0.5 * (hBot - hTop)));
     const cadLine = (xs, cs) => { if (cs.some(c => c)) { g.globalAlpha = 0.85; line(xs, cs.map(c => c ? cyy(c) : null), '#9fd3ff', 1.3); g.globalAlpha = 1; } };
     const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
