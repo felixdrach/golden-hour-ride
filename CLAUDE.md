@@ -47,7 +47,8 @@ er ist der einzige Tester.
   `activity:read_all,read_all` (`/strava/activities`, `/strava/activity/<id>`, `/strava/routes`, `/strava/route/<id>` in `serve.py`).
 - `js/group.js`, `js/groupride.js` + `serve.py` (`group_beat`) — gemeinsam fahren: Lobby im Startfenster („Ride together“,
   Code/Link, kein Konto), Gruppen nur im Server-Speicher (nach Neustart von den Browsern wiederhergestellt), 1 Beat/s je Fahrer,
-  „Stay together“ zieht sanft zur Gruppenmitte, >150 m weg → zurückgesetzt. Tests: `/mnt/project-files/group/tests`.
+  „Stay together“ zieht sanft zur Gruppenmitte, >150 m weg → zurückgesetzt. Auch mitten in der Fahrt:
+  Fahrt-Menü „Ride together…“ (aufmachen/beitreten auf derselben Straße, Modus, verlassen; kein Neuladen). Tests: `/mnt/project-files/group/tests`.
 
 ## Offen
 

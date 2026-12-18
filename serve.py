@@ -163,6 +163,7 @@ def group_new(j):
             if code not in GROUPS: break
         GROUPS[code] = {'code': code, 'host': gstr(j.get('id'), 40), 'route': r, 'startU': gnum(j.get('startU'), 0, 1) or 0,
                         'mode': 'free' if j.get('mode') == 'free' else 'together', 'started': None, 'go': None, 'members': {}, 'at': now, 'born': now}
+        if j.get('live'): GROUPS[code]['started'] = GROUPS[code]['go'] = int(now * 1000)       # opened in the middle of a ride: already riding
     return group_beat(code, j)
 
 

@@ -199,7 +199,7 @@ import { note as loadNote } from './js/loadlog.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 152 · 18.12. 19:17';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 152 · 18.12. 19:56';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4712,7 +4712,7 @@ function setSunTo(now) {
 {
   const { extras } = await import('./js/hovermenu.js');
   const SECTIONS = [
-    ['Ride', [['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
+    ['Ride', [['grpbtn', 'Ride with friends: a code or a link, no account; they start right next to you'], ['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
       ['finbtn', 'End the ride here: saved and sent to Strava; ride on and a new one starts'], ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
@@ -4723,7 +4723,7 @@ function setSunTo(now) {
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
   const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
-  const PANEL = new Set(['plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
+  const PANEL = new Set(['grpbtn', 'plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
   if ($('logbtn')) $('logbtn').textContent = 'Ride log';
   if ($('restart')) $('restart').textContent = 'Back to the start';
