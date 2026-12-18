@@ -531,7 +531,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const rA = utmToLl(minE - 250, minN - 250, zone), rB = utmToLl(maxE + 250, maxN + 250, zone);
   const rbb = [rA[0], rA[1], rB[0], rB[1]].map(v => v.toFixed(5)).join(',');
   log('Map: roads, bridges, buildings and woods from OpenStreetMap…');
-  let ways = [], els = [], mapOk = false, asked = 0;
+  let ways = [], els = [], mapOk = false, asked = 0, ringQ = Promise.resolve([]), ringDeadline = Infinity;
   {
     const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box});way["highway"~"^(footway|path)$"]["bicycle"~"^(designated|yes)$"](${box}););out tags geom;`;
     const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["amenity"="parking"]["parking"!~"^(underground|multi-storey|rooftop)$"](${box});way["power"~"^(line|minor_line)$"](${box});way["railway"~"^(rail|light_rail|narrow_gauge|tram)$"](${box});way["natural"="water"](${box});way["waterway"="riverbank"](${box});way["landuse"~"^(reservoir|basin)$"](${box});way["highway"="pedestrian"]["area"="yes"](${box});way["place"="square"](${box});way["area:highway"~"^(footway|pedestrian)$"](${box});way["amenity"~"^(marketplace|fuel)$"](${box});way["landuse"="garages"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way|crossing|mini_roundabout)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
@@ -584,10 +584,31 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       return [...got.values()];
     };
     const big = size > 3000;
+    // The roundabouts of the whole route, from the first build on: the way round each one is part of the road's line,
+    // and that cannot change while riding, so they cannot wait for the map that comes in stretches. One small ask per
+    // 10 km of route (only the rings themselves), each kept in the browser like the map areas.
+    ringQ = (async () => {
+      const out = new Map(), SEG = 2000;
+      for (let k = 0; k < line.length - 1; k += SEG) {
+        let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity;
+        for (let q = k; q < Math.min(line.length, k + SEG + 1); q++) { const [E, N] = line[q]; e0 = Math.min(e0, E); e1 = Math.max(e1, E); n0 = Math.min(n0, N); n1 = Math.max(n1, N); }
+        const a = utmToLl(Math.floor((e0 - 100) / 500) * 500, Math.floor((n0 - 100) / 500) * 500, zone), b = utmToLl(Math.ceil((e1 + 100) / 500) * 500, Math.ceil((n1 + 100) / 500) * 500, zone);
+        const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])].map(v => v.toFixed(4)).join(',');
+        const key = 'ov_ring_' + hash(box), had = await store.getTile(key).then(t => t && Date.now() - t.at < AREA_KEEP ? t.els : null, () => null);
+        let els = had;
+        if (!els) {
+          try { els = await overpass(`[out:json][timeout:60];way["junction"~"^(roundabout|circular)$"]["highway"](${box});out tags geom;`, () => {}, 40000, 1); store.putTile({ key, at: Date.now(), els }).catch(() => {}); }
+          catch { els = []; }
+        }
+        for (const e of els) out.set(e.id, e);
+      }
+      return [...out.values()];
+    })().catch(() => []);
     // The first, quick build (the planner's) only waits 15 s, for the roads of the first few kilometres (bridges, widths):
     // you set off on the ground and the road, and the map follows while you ride, the part ahead of you first (the
     // background build is asked for the next 4 km, then the next 3 km at survey detail, then all of it)
     const until = hurry ? Date.now() + 15000 : mapWait ? Date.now() + mapWait : Infinity;      // mapWait: the start screen's build waits so long at most
+    ringDeadline = until;
     const both = quick && hurry ? Promise.all([chunked(areas(300).slice(0, 6), mkRoads, 'roads', until), Promise.resolve([])])
       : quick ? Promise.all([chunked(areas(300), mkRoads, 'roads', until), chunked(areas(800), mkMap, 'houses and woods', until)])
       // (the time limit only for the start screen's build: the build while riding takes its time, it must not end up without its map)
@@ -772,12 +793,14 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const tunnels = tunnelSpans.map(([k, j]) => [Math.floor(k / 3), Math.ceil(j / 3)]);      // as points of the road (every 3rd line point)
 
   const rounds = [], ringWays = new Set();
+  // the rings asked for along the whole route, beside those in the map areas (the start's build waits for them as long as for its map)
+  const ringMore = await (ringDeadline < Infinity ? Promise.race([ringQ, sleep(Math.max(1500, ringDeadline - Date.now())).then(() => [])]) : ringQ);
   // roundabouts near the route: their middle and radius, so the ride can draw the island and the rest of the ring.
   // A bigger roundabout is often mapped as several pieces (one between each pair of arms): pieces that share a node
   // are put together, and a circle is fitted through all their points. A ring cut off at the edge of the map counts
   // when its pieces go at least three quarters of the way round.
   {
-    const RW = ways.filter(e => /^(roundabout|circular)$/.test((e.tags || {}).junction || '') && e.geometry && e.geometry.length >= 2 && DRIVE.has((e.tags || {}).highway));
+    const have = new Set(ways.map(e => e.id)), RW = ways.concat(ringMore.filter(e => !have.has(e.id))).filter(e => /^(roundabout|circular)$/.test((e.tags || {}).junction || '') && e.geometry && e.geometry.length >= 2 && DRIVE.has((e.tags || {}).highway));
     const up = RW.map((_, k) => k), find = k => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; }, at = new Map();
     RW.forEach((e, k) => { for (const p of e.geometry) { const key = p.lat.toFixed(7) + ',' + p.lon.toFixed(7); if (at.has(key)) up[find(k)] = find(at.get(key)); else at.set(key, k); } });
     const groups = new Map(); RW.forEach((e, k) => { const g = find(k); (groups.get(g) || groups.set(g, []).get(g)).push(e); });

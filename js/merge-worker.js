@@ -10,7 +10,7 @@ onmessage = e => {
     if (d.next) next = d.next;
     if (!cur || !next) throw new Error('nothing to merge');
     if (!sameLine(cur.course, next.course)) return postMessage({ id: d.id, other: true });
-    const m = mergeCourse(cur, next, weightField(d.pts, d.keep, d.blend));
+    const m = mergeCourse(cur, next, weightField(d.pts, d.keep, d.blend), d.rider || null);
     if (m.changed.any) cur = { course: m.course, osm: m.osm };
     postMessage({ id: d.id, m });
   } catch (err) { postMessage({ id: d.id, error: String(err && err.message || err) }); }

@@ -197,7 +197,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 146 · 18.12. 18:21';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 147 · 18.12. 18:24';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -749,7 +749,7 @@ const sideHash = new Map(), SCELL = 20, skey = (cx, cz) => cx * 8192 + cz;
 let RINGS = [], inRing = null;          // inRing: the route's points on a roundabout (no lines painted, no pavements)
 function fillRings() {
   RINGS = []; inRing = new Uint8Array(N);
-  for (const [cx, cz, r, w] of real && real.osm.rounds || []) {
+  for (const [cx, cz, r, w, late] of real && real.osm.rounds || []) {
     const out = r + w / 2; let dr = 1e9, bi = 0, n = 0, mx = 0, mz = 0, my = 0;
     for (let i = 0; i < N; i++) { const d = Math.hypot(P[i].x - cx, P[i].z - cz); if (d < dr) { dr = d; bi = i; } if (d < out + 2) { n++; mx += P[i].x; mz += P[i].z; my += P[i].y; } }
     let a = P[bi].y, gx = 0, gz = 0;
@@ -762,9 +762,10 @@ function fillRings() {
       const gl = Math.hypot(gx, gz); if (gl > 0.08) { gx *= 0.08 / gl; gz *= 0.08 / gl; }
       a = my + gx * (cx - mx) + gz * (cz - mz);
     }
-    const g = { cx, cz, r, w, out, ri: Math.min(r - w / 2, dr - 4.2), y: (x, z) => a + gx * (x - cx) + gz * (z - cz) };
+    const g = { late: !!late, cx, cz, r, w, out, ri: Math.min(r - w / 2, dr - 4.2), y: (x, z) => a + gx * (x - cx) + gz * (z - cz) };
     for (let i = 0; i < N; i++) if (Math.hypot(P[i].x - cx, P[i].z - cz) < out) inRing[i] = 1;
     RINGS.push(g);
+    if (late) continue;                    // (come in while riding, close to the rider: the ground stays as it is)
     // the ring counts as a side road for the ground and for what may not stand on it (trees, lamps, houses)
     const steps = Math.max(12, Math.ceil(2 * Math.PI * r / 2.5));
     for (let k = 0; k < steps; k++) {
@@ -773,12 +774,12 @@ function fillRings() {
     }
   }
 }
-const ringAt = (x, z, reach = 12) => {   // the nearest roundabout: how far outside its outer edge (negative: on it or its island)
+const ringAt = (x, z, reach = 12, ground = false) => {   // the nearest roundabout: how far outside its outer edge (negative: on it or its island)
   let best = null;
-  for (const g of RINGS) { const d = Math.hypot(x - g.cx, z - g.cz) - g.out; if (d < reach && (!best || d < best.d)) best = { g, d }; }
+  for (const g of RINGS) { if (ground && g.late) continue; const d = Math.hypot(x - g.cx, z - g.cz) - g.out; if (d < reach && (!best || d < best.d)) best = { g, d }; }
   return best;
 };
-const fillSide = () => { for (const [w, , f] of SIDE) for (let k = 0; k < f.length; k += 3) {
+const fillSide = () => { for (const [w, , f, late] of SIDE) if (!late) for (let k = 0; k < f.length; k += 3) {
   const key = skey(Math.floor(f[k] / SCELL), Math.floor(f[k + 2] / SCELL));
   (sideHash.get(key) || sideHash.set(key, []).get(key)).push([f[k], f[k + 1], f[k + 2], w / 2]);
 } fillRings(); };
@@ -861,7 +862,7 @@ function terrainH(x, z) {
     // asphalt (the side road's own bank takes up the difference)
     if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.15);   // gently: the ground grid is 10 m, and a steep rise would tip over the road's edge
   }
-  const rg = RINGS.length ? ringAt(x, z) : null;          // a roundabout, its ring and island: level with the ring
+  const rg = RINGS.length ? ringAt(x, z, 12, true) : null;          // a roundabout, its ring and island: level with the ring
   if (rg) { const k = smooth(0.5, 10, rg.d), y = rg.g.y(x, z) - 0.3; h = y * (1 - k) + h * k; }
   // a stream lies in its bed, a little below the meadow (not where the road crosses it)
   const wt = nearWater(x, z);
@@ -927,6 +928,22 @@ function meshCoarse(x, z) {
 }
 // the height of the ground as drawn: the coarse grid, or beside the road the 1 m banks (set up below, with the road widths)
 let stripAt = null;
+// the ground as one sees it right beside the route: the verge (or the kerb and pavement) falling from the road's edge
+// to the foot of the verge 3.3 m out, which lies over the coarse ground (that may be well below it). For what stands
+// there: signs, posts, lamps, boards. Elsewhere the ground itself.
+function surfaceH(x, z) {
+  const nr = nearRoad(x, z);
+  if (nr && !onBridge[nr.i]) {
+    const i = nr.i, hw = halfW(i), d = nr.d, right = nr.side > 0 ? 1 : 0, y = nr.y;
+    if (d <= hw) return y;
+    if (d < hw + 3.3 && !(mouth && mouth[i * 2 + right])) {
+      const e = d - hw;
+      if (meta(i) & (right ? 4 : 2)) return e < 1.9 ? y + 0.12 : y + 0.12 - (e - 1.9) / 1.4 * 0.84;
+      return y + 0.005 - e / 3.3 * 0.725;
+    }
+  }
+  return meshH(x, z);
+}
 function meshH(x, z) { const c = meshCoarse(x, z); if (!stripAt) return c; const s = stripAt(x, z, c); return s === null ? c : s; }
 // the ground's colour, rock and snow, and baked shade at a point: from the nearest grid point of its tile
 function tileAttr(x, z) {
@@ -1244,7 +1261,7 @@ if (BK) {
     h = h + (coarse - h) * smooth(26, 33, d);                            // and out into the coarse ground
     const sv = nearSide(x, z);
     if (sv && sv.d < 9) h = (sv.y - 0.35) + (h - (sv.y - 0.35)) * smooth(0.5, 9, sv.d);   // side roads keep their level
-    const rg = RINGS.length ? ringAt(x, z) : null;        // and so do roundabouts
+    const rg = RINGS.length ? ringAt(x, z, 12, true) : null;        // and so do roundabouts
     if (rg) { const y = rg.g.y(x, z) - 0.3; h = y + (h - y) * smooth(0.5, 10, rg.d); }
     return h;
   };
@@ -1473,7 +1490,7 @@ if (real && COURSE_INFO.drive !== 'left') {
     const dir = Math.sign(k), outSide = -dir, step = Math.max(6, Math.round(12 / (LEN / N)));
     let n = 0;
     for (let p = i; p <= j && n < 7; p += step, n++) {
-      const off = halfW(p) + 1.4, x = P[p].x + R[p].x * outSide * off, z = P[p].z + R[p].z * outSide * off, y = meshH(x, z);
+      const off = halfW(p) + 1.4, x = P[p].x + R[p].x * outSide * off, z = P[p].z + R[p].z * outSide * off, y = surfaceH(x, z);
       const f = T[Math.max(0, p - Math.round(25 / (LEN / N)))];          // facing the rider as he comes into the bend
       q.setFromAxisAngle(up, Math.atan2(-f.x, -f.z));
       boards[dir].push(m4.compose(ps.set(x, y + 1.35, z), q, sc.set(0.62, 0.62, 1)).clone());
@@ -3339,7 +3356,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     // street lamps: a grey pole with an arm and a lamp head reaching over the road
     const poles = im(box, poleMat, c.lamps.length * 3 + c.signs.length * 2 + 2);     // (lamps: pole, arm, head; zebras: a post each side)
     for (const [x, z] of c.lamps) {
-      const y = meshH(x, z), r = nearRoad(x, z), a = r ? Math.atan2(P[r.i].z - z, P[r.i].x - x) : 0;
+      const y = surfaceH(x, z), r = nearRoad(x, z), a = r ? Math.atan2(P[r.i].z - z, P[r.i].x - x) : 0;
       put(poles, x, y - 0.3, z, 0, 0.14, 6.1, 0.14);                                   // (the box stands on its foot: y is its bottom)
       put(poles, x + Math.cos(a) * 0.6, y + 5.68, z + Math.sin(a) * 0.6, -a, 1.5, 0.12, 0.25);
       put(poles, x + Math.cos(a) * 1.25, y + 5.56, z + Math.sin(a) * 1.25, -a, 0.55, 0.14, 0.3);        // the lamp head
@@ -3351,27 +3368,27 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       if (kind === 7 || kind === 8) continue;                         // a crossing at lights, a mini roundabout: its paint is on the road, its lights are mapped apart
       if (kind === 6) {                                               // a zebra: the blue crossing sign on each side, facing the traffic
         for (const sd of [1, -1]) {
-          const k = r.i, o = sd * (halfW(k) + (meta(k) & (sd > 0 ? 4 : 2) ? 2.6 : 0.9)), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = meshH(ex, ez);
+          const k = r.i, o = sd * (halfW(k) + (meta(k) & (sd > 0 ? 4 : 2) ? 2.6 : 0.9)), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = surfaceH(ex, ez);
           const a = Math.atan2(-T[k].x * sd, -T[k].z * sd);
           put(poles, ex, y - 0.3, ez, 0, 0.08, 2.9, 0.08);
           const pl = new THREE.Mesh(townGeo2, signMat(6, '')); pl.position.set(ex - T[k].x * 0.08 * sd, y + 2.3, ez - T[k].z * 0.08 * sd); pl.rotation.y = a; g.add(pl);
         }
         continue;
       }
-      const k = r.i, o = halfW(k) + (meta(k) & 4 ? 2.6 : 0.9), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = meshH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z), fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
-      put(poles, ex, y - 0.3, ez, 0, 0.08, kind === 1 ? 2.9 : 2.75, 0.08);
+      const k = r.i, o = halfW(k) + (meta(k) & 4 ? 2.6 : 0.9), ex = P[k].x + R[k].x * o, ez = P[k].z + R[k].z * o, y = surfaceH(ex, ez), a = Math.atan2(-T[k].x, -T[k].z), fx = ex - T[k].x * 0.08, fz = ez - T[k].z * 0.08;
+      put(poles, ex, y - 0.3, ez, 0, 0.08, kind === 1 ? 2.9 : kind === 4 ? 3.2 : 2.75, 0.08);
       if (kind === 1) {
         put(housings, ex, y + 2.5, ez, a, 0.3, 1.0, 0.25);
         for (let b = 0; b < 3; b++) put(bulbs, fx - T[k].x * 0.06, y + 3.3 - b * 0.3, fz - T[k].z * 0.06, a, 1, 1, 0.4, b === 0 ? 0x661111 : b === 1 ? 0x554400 : 0x22dd55);
       } else if (kind === 4 || kind === 5) {                          // town name sign, speed limit: a plate of their own
         const pl = new THREE.Mesh(kind === 4 ? townGeo : discGeo, signMat(kind, text));
-        pl.position.set(fx, y + (kind === 4 ? 2.1 : 2.2), fz); pl.rotation.y = a; pl.castShadow = true; g.add(pl);
+        pl.position.set(fx, y + (kind === 4 ? 2.5 : 2.2), fz); pl.rotation.y = a; pl.castShadow = true; g.add(pl);   // (the town sign's lower edge at about 2 m)
       } else put(kind === 2 ? stops : yields, fx, y + 2.4, fz, a, 1, 1, 1);
     }
     // delineator posts: white, a black band at the top, a reflector facing the traffic
     const dl = im(postGeo, postWhite, c.posts.length), db = im(box, housingMat, c.posts.length);
     for (const [x, z, k, sd] of c.posts) {
-      const y = meshH(x, z), a = Math.atan2(T[k].x, T[k].z);
+      const y = surfaceH(x, z), a = Math.atan2(T[k].x, T[k].z);
       put(dl, x, y + 0.5, z, a, 1, 1, 1); put(db, x, y + 0.78, z, a, 0.125, 0.2, 0.105);
     }
     for (const m of meshes) if (m.count) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); g.add(m); } else m.dispose();
@@ -4687,6 +4704,7 @@ const frame = () => new Promise(ok => requestAnimationFrame(() => ok()));
 const rawCourse = () => ({ road: real.road, tiles: real.tiles, banks: real.banks, bridges: real.bridges, tunnels: real.tunnels, origin: real.origin, zone: real.zone,
   loop: real.loop, demMin: real.demMin, demMax: real.demMax, credit: real.credit, country: real.country, name: real.name });
 // the stretch round the rider that must not change: 300 m behind to 500 m ahead, a point every 10 m
+const riderXZ = () => { const p = mkPose(); at(st.s, p); return [p.p.x, p.p.z]; };
 const guardPts = () => { const p = mkPose(), out = []; for (let d = -300; d <= 500; d += 10) { const s = st.s + d; if (!LOOPED && (s < 0 || s > LEN)) continue; at(s, p); out.push([p.p.x, p.p.z]); } return out; };
 const LIVE_KEEP = 250, LIVE_BLEND = 250;
 // returns 'applied', 'nothing', 'later' (merged, more to come when the rider is further on) or 'next start'
@@ -4697,7 +4715,7 @@ const dropMerger = () => { if (merger) merger.terminate(); merger = null; merger
 function mergeOff(rec, pts) {
   return new Promise((ok, no) => {
     if (!merger) { merger = new Worker(new URL('./js/merge-worker.js', import.meta.url), { type: 'module' }); mergerHas = { cur: false, next: null }; }
-    const me = merger, id = ++mergeSeq, msg = { id, pts, keep: LIVE_KEEP, blend: LIVE_BLEND };
+    const me = merger, id = ++mergeSeq, msg = { id, pts, keep: LIVE_KEEP, blend: LIVE_BLEND, rider: riderXZ() };
     if (!mergerHas.cur) msg.cur = { course: rawCourse(), osm: real.osm };
     if (mergerHas.next !== rec) msg.next = { course: rec.course, osm: rec.osm };
     const t = setTimeout(() => fail(new Error('took too long')), 60000);
@@ -4721,7 +4739,7 @@ async function liveUpgrade(rec) {
     catch (err) {                                        // no worker (or it failed): merged here, as before
       console.warn('live merge worker:', err.message); dropMerger();
       if (!sameLine(rawCourse(), rec.course)) m = 'other';
-      else m = mergeCourse({ course: rawCourse(), osm: real.osm }, { course: rec.course, osm: rec.osm }, w);
+      else m = mergeCourse({ course: rawCourse(), osm: real.osm }, { course: rec.course, osm: rec.osm }, w, riderXZ());
     }
     if (m === 'other') { live.target = null; live.complete = true; return 'next start'; }
     live.target = rec; live.complete = m.complete; live.at = st.dist;
@@ -5002,7 +5020,7 @@ function tick(now) {
   }
 
   if (!window.__rideVideo && !holdPicture) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
-  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, st, at, mkPose, tiles, P, renderer, composer, sun, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
+  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, surfaceH, st, at, mkPose, tiles, P, renderer, composer, sun, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }

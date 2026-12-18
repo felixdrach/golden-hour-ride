@@ -87,7 +87,11 @@ const BYTES = { rmeta: [1, 0], rwide: [1, 70], rspeed: [1, 0], rturn: [1, 0], rp
 
 // cur, next: { course, osm } (course without its osm). w: weightField. Returns { course, osm, changed, complete }:
 // changed tells what differs from cur (so only that is built again), complete whether it is all of next.
-export function mergeCourse(cur, next, w) {
+// rider: [x, z] where the rider is (optional). A side road or a roundabout the ride has none of yet comes in even within
+// the protected stretch, as long as all of it is at least NEW_CLEAR metres from the rider: the map now comes in stretches
+// while riding, and one that arrives late would otherwise leave the junctions just ahead of the rider without their roads.
+const NEW_CLEAR = 250;
+export function mergeCourse(cur, next, w, rider = null) {
   const C = cur.course, Nx = next.course, n = C.road.length;
   const changed = { road: false, tiles: [], banks: false, map: new Set(), bytes: false }, rest = { any: false };
   const wk = C.road.map(p => w(p[0], p[2]));
@@ -154,6 +158,13 @@ export function mergeCourse(cur, next, w) {
     const pts = ptsOf[kind], protectedAt = x => pts(x).some(([px, pz]) => w(px, pz) < 0.5);
     // what stands near the rider stays as the ride has it; elsewhere the new build's
     const keep = a.filter(protectedAt), add = b.filter(x => !protectedAt(x));
+    if (rider && (name === 'side' || name === 'rounds')) {
+      const start = x => name === 'side' ? [x[2][0], x[2][2]] : [x[0], x[1]];
+      const clear = x => pts(x).concat([start(x)]).every(([px, pz]) => Math.hypot(px - rider[0], pz - rider[1]) >= NEW_CLEAR);
+      const had = x => { const [sx, sz] = start(x); return a.some(y => { const [ax, az] = start(y); return Math.hypot(ax - sx, az - sz) < 6; }); };
+      // (marked late: the ground round the rider is not pressed to it, so nothing he can see moves; the catch-up takes it in fully)
+      for (const x of b) if (protectedAt(x) && !had(x) && clear(x)) add.push(name === 'side' ? [x[0], x[1], x[2], 1] : [x[0], x[1], x[2], x[3], 1]);
+    }
     // is anything near the rider different in the new build? then there is more to do later
     const ka = new Set(keep.map(x => JSON.stringify(x))), kb = b.filter(protectedAt);
     if (kb.length !== keep.length || kb.some(x => !ka.has(JSON.stringify(x)))) rest.any = true;
