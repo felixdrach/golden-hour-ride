@@ -196,10 +196,12 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { note as loadNote } from './js/loadlog.js';
+import * as BTS from './js/btshare.js';   // the trainer and strap are held by the outer page: they stay joined from page to page
+const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 154 · 18.12. 20:47';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 155 · 18.12. 20:52';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4133,21 +4135,21 @@ const lastTrainer = () => { try { return JSON.parse(localStorage.getItem(TRAINER
 const btLabel = () => {
   const last = lastTrainer();
   $('bt').textContent = bike.dev ? (bike.point ? 'Trainer: power and gradient' : 'Trainer: power only')
-    : bike.known || (last && navigator.bluetooth && navigator.bluetooth.getDevices) ? 'Reconnect trainer' : 'Connect trainer';
+    : bike.known || (last && BLE && BLE.getDevices) ? 'Reconnect trainer' : 'Connect trainer';
 };
 $('hless').addEventListener('click', () => setHills(HILLS * 100 - 10));
 $('hmore').addEventListener('click', () => setHills(HILLS * 100 + 10));
 
 // write one command to the control point and wait for the trainer's reply to it
 const ftmsAsk = (point, bytes) => new Promise((ok, no) => {
-  const end = () => { clearTimeout(t); point.removeEventListener('characteristicvaluechanged', reply); };
+  const end = () => { clearTimeout(t); BTS.unlisten(point, 'characteristicvaluechanged', reply); };
   const reply = e => {
     const d = e.target.value;
     if (d.byteLength < 3 || d.getUint8(0) !== OP_REPLY || d.getUint8(1) !== bytes[0]) return;
     end(); d.getUint8(2) === OP_OK ? ok() : no(new Error('trainer refused'));
   };
   const t = setTimeout(() => { end(); no(new Error('no reply from trainer')); }, 3000);
-  point.addEventListener('characteristicvaluechanged', reply);
+  BTS.listen(point, 'characteristicvaluechanged', reply);
   point.writeValueWithResponse(Uint8Array.from(bytes)).catch(err => { end(); no(err); });
 });
 
@@ -4199,6 +4201,10 @@ async function ftmsStart(server) {
   } catch (err) { bike.point = null; }                     // no FTMS, or control not given: power only
 }
 
+// leaving the page (start screen, another route, a finished ride): the trainer, still joined, goes back to a flat road
+// and out of a workout's ERG power, so it does not hold a climb or 250 W while you pick the next ride
+BTS.onLeave(() => { if (bike.point) BTS.lastWrite(bike.point, new Uint8Array(simParams(0).buffer)); });
+
 // give up on a slow Bluetooth step instead of hanging on it
 const within = (p, ms) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timed out')), ms); p.then(v => { clearTimeout(t); ok(v); }, e => { clearTimeout(t); no(e); }); });
 const watched = new WeakSet();
@@ -4211,15 +4217,15 @@ async function useTrainer(dev) {
   const svc = await server.getPrimaryService('cycling_power');
   const ch = await svc.getCharacteristic('cycling_power_measurement');
   await ch.startNotifications();
-  ch.addEventListener('characteristicvaluechanged', e => { st.trainer = true; setTarget(e.target.value.getInt16(2, true)); if (st.powerData) st.powerData(e.target.value); });
+  BTS.listen(ch, 'characteristicvaluechanged', e => { st.trainer = true; setTarget(e.target.value.getInt16(2, true)); if (st.powerData) st.powerData(e.target.value); });
   if (!watched.has(dev)) {
     watched.add(dev);
-    dev.addEventListener('gattserverdisconnected', () => {
+    BTS.listen(dev, 'gattserverdisconnected', () => {
       st.trainer = false; clearInterval(bike.timer); bike.dev = bike.point = null; btLabel();
       rejoin(dev);
     });
   }
-  bike.dev = bike.known = dev; bike.tries = 0; $('bt').title = dev.name || '';
+  bike.dev = bike.known = dev; bike.tries = 0; $('bt').title = dev.name || ''; BTS.keep('trainer', dev);
   try { localStorage.setItem(TRAINER_KEY, JSON.stringify({ id: dev.id, name: dev.name || '' })); } catch {}
   await ftmsStart(server);
   if (dev.gatt.connected) btLabel();
@@ -4239,14 +4245,14 @@ async function rejoin(dev) {
 // trainers this browser already has permission for, the one used last first
 async function knownTrainers() {
   const list = bike.known ? [bike.known] : [], last = lastTrainer();
-  if (navigator.bluetooth.getDevices) {
-    try { for (const d of await navigator.bluetooth.getDevices()) if (!list.includes(d)) (last && d.id === last.id ? list.unshift(d) : list.push(d)); } catch {}
+  if (BLE.getDevices) {
+    try { for (const d of await BLE.getDevices()) if (!list.includes(d)) (last && d.id === last.id ? list.unshift(d) : list.push(d)); } catch {}
   }
   return list;
 }
 
 $('bt').addEventListener('click', async () => {
-  if (!navigator.bluetooth) { $('bt').textContent = 'Needs Chrome or Edge'; return; }
+  if (!BLE) { $('bt').textContent = 'Needs Chrome or Edge'; return; }
   if (bike.busyJoin) return;
   bike.busyJoin = true; bike.tries = 99;                    // a click takes over from any automatic retry
   try {
@@ -4258,7 +4264,7 @@ $('bt').addEventListener('click', async () => {
     }
     // nothing remembered, or it did not answer: show the browser's list of trainers nearby
     btLabel();
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['cycling_power'] }, { services: [FTMS] }], optionalServices: ['cycling_power', FTMS] });
+    const dev = await BLE.requestDevice({ filters: [{ services: ['cycling_power'] }, { services: [FTMS] }], optionalServices: ['cycling_power', FTMS] });
     $('bt').textContent = 'Connecting…';
     if (bike.dev && bike.dev !== dev) { const old = bike.dev; bike.known = dev; try { old.gatt.disconnect(); } catch {} }
     await useTrainer(dev);
@@ -4267,7 +4273,12 @@ $('bt').addEventListener('click', async () => {
 });
 btLabel();
 setHills(HILLS * 100);
-if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);
+// still joined from the page before (start screen, another route, the reload after lost graphics): listened to again
+// straight away, before the look-round below starts. A different trainer picked on the start screen takes its place.
+const keptTrainer = BTS.kept('trainer');
+if (keptTrainer && CHOICE && CHOICE.trainer && CHOICE.trainer !== keptTrainer) { BTS.keep('trainer', null); try { keptTrainer.gatt.disconnect(); } catch {} }
+if (keptTrainer && BTS.kept('trainer')) { bike.known = keptTrainer; $('bt').textContent = 'Reconnecting…'; $('bt').click(); }
+else if (resume && resume.trainer) setTimeout(() => $('bt').click(), 300);
 else if (CHOICE && CHOICE.trainer) { bike.known = CHOICE.trainer; setTimeout(() => $('bt').click(), 300); }   // picked on the start screen     // rejoin the trainer you had (works for one the browser already knows)
 // The browser rejoins by itself only where it lets a page list the devices it knows (Chrome: getDevices). Elsewhere a
 // tap is needed to bring up its list: the ride waits at a standstill with one big button for it.
@@ -4279,7 +4290,7 @@ if (resume && resume.trainer && SCENERY === null) setTimeout(() => {
   card.innerHTML = `<h3>Back after the reload</h3><p>The browser could not join the trainer again by itself. One tap, then pick it in the list.</p>
     <button class="go" id="rj-bt">Reconnect the trainer</button>${hrWas ? '<button id="rj-hr">♥ Reconnect heart rate</button>' : ''}
     <button id="rj-demo">Ride on without it</button>
-    <div class="wait">${navigator.bluetooth && !navigator.bluetooth.getDevices ? 'To make Chrome do this by itself: open chrome://flags, turn on “Use the new permissions backend for Web Bluetooth”, restart Chrome.' : ''}</div>`;
+    <div class="wait">${BLE && !BLE.getDevices ? 'To make Chrome do this by itself: open chrome://flags, turn on “Use the new permissions backend for Web Bluetooth”, restart Chrome.' : ''}</div>`;
   document.body.append(card);
   const done = () => { card.remove(); clearInterval(w); st.hold = false; };
   $('rj-bt').onclick = () => $('bt').click();
@@ -4291,7 +4302,7 @@ if (resume && resume.trainer && SCENERY === null) setTimeout(() => {
 // At the start: the trainer from last time (yesterday, last week) is looked for by itself and joined as soon as it is
 // awake, for up to 3 minutes. Only where the browser lets a page list the devices it knows (Chrome: getDevices);
 // elsewhere the start card's button brings up the browser's list.
-if (!resume && SCENERY === null && navigator.bluetooth && navigator.bluetooth.getDevices && lastTrainer()) (async () => {
+if (!resume && SCENERY === null && BLE && BLE.getDevices && lastTrainer()) (async () => {
   const until = performance.now() + 180000;
   st.autoJoin = lastTrainer().name || 'your trainer';
   while (!bike.dev && !bike.busyJoin && performance.now() < until) {
@@ -4386,7 +4397,7 @@ else if (!resume && SCENERY === null && CHOICE && !CHOICE.demo) {
   setTimeout(() => { if ($('sc-sv') && st.stravaConnect && !st.stravaSignedIn()) $('sc-sv').hidden = false; }, 1500);     // (the card may be gone already)
   $('sc-demo').onclick = () => { const w = Math.max(50, Math.min(600, +$('sc-w').value || 180)); localStorage.setItem('golden-hour-ride-demo-w', w); setTarget(w); close(); };
   // the trainer's power, the slider or the arrow keys set off as well
-  if (navigator.bluetooth && !navigator.bluetooth.getDevices) $('sc-wait').innerHTML = '<small style="opacity:.75">To have Chrome find your trainer by itself next time: chrome://flags → “Use the new permissions backend for Web Bluetooth” → on.</small>';
+  if (BLE && !BLE.getDevices) $('sc-wait').innerHTML = '<small style="opacity:.75">To have Chrome find your trainer by itself next time: chrome://flags → “Use the new permissions backend for Web Bluetooth” → on.</small>';
   const watch = setInterval(() => {
     if (!st.trainer && st.autoJoin) $('sc-wait').textContent = `Looking for ${st.autoJoin}… (wake it by pedalling)`;
     if (st.trainer) { $('sc-wait').textContent = 'Trainer connected – pedal to set off.'; $('sc-bt').hidden = true; if (st.power > 5) close(); }

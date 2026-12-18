@@ -240,7 +240,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt, strava }
   const svNeed = () => {
     svBox.innerHTML = `<h4>From Strava</h4><p>To list your rides and routes, Strava needs your OK for this app to read them (until now it could only upload).</p>
       ${embed ? '<button class="svb" id="pl-svgo">Connect with Strava</button>' : '<p class="muted">Do that on the start screen: Routes → Plan a new route → From Strava.</p>'}`;
-    if (embed) $('pl-svgo').onclick = () => { location.href = '/strava/login?back=' + encodeURIComponent('/?home&plan=strava'); };
+    if (embed) $('pl-svgo').onclick = () => { top.location.href = '/strava/login?back=' + encodeURIComponent('/?home&plan=strava'); };
   };
   const RIDES = new Set(['Ride', 'GravelRide', 'MountainBikeRide', 'EBikeRide', 'EMountainBikeRide', 'Handcycle', 'Velomobile']);
   let svPage = 1, svRides = [], svRoutes = [], svMore = false, svOpen = false;

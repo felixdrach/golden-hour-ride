@@ -24,7 +24,7 @@ export function current() { try { return JSON.parse(sessionStorage.getItem(SKEY)
 export function remember(g) { try { if (g) sessionStorage.setItem(SKEY, JSON.stringify(g)); else sessionStorage.removeItem(SKEY); } catch {} }
 
 export const codeOk = c => /^[A-HJ-NP-Z]{5}$/.test(c || '');
-export const linkOf = code => location.origin + location.pathname + '?group=' + code;
+export const linkOf = code => location.origin + location.pathname.replace(/index\.html$/, '') + '?group=' + code;   // (the outer page's address, not the ride's inside it)
 
 // one request with a time limit; never throws: { ok, status, j, sent, got } (sent/got: for the clock offset)
 export async function call(path, body, ms = 5000) {

@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { utmToLl } from './geo.js';
 import { choiceMenu } from './hovermenu.js';
+import * as BTS from './btshare.js';
+const BLE = BTS.bluetooth;
 
 /* ---------- storage: one record per ride, in its own IndexedDB ---------- */
 const DB = 'golden-hour-ride-tracks', KEEP = 40;
@@ -291,30 +293,37 @@ export async function init(ctx) {
     try {
       const ch = await (await server.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
       await ch.startNotifications(); any = true;
-      ch.addEventListener('characteristicvaluechanged', e => { const d = e.target.value; sens.hr = d.getUint8(0) & 1 ? d.getUint16(1, true) : d.getUint8(1); sens.hrAt = performance.now(); });
+      BTS.listen(ch, 'characteristicvaluechanged', e => { const d = e.target.value; sens.hr = d.getUint8(0) & 1 ? d.getUint16(1, true) : d.getUint8(1); sens.hrAt = performance.now(); });
     } catch {}
     try {
       const ch = await (await server.getPrimaryService('cycling_speed_and_cadence')).getCharacteristic('csc_measurement');
       await ch.startNotifications(); any = true;
-      ch.addEventListener('characteristicvaluechanged', e => { const d = e.target.value, f = d.getUint8(0), o = f & 1 ? 7 : 1; if (f & 2) cadFrom(d.getUint16(o, true), d.getUint16(o + 2, true)); });
+      BTS.listen(ch, 'characteristicvaluechanged', e => { const d = e.target.value, f = d.getUint8(0), o = f & 1 ? 7 : 1; if (f & 2) cadFrom(d.getUint16(o, true), d.getUint16(o + 2, true)); });
     } catch {}
     if (!any) throw new Error('no heart rate or cadence');
     try { localStorage.setItem(SENSOR_KEY, dev.id); } catch {}
     hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected'); sens.on = true; try { sessionStorage.removeItem('golden-hour-ride-sensor-was'); } catch {}
-    dev.addEventListener('gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; });
+    BTS.keep('sensor', dev);
+    BTS.listen(dev, 'gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; });
   }
   hrBtn.addEventListener('click', async () => {
-    if (!navigator.bluetooth) { hrBtn.textContent = 'Needs Chrome or Edge'; return; }
+    if (!BLE) { hrBtn.textContent = 'Needs Chrome or Edge'; return; }
     try {
-      if (navigator.bluetooth.getDevices) {
+      if (BLE.getDevices) {
         const id = localStorage.getItem(SENSOR_KEY);
-        for (const d of await navigator.bluetooth.getDevices()) if (d.id === id) { hrBtn.textContent = 'Connecting…'; try { await useSensor(d); return; } catch {} }
+        for (const d of await BLE.getDevices()) if (d.id === id) { hrBtn.textContent = 'Connecting…'; try { await useSensor(d); return; } catch {} }
       }
-      const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['heart_rate'] }, { services: ['cycling_speed_and_cadence'] }], optionalServices: ['heart_rate', 'cycling_speed_and_cadence'] });
+      const dev = await BLE.requestDevice({ filters: [{ services: ['heart_rate'] }, { services: ['cycling_speed_and_cadence'] }], optionalServices: ['heart_rate', 'cycling_speed_and_cadence'] });
       hrBtn.textContent = 'Connecting…'; await useSensor(dev);
     } catch { hrBtn.textContent = 'Heart rate / cadence'; }
   });
-  if (window.__ghrChoice && window.__ghrChoice.hr) { hrBtn.textContent = 'Connecting…'; useSensor(window.__ghrChoice.hr).catch(() => { hrBtn.textContent = 'Heart rate / cadence'; }); }   // picked on the start screen
+  // still joined from the page before (start screen, another route): listened to again straight away, unless another
+  // strap was picked on the start screen
+  const keptHr = BTS.kept('sensor'), pickedHr = window.__ghrChoice && window.__ghrChoice.hr;
+  if (keptHr && pickedHr && pickedHr !== keptHr) { BTS.keep('sensor', null); try { keptHr.gatt.disconnect(); } catch {} }
+  const usingKept = !!(keptHr && BTS.kept('sensor'));
+  if (usingKept) { hrBtn.textContent = 'Connecting…'; useSensor(keptHr).catch(() => { hrBtn.textContent = 'Heart rate / cadence'; }); }
+  else if (window.__ghrChoice && window.__ghrChoice.hr) { hrBtn.textContent = 'Connecting…'; useSensor(window.__ghrChoice.hr).catch(() => { hrBtn.textContent = 'Heart rate / cadence'; }); }   // picked on the start screen
 
   /* ----- recording: one sample per riding second ----- */
   const id = st.logRide ? st.logRide.t : new Date().toISOString();
@@ -360,14 +369,15 @@ export async function init(ctx) {
   // before the page reloads itself (detail, sun, map or survey switched in): the ride saved for sure, and the strap
   // remembered, to come back by itself after the reload (the browser knows it: no picker)
   st.flush = async () => { dirty = true; await save(); try { sessionStorage.setItem('golden-hour-ride-sensor-on', sens.on ? '1' : ''); } catch {} };
-  if (sessionStorage.getItem('golden-hour-ride-sensor-on') === '1') { sessionStorage.removeItem('golden-hour-ride-sensor-on'); sessionStorage.setItem('golden-hour-ride-sensor-was', '1'); setTimeout(() => hrBtn.click(), 700); }
+  if (usingKept) sessionStorage.removeItem('golden-hour-ride-sensor-on');      // still joined: nothing to look for
+  else if (sessionStorage.getItem('golden-hour-ride-sensor-on') === '1') { sessionStorage.removeItem('golden-hour-ride-sensor-on'); sessionStorage.setItem('golden-hour-ride-sensor-was', '1'); setTimeout(() => hrBtn.click(), 700); }
   else {
     sessionStorage.removeItem('golden-hour-ride-sensor-was');
     // the strap from last time: looked for by itself at the start too, as long as the browser lets a page list it
-    if (localStorage.getItem(SENSOR_KEY) && navigator.bluetooth && navigator.bluetooth.getDevices) (async () => {
+    if (!usingKept && localStorage.getItem(SENSOR_KEY) && BLE && BLE.getDevices) (async () => {
     const until = performance.now() + 180000, id = localStorage.getItem(SENSOR_KEY);
     while (!sens.on && performance.now() < until) {
-      try { for (const d of await navigator.bluetooth.getDevices()) if (d.id === id) { try { await useSensor(d); } catch { try { d.gatt.disconnect(); } catch {} } } } catch {}
+      try { for (const d of await BLE.getDevices()) if (d.id === id) { try { await useSensor(d); } catch { try { d.gatt.disconnect(); } catch {} } } } catch {}
       if (!sens.on) await new Promise(r => setTimeout(r, 6000));
     }
   })();
@@ -437,7 +447,7 @@ export async function init(ctx) {
     setTimeout(sweep, 5000); setInterval(sweep, 60000);
   }).catch(() => {});
   // the sign-in leaves the page: the ride is saved first and carries on when you come back
-  const connect = async () => { try { if (st.flush) await st.flush(); if (st.keepResume) st.keepResume(); } catch {} location.href = '/strava/login?back=' + encodeURIComponent(location.pathname + location.search); };
+  const connect = async () => { try { if (st.flush) await st.flush(); if (st.keepResume) st.keepResume(); } catch {} top.location.href = '/strava/login?back=' + encodeURIComponent(top.location.pathname + top.location.search); };   // (the whole window: Strava will not open inside the outer page)
   st.stravaConnect = () => connect(); st.stravaSignedIn = () => !!sv.tok;
   choiceMenu(svBtn, () => sv.tok ? [{ id: 'auto', label: 'Upload each ride by itself', on: auto }, { id: 'now', label: 'Upload this ride now' }, { sep: true }, { id: 'off', label: 'Disconnect Strava' }]
     : [{ id: 'connect', label: 'Connect with Strava' }], k => {
@@ -474,11 +484,20 @@ export async function init(ctx) {
     upI = 0; upRef = null; upSum = 0; st.dist = 0; lastDist = 0;
     const toStrava = sv.tok && pedalled(done);
     finCard.innerHTML = `<h3>Ride finished</h3><p>${km.toFixed(1)} km · ${mins} min${toStrava ? ' · going to Strava…' : !sv.tok ? ' · not signed in to Strava' : ' · a demo ride: not sent to Strava'}</p>
-      ${toHome ? '' : '<button class="go" id="fin-on">Ride on</button>'}`;
+      ${toHome ? '' : '<button class="go" id="fin-on">Ride on</button><button id="fin-home">Start screen</button>'}`;
     finCard.hidden = false;
-    if (!toHome) { $('fin-on').onclick = () => { finCard.hidden = true; }; setTimeout(() => { finCard.hidden = true; }, 15000); }
+    let sent = null;                                       // the upload under way: the start screen waits for it
+    if (!toHome) {
+      $('fin-on').onclick = () => { finCard.hidden = true; };
+      const hideLater = setTimeout(() => { finCard.hidden = true; }, 15000);
+      $('fin-home').onclick = async () => {
+        clearTimeout(hideLater); const b = $('fin-home'); if (b.disabled) return; b.disabled = true;
+        if (sent) { b.textContent = 'Sending to Strava…'; await sent.catch(() => {}); }
+        if ($('homebtn')) $('homebtn').click(); else location.href = '?home';
+      };
+    }
     let ok = false;
-    if (toStrava) { sv.busy = false; await sweep(); ok = sv.done.has(done.id); const p = finCard.querySelector('p'); if (p) p.textContent = `${km.toFixed(1)} km · ${mins} min · ${ok ? 'on Strava ✓' : 'Strava did not take it yet: tried again later'}`; }
+    if (toStrava) { sv.busy = false; await (sent = sweep()); ok = sv.done.has(done.id); const p = finCard.querySelector('p'); if (p) p.textContent = `${km.toFixed(1)} km · ${mins} min · ${ok ? 'on Strava ✓' : 'Strava did not take it yet: tried again later'}`; }
     sum.strava = ok;
     try { localStorage.setItem(LASTRIDE_KEY, JSON.stringify(sum)); } catch {}
     if (toHome) { if (st.flush) await st.flush().catch(() => {}); setTimeout(() => { location.href = '?home'; }, ok || !toStrava ? 1200 : 2500); }
@@ -507,7 +526,8 @@ export async function init(ctx) {
     #fincard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(320px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 16px;
       background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
     #fincard h3 { margin: 0 0 4px; font-weight: 500; } #fincard p { margin: 0 0 12px; font-size: 13px; opacity: .8; }
-    #fincard button { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }`; document.head.append(c); }
+    #fincard button { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }
+    #fincard #fin-home { margin-top: 8px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.28); font-weight: 500; }`; document.head.append(c); }
 
   /* ----- workouts ----- */
   const FTP_KEY = 'golden-hour-ride-ftp';

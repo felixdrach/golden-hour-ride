@@ -10,6 +10,8 @@ import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
 import { lines as loadLines } from './loadlog.js';
 import * as G from './group.js';
+import * as BTS from './btshare.js';
+const BLE = BTS.bluetooth;
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -527,19 +529,21 @@ export async function run() {
 
   /* ---------- devices: picked here (the browser needs the tap), joined at Start ---------- */
   async function remembered(key) {
-    if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return null;
+    if (!BLE || !BLE.getDevices) return null;
     let id = ls(key); try { id = JSON.parse(id).id || id; } catch {}
-    try { return (await navigator.bluetooth.getDevices()).find(d => d.id === id) || null; } catch { return null; }
+    try { return (await BLE.getDevices()).find(d => d.id === id) || null; } catch { return null; }
   }
   async function deviceRow(which, box) {
     if (!box) return;
-    if (!navigator.bluetooth) { box.innerHTML = which === 'trainer' ? '<span class="note">Bluetooth needs Chrome or Edge (iPhone: the Bluefy browser)</span>' : '<span class="note">–</span>'; return; }
-    const known = await remembered(K(which === 'trainer' ? 'trainer' : 'sensor')), dev = devs[which];
-    box.innerHTML = `<span class="dot" style="background:${dev || known ? '#53d17a' : '#777'}"></span><button class="pill${dev || known ? ' ok' : ''}">${dev ? '✓ ' + esc(dev.name || 'chosen') : known ? esc(known.name || 'known') + ' · joins at Start' : 'Choose…'}</button>`;
+    if (!BLE) { box.innerHTML = which === 'trainer' ? '<span class="note">Bluetooth needs Chrome or Edge (iPhone: the Bluefy browser)</span>' : '<span class="note">–</span>'; return; }
+    // still joined from the ride before (the outer page holds it): rides on with it unless another one is chosen here
+    const held = BTS.kept(which === 'trainer' ? 'trainer' : 'sensor'), dev = devs[which];
+    const known = held ? null : await remembered(K(which === 'trainer' ? 'trainer' : 'sensor'));
+    box.innerHTML = `<span class="dot" style="background:${dev || held || known ? '#53d17a' : '#777'}"></span><button class="pill${dev || held || known ? ' ok' : ''}">${dev ? '✓ ' + esc(dev.name || 'chosen') : held ? '✓ ' + esc(held.name || 'connected') + ' · connected' : known ? esc(known.name || 'known') + ' · joins at Start' : 'Choose…'}</button>`;
     box.querySelector('button').onclick = async () => {
       const FTMS = '00001826-0000-1000-8000-00805f9b34fb';
       try {
-        devs[which] = await navigator.bluetooth.requestDevice(which === 'trainer'
+        devs[which] = await BLE.requestDevice(which === 'trainer'
           ? { filters: [{ services: ['cycling_power'] }, { services: [FTMS] }], optionalServices: ['cycling_power', FTMS] }
           : { filters: [{ services: ['heart_rate'] }, { services: ['cycling_speed_and_cadence'] }], optionalServices: ['heart_rate', 'cycling_speed_and_cadence'] });
       } catch {}
@@ -696,7 +700,7 @@ export async function run() {
     if ($('st-sv')) $('st-sv').onclick = signIn;
     $('st-logcp').onclick = async e => { try { await navigator.clipboard.writeText(loadLines().join('\n')); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Could not copy'; } };
   }
-  const signIn = () => { location.href = '/strava/login?back=' + encodeURIComponent('/?home'); };
+  const signIn = () => { top.location.href = '/strava/login?back=' + encodeURIComponent('/?home'); };
   function drawMe() {
     const me = strava ? (strava.name || 'You') : cloud.ok ? (cloud.user.name || 'You') : null;
     $('h-me').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div><div>${esc(me)}<small>${cloud.ok ? 'on all your devices' : 'signed in with Strava'}</small></div>` : '<button class="svb" id="h-sv">Sign in with Strava</button>';

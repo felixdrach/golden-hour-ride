@@ -390,7 +390,17 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith('/api/'): return self._api('GET', urllib.parse.urlsplit(self.path).path, b'')
         if self.path.startswith('/strava/'):
             u = urllib.parse.urlsplit(self.path); return self._strava_get(u.path, urllib.parse.parse_qs(u.query))
+        self._shell()
         super().do_GET()
+
+    def do_HEAD(self):
+        self._shell()
+        super().do_HEAD()
+
+    def _shell(self):
+        # / is the outer page that holds the Bluetooth devices; the ride itself (index.html) runs inside it
+        u = urllib.parse.urlsplit(self.path)
+        if u.path == '/': self.path = '/shell.html' + ('?' + u.query if u.query else '')
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
