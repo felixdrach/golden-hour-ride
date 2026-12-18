@@ -34,6 +34,9 @@ er ist der einzige Tester.
 
 ## Wo was liegt
 
+- `shell.html` (von `serve.py` unter `/` ausgeliefert) — äußere Seite, hält Trainer und Pulsgurt; `index.html` läuft darin im
+  Rahmen, Wechsel ins Startfenster/neue Route trennen nicht mehr (`js/btshare.js`). Testbrowser (webdriver) bekommen `index.html`
+  direkt; Test mit Hülle: `/mnt/project-files/shell/tests/shell.py`.
 - `index.html` — die Fahrt (Szene, Physik, HUD); `BUILD` steht oben (~Zeile 200), geschrieben von `tools/stamp.py`.
 - `js/home.js` — Startfenster (Start / Routes / Training / Rides / Settings), liefert `CHOICE` an `index.html`.
 - `js/prepare.js` — bereitet die gewählte Route im Startfenster vor (Häuser um den Start, Höhen, Karte);
