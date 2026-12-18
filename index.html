@@ -48,8 +48,8 @@
   #log .muted { opacity: .65; }
   #log button { margin-top: 12px; font: inherit; font-size: 11px; color: #fff; background: none; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
   body.clean #hud, body.clean #ctl, body.clean #log, body.clean #creditbox, body.clean #refine { display: none; }
-  #housechip { position: fixed; left: 30px; bottom: 132px; padding: 7px 12px; border-radius: 999px; font-size: 11px; letter-spacing: .06em; background: rgba(20,16,12,.6); color: #fff; z-index: 6; pointer-events: none; }
-  #refine { position: fixed; left: 30px; bottom: 96px; padding: 7px 12px; border-radius: 999px; font-size: 11px; letter-spacing: .06em;
+  #refine[hidden] { display: none !important; }
+  #refine { position: fixed; left: 30px; bottom: 96px; white-space: nowrap; z-index: 6; pointer-events: none; padding: 7px 12px; border-radius: 999px; font-size: 11px; letter-spacing: .06em;
     background: rgba(20,16,12,.55); border: 1px solid rgba(255,255,255,.3); backdrop-filter: blur(6px); display: flex; gap: 8px; align-items: center; }
   #refine button { font: inherit; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
   #refine button.go { background: #c98a3b; border-color: #e7b06a; }
@@ -199,7 +199,7 @@ import { note as loadNote } from './js/loadlog.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 152 · 18.12. 19:56';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 153 · 18.12. 20:12';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4536,13 +4536,10 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   // a route with no map yet: its houses come in small squares from where you stand, while the full map is fetched
   if (real && real.liveHouses && real.origin && addHousesLive && SCENERY === null) import('./js/livehouses.js')
     .then(m => {
-      // the houses line: how many came, or that the map servers are not answering and when they are asked again; it
-      // goes 20 s after the last houses came with none still missing
-      const c = document.createElement('div'); c.id = 'housechip'; c.textContent = 'Houses: asking the map…'; document.body.append(c);
-      let hide = 0; const later = () => { clearTimeout(hide); hide = setTimeout(() => { c.hidden = true; }, 20000); };
+      // houses that come say nothing; only when the map servers do not answer does the loading line say so
       return (liveHousesCtl = m.start({ real, st, at, mkPose, LEN, addHouses: l => addHousesLive ? addHousesLive(l) : 0, onReady: () => liveReady(),
-        onCount: n => { c.hidden = false; c.textContent = `Houses: ${n.toLocaleString('en')} added round you`; later(); },
-        onTrouble: (secs, n) => { loadNote('houses', `${n} squares did not come, asked again in ${secs} s`); clearTimeout(hide); c.hidden = false; c.textContent = `Houses: the map servers did not answer, asking again in ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'}`; } })); })
+        onCount: () => loadLine('houses', null),
+        onTrouble: (secs, n) => { loadNote('houses', `${n} squares did not come, asked again in ${secs} s`); loadLine('houses', `Houses: map servers busy, retry in ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'}`); } })); })
     .catch(err => { console.warn('live houses:', err); liveReady(); });
   // what was picked on the start screen
   if (CHOICE && !resume) {
@@ -4832,6 +4829,25 @@ function mergeOff(rec, pts) {
     me.postMessage(msg); mergerHas.cur = true; mergerHas.next = rec;
   });
 }
+// One short loading line above the speed panel, for what loads during the ride: the road ahead (detail) and the houses.
+// A problem with the houses wins over the road's progress; nothing to say, no line. It sits just above the panel
+// (measured, so it never covers it, whatever the screen), and goes in the clean view.
+const loadParts = { detail: null, houses: null };
+let loadEl = null;
+function placeLoad() {
+  if (!loadEl) return;
+  // the ride bar (js/training.js) when it is up, else the small HUD
+  const h = [document.querySelector('#rbar .lf'), document.getElementById('rbar'), document.getElementById('hud')].find(e => e && e.offsetParent !== null && e.getBoundingClientRect().height > 0);
+  const r = h ? h.getBoundingClientRect() : null;
+  if (r && r.height) { loadEl.style.left = Math.round(r.left) + 'px'; loadEl.style.bottom = Math.round(innerHeight - r.top + 8) + 'px'; }
+}
+function loadLine(src, text, quiet) {
+  loadParts[src] = text ? { text, quiet } : null;
+  const p = loadParts.houses || loadParts.detail;
+  if (!p) { if (loadEl) loadEl.hidden = true; return; }
+  if (!loadEl) { loadEl = document.createElement('div'); loadEl.id = 'refine'; document.body.append(loadEl); addEventListener('resize', placeLoad); setInterval(placeLoad, 2000); }
+  loadEl.hidden = false; loadEl.textContent = p.text; loadEl.classList.toggle('quiet', !!p.quiet && p !== loadParts.houses); placeLoad();
+}
 async function liveUpgrade(rec) {
   if (!real || !rec || !rec.course) return 'nothing';
   if (live.busy) { live.pending = rec; return 'later'; }
@@ -4919,12 +4935,11 @@ setInterval(() => { if (!live.busy && !live.complete && live.target && Math.abs(
 window.__live = { live, liveUpgrade, guardPts };
 
 if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick' || COURSE_INFO.quality === 'part' || (COURSE_INFO.quality === 'nomap' && Date.now() - (+localStorage.getItem(MAP_TRIED) || 0) > 30 * 60e3))) {
-  const chip = document.createElement('div'); chip.id = 'refine'; document.body.append(chip); live.chip = chip;
-  chip.title = 'This route was built from quick terrain tiles or without its map so you could set off. The better data load in the background and go into the ride ahead of you.';
   let freeLock = () => {}, worker = null, stopped = false, tries = 0;
-  let said = '';
-  const say = (t, quiet) => { chip.textContent = t; chip.classList.toggle('quiet', !!quiet); const k = t.replace(/\d+ of \d+.*/, ''); if (k !== said) { said = k; loadNote('ride', t); } };
-  const fade = ms => setTimeout(() => { if (chip.isConnected && !worker) chip.remove(); }, ms);
+  let said = '', fadeT = 0;
+  // the loading line (loadLine): short; the details go to the loading log (Settings → Loading log)
+  const say = (t, quiet) => { clearTimeout(fadeT); loadLine('detail', t, quiet); if (t !== said) { said = t; loadNote('ride', t); } };
+  const fade = ms => { clearTimeout(fadeT); fadeT = setTimeout(() => { if (!worker) loadLine('detail', null); }, ms); };
   const stageOf = async () => { const rec = await (await import('./js/store.js')).getCourse(COURSE).catch(() => null); return rec; };
   const whatFor = rec => { const q = rec.info.quality || 'survey'; return q === 'quick' && !(rec.osm?.buildings || []).length ? 'Houses and map' : q === 'quick' ? 'Survey heights' : q === 'part' ? 'Survey heights, rest of the route' : 'Map details'; };
   // one job of the refine worker; resolves with its last message
@@ -4937,18 +4952,15 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     worker = new Worker(new URL('./js/refine-worker.js', location.href), { type: 'module' });
     const end = m => { if (worker) { worker.terminate(); worker = null; } freeLock(); ok(m); };
     const show = () => {
-      const L = job.label;
-      say(job.stage === 'heights' ? `Loading ${L}: survey heights ${job.done} of ${job.total}`
-        : job.stage === 'map' ? `Loading ${L}: map ${job.done} of ${job.total} areas`
-        : job.stage === 'build' ? `Building ${L}…`
-        : `Loading ${L}…`);
+      say(`Loading ${job.label}…`, true);
+      if (job.stage !== job.noted) { job.noted = job.stage; loadNote('ride', `${job.label}: ${job.stage}${job.total ? ` (${job.total})` : ''}`); }
     };
     worker.onmessage = e => {
       const m = e.data; if (m.log && !/^\s*(tile \d|Map: .*area \d)/.test(m.log)) loadNote('ride', m.log.trim());
       if (m.error) loadNote('ride', 'error: ' + m.error);
       if (m.status) {
         const q = m.status;
-        if (q.stage === 'stretch') { job.stretch = q; job.label = q.to == null ? 'the whole route' : `km ${km(q.from, q.len)}–${km(q.to, q.len)}`; }
+        if (q.stage === 'stretch') { job.stretch = q; job.label = q.to == null ? 'the rest of the route' : `km ${km(q.from, q.len)}–${km(q.to, q.len)}`; }
         else Object.assign(job, { stage: q.stage, done: q.done || 0, total: q.total || 0 });
         show();
       }
@@ -4967,7 +4979,7 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
     else post();
   });
   (async () => {
-    if (window.__nearHouses) { say('Better data: after the houses round you…', true); await window.__nearHouses; }
+    if (window.__nearHouses) { say('Loading the houses round you…', true); await window.__nearHouses; }
     // stretch after stretch (js/refine-worker.js: 2.5 km ahead of you each), until the whole route is in; a job that
     // brought nothing new twice ends it (tried again on the next ride)
     let had = -1;
@@ -4978,30 +4990,30 @@ if ((COURSE_INFO.mine || COURSE_INFO.upgrade) && (COURSE_INFO.quality === 'quick
       if (job === 0 && (q0 !== COURSE_INFO.quality || (rec0.info.mapVersion || 1) !== (COURSE_INFO.mapVersion || rec0.info.mapVersion || 1))) await liveUpgrade(rec0);
       if (q0 === 'survey' && rec0.osm?.buildings?.length && (rec0.info.mapVersion || 1) >= (await import('./js/builder.js')).MAP_VERSION) break;
       if (q0 === 'nomap' && job > 0) break;              // the map servers did not answer: tried again on a later ride
-      say(live.ahead ? (live.ahead.all ? 'Whole route in detail' : `Detail ready to km ${km(live.ahead.to, live.ahead.len)} · loading the next stretch…`) : 'Loading the stretch ahead…', q0 === 'nomap');
+      say('Loading the road ahead…', true);
       const m = await runJob(what);
       if (m.error) {
         console.warn('refine:', m.error);
-        if (q0 === 'nomap') { localStorage.setItem(MAP_TRIED, Date.now()); say('Map details: the map servers are busy, tried again later', true); fade(8000); return; }
-        if (++tries >= 3) { say('Could not load the stretch ahead (' + m.error + '): tried again on the next ride', true); fade(15000); return; }
-        say('The map servers did not answer: trying again in a minute…', true);
+        if (q0 === 'nomap') { localStorage.setItem(MAP_TRIED, Date.now()); say('Map servers busy: tried again later', true); fade(8000); return; }
+        if (++tries >= 3) { loadNote('ride', 'gave up: ' + m.error); say('Map servers busy: tried again next ride', true); fade(15000); return; }
+        say('Map servers busy: retry in 1 min', true);
         await new Promise(r => setTimeout(r, 60000)); job--; continue;
       }
       if (m.already) break;
       const rec = await stageOf(); if (!rec) break;
       if (rec.info.quality !== 'nomap') localStorage.removeItem(MAP_TRIED);
       const sl = m.stretch && m.stretch.to != null ? `km ${km(m.stretch.from, m.stretch.len)}–${km(m.stretch.to, m.stretch.len)}` : 'the whole route';
-      say(`Putting ${sl} into the ride…`, true);
+      say(`Loading ${sl}…`, true);
       const r = await liveUpgrade(rec);
-      if (r === 'next start') { say('Saved: the next start has it', true); fade(10000); return; }
+      if (r === 'next start') { loadNote('ride', 'saved: the next start has it'); loadLine('detail', null); return; }
       if (m.stretch) live.ahead = { to: m.stretch.to ?? m.stretch.len, len: m.stretch.len, all: m.stretch.to == null };
-      say(live.ahead && !live.ahead.all ? `Detail ready to km ${km(live.ahead.to, live.ahead.len)}` : 'Whole route in detail', true);
-      if ((rec.info.quality || 'survey') === 'nomap') { say('Map details: the map servers are busy, tried again on a later ride', true); localStorage.setItem(MAP_TRIED, Date.now()); fade(10000); return; }
+      say(live.ahead && !live.ahead.all ? `Ready to km ${km(live.ahead.to, live.ahead.len)}` : 'Whole route ready', true); fade(8000);
+      if ((rec.info.quality || 'survey') === 'nomap') { say('Map servers busy: tried again next ride', true); localStorage.setItem(MAP_TRIED, Date.now()); fade(10000); return; }
       // nothing new came (all saved, or a place the map has no houses in): building it again would bring nothing either
-      if (m.fetched === 0 && (rec.info.quality !== 'part' || ++had > 0)) { if (rec.info.quality === 'part') say((live.ahead ? `Detail ready to km ${km(live.ahead.to, live.ahead.len)}` : 'Nothing more for now') + ': the rest on the next ride', true); fade(10000); return; }
+      if (m.fetched === 0 && (rec.info.quality !== 'part' || ++had > 0)) { if (rec.info.quality === 'part') say(live.ahead ? `Ready to km ${km(live.ahead.to, live.ahead.len)}` : 'Nothing more for now', true); fade(10000); return; }
     }
     fade(10000);
-  })().catch(err => { console.warn('refine:', err); say('Better data: ' + err.message, true); fade(15000); });
+  })().catch(err => { console.warn('refine:', err); loadNote('ride', 'failed: ' + err.message); loadLine('detail', null); });
   addEventListener('pagehide', () => { stopped = true; if (worker) { worker.terminate(); worker = null; } freeLock(); });
 }
 
