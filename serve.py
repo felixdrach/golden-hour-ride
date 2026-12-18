@@ -41,7 +41,10 @@ def sql(query, params=()):
                   'create table if not exists rides (uid bigint not null, id text not null, data jsonb not null, at bigint not null, primary key (uid, id))',
                   'create table if not exists traces (uid bigint not null, id text not null, data jsonb not null, primary key (uid, id))',      # every second of a ride, read one at a time
                   'alter table users add column if not exists strava jsonb',
-                  'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))'):
+                  'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))',
+                  # friends: one row a pair (a < b); status 'ask' (asker asked, the other has not said yes yet) or 'ok'
+                  'create table if not exists friends (a bigint not null, b bigint not null, status text not null, asker bigint, at bigint not null, primary key (a, b))',
+                  'create table if not exists met (a bigint not null, b bigint not null, at bigint not null, primary key (a, b))'):     # rode in a group together
             sql(q)
     body = json.dumps({'query': query, 'params': [p if p is None or isinstance(p, (int, float, str, bool)) else json.dumps(p) for p in params]}).encode()
     err = None
@@ -110,7 +113,7 @@ def gview(g, now):
                         for i, m in sorted(g['members'].items(), key=lambda kv: kv[1]['joined'])]}
 
 
-def group_beat(code, j):
+def group_beat(code, j, uid=None):
     now = time.time(); rid = gstr(j.get('id'), 40)
     if not rid: return 400, {'error': 'no rider id'}
     with GLOCK:
@@ -130,7 +133,12 @@ def group_beat(code, j):
             if not ms: GROUPS.pop(code, None)
             return 200, {'left': True}
         if rid not in ms and len([m for m in ms.values() if now - m['seen'] < GDROP]) >= 8: return 409, {'error': 'This group is full (8 riders).'}
-        m = ms.setdefault(rid, {'joined': now, 'name': '', 'phase': 'lobby', 'pct': 0, 'ready': False, 'st': None})
+        new = rid not in ms
+        m = ms.setdefault(rid, {'joined': now, 'name': '', 'phase': 'lobby', 'pct': 0, 'ready': False, 'st': None, 'uid': None})
+        if uid and m.get('uid') != uid:                  # signed in: who it is (friends see the group; those who rode together are suggested)
+            m['uid'] = uid
+            for x in ms.values():
+                if x is not m and x.get('uid') and x['uid'] != uid: MET.append((min(uid, x['uid']), max(uid, x['uid'])))
         st = j.get('st') if isinstance(j.get('st'), dict) else None
         m.update(seen=now, name=gstr(j.get('name'), 24) or 'Rider', phase='ride' if j.get('phase') == 'ride' else 'lobby', pct=int(gnum(j.get('pct'), 0, 100) or 0), ready=bool(j.get('ready')),
                  st={'p': gnum(st.get('p'), -1e5, 1e5), 'v': gnum(st.get('v'), 0, 40), 'w': gnum(st.get('w'), 0, 3000), 'hr': gnum(st.get('hr'), 0, 250), 'cad': gnum(st.get('cad'), 0, 250)} if st else m['st'])
@@ -151,7 +159,7 @@ def group_beat(code, j):
         return 200, gview(g, now)
 
 
-def group_new(j):
+def group_new(j, uid=None):
     r = groute(j.get('route'))
     if not r: return 400, {'error': 'no route'}
     now = time.time()
@@ -164,7 +172,94 @@ def group_new(j):
         GROUPS[code] = {'code': code, 'host': gstr(j.get('id'), 40), 'route': r, 'startU': gnum(j.get('startU'), 0, 1) or 0,
                         'mode': 'free' if j.get('mode') == 'free' else 'together', 'started': None, 'go': None, 'members': {}, 'at': now, 'born': now}
         if j.get('live'): GROUPS[code]['started'] = GROUPS[code]['go'] = int(now * 1000)       # opened in the middle of a ride: already riding
-    return group_beat(code, j)
+    return group_beat(code, j, uid)
+
+
+# Friends (signed in with Strava): kept in the database. Who is about just now, invitations to a group and who rode
+# together are kept in memory (an invitation is for now; after a restart it is simply gone).
+MET, SEEN, INVITES = [], {}, {}            # MET: pairs to write; SEEN: uid -> last time the app asked; INVITES: uid -> [invite]
+
+
+def met_flush():
+    with GLOCK: pairs, MET[:] = list(set(MET)), []
+    for a, b in pairs:
+        try: sql('insert into met (a, b, at) values ($1, $2, $3) on conflict (a, b) do update set at = excluded.at', (a, b, int(time.time() * 1000)))
+        except Exception as e: print('database:', e)
+
+
+def token_uid(t):              # a friend link's token: the athlete id, signed by this server
+    t = str(t or '')
+    if t.count('.') != 1 or not t.split('.')[0].isdigit(): return None
+    u = int(t.split('.')[0])
+    return u if hmac.compare_digest(t, signed(u)) else None
+
+
+def friends_view(uid):
+    now = time.time(); SEEN[uid] = now
+    rows = sql('select f.status, f.asker, u.id, u.name from friends f join users u on u.id = (case when f.a = $1 then f.b else f.a end) where f.a = $1 or f.b = $1', (uid,))
+    sug = sql('select u.id, u.name from met m join users u on u.id = (case when m.a = $1 then m.b else m.a end) where (m.a = $1 or m.b = $1) '
+              'and not exists (select 1 from friends f where f.a = m.a and f.b = m.b) order by m.at desc limit 6', (uid,))
+    me = sql('select name from users where id = $1', (uid,))
+    ok = {int(r['id']): r['name'] or 'Rider' for r in rows if r['status'] == 'ok'}
+    groups, riding = [], {}
+    with GLOCK:
+        for g in GROUPS.values():
+            here = [m for m in g['members'].values() if now - m['seen'] < 20]
+            who = [m['name'] for m in here if m.get('uid') in ok]
+            for m in here:
+                if m.get('uid') in ok: riding[m['uid']] = g['code']
+            if who: groups.append({'code': g['code'], 'route': (g['route'] or {}).get('name'), 'routeId': (g['route'] or {}).get('id'), 'started': bool(g['started']),
+                                   'riders': len(here), 'friends': who, 'mine': any(m.get('uid') == uid for m in here)})
+        inv = [i for i in INVITES.get(uid, []) if now - i['at'] < 15 * 60 and i['code'] in GROUPS]
+        INVITES[uid] = inv
+    return {'me': {'id': uid, 'name': me[0]['name'] if me else ''}, 'link': signed(uid),
+            'friends': sorted([{'id': i, 'name': n, 'online': now - SEEN.get(i, 0) < 45 or i in riding, 'group': riding.get(i)} for i, n in ok.items()], key=lambda f: (not f['online'], f['name'].lower())),
+            'asks': [{'id': int(r['id']), 'name': r['name'] or 'Rider'} for r in rows if r['status'] == 'ask' and int(r['asker'] or 0) != uid],
+            'sent': [int(r['id']) for r in rows if r['status'] == 'ask' and int(r['asker'] or 0) == uid],
+            'suggest': [{'id': int(r['id']), 'name': r['name'] or 'Rider'} for r in sug],
+            'groups': groups, 'invites': [{k: i[k] for k in ('from', 'name', 'code', 'route', 'routeId')} for i in inv]}
+
+
+def friends_op(uid, j):
+    op, other = j.get('op'), j.get('id')
+    if op == 'link':
+        other = token_uid(j.get('token'))
+        if not other: return 400, {'error': 'That friend link is not right (copied in full?).'}
+    if op == 'dismiss': other = -1
+    try: other = int(other)
+    except (TypeError, ValueError): return 400, {'error': 'who?'}
+    if other == uid: return 400, {'error': 'That is your own link.'}
+    a, b, now = min(uid, other), max(uid, other), int(time.time() * 1000)
+    have = sql('select status, asker from friends where a = $1 and b = $2', (a, b))
+    if op == 'link':                  # a friend link opened: friends at once (whoever sent the link wanted it)
+        if not sql('select 1 as x from users where id = $1', (other,)): return 404, {'error': 'Nobody with that link here.'}
+        sql("insert into friends (a, b, status, asker, at) values ($1, $2, 'ok', $3, $4) on conflict (a, b) do update set status = 'ok', at = excluded.at", (a, b, uid, now))
+    elif op == 'add':                 # asked (someone you rode with); if they had asked you already, friends at once
+        if have and (have[0]['status'] == 'ok' or int(have[0]['asker'] or 0) == other):
+            sql("update friends set status = 'ok', at = $3 where a = $1 and b = $2", (a, b, now))
+        elif not have:
+            if not sql('select 1 as x from met where a = $1 and b = $2', (a, b)): return 403, {'error': 'Only someone you rode with, or with their friend link.'}
+            sql("insert into friends (a, b, status, asker, at) values ($1, $2, 'ask', $3, $4)", (a, b, uid, now))
+    elif op == 'accept':
+        sql("update friends set status = 'ok', at = $3 where a = $1 and b = $2 and asker = $4", (a, b, now, other))
+    elif op in ('remove', 'decline'):
+        sql('delete from friends where a = $1 and b = $2', (a, b))
+        if op == 'decline': sql('delete from met where a = $1 and b = $2', (a, b))       # (and not suggested again)
+    elif op == 'dismiss':
+        code = str(j.get('code') or '').upper()
+        with GLOCK: INVITES[uid] = [i for i in INVITES.get(uid, []) if i['code'] != code]
+    elif op == 'invite':
+        if not (have and have[0]['status'] == 'ok'): return 403, {'error': 'Only friends can be invited.'}
+        code = str(j.get('code') or '').upper()
+        me = sql('select name from users where id = $1', (uid,))
+        with GLOCK:
+            g = GROUPS.get(code)
+            if not g or not any(m.get('uid') == uid for m in g['members'].values()): return 404, {'error': 'You are not in that group.'}
+            lst = [i for i in INVITES.get(other, []) if not (i['from'] == uid and i['code'] == code)]
+            lst.append({'from': uid, 'name': (me[0]['name'] if me else '') or 'A friend', 'code': code, 'route': (g['route'] or {}).get('name'), 'routeId': (g['route'] or {}).get('id'), 'at': time.time()})
+            INVITES[other] = lst[-10:]
+    else: return 400, {'error': 'what?'}
+    return 200, {'ok': True}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -240,12 +335,16 @@ class Handler(SimpleHTTPRequestHandler):
             try: j = json.loads(body or b'{}')
             except ValueError: return self._json(400, {'error': 'not json'})
             if not isinstance(j, dict): return self._json(400, {'error': 'not json'})
-            if code == 'NEW' and method == 'POST': return self._json(*group_new(j))
+            uid = self._uid()
+            if code == 'NEW' and method == 'POST': out = group_new(j, uid)
+            elif method == 'POST' and len(code) == 5 and all(c in GCHARS for c in code) and not path.endswith('/route'): out = group_beat(code, j, uid)
+            else: out = None
+            if MET and DB: threading.Thread(target=met_flush, daemon=True).start()
+            if out: return self._json(*out)
             if not (len(code) == 5 and all(c in GCHARS for c in code)): return self._json(404, {'gone': True})
             if path.endswith('/route'):
                 with GLOCK: g = GROUPS.get(code); r = g and g['route']
                 return self._json(200, r) if r and r.get('track') or r and r.get('builtin') else self._json(404, {'error': 'route not here'})
-            if method == 'POST': return self._json(*group_beat(code, j))
             return self._json(405, {'error': 'POST'})
         if path == '/api/login' and method == 'POST':           # an access token from this browser's Strava sign-in: ask Strava whose it is
             try: tok = json.loads(body).get('access', '')
@@ -268,11 +367,22 @@ class Handler(SimpleHTTPRequestHandler):
             if not DB: return self._json(200, {'db': False})
             try: sql('select 1 as one'); return self._json(200, {'db': True})
             except Exception as e: return self._json(200, {'db': False, 'error': str(e)[:160].replace(DB, '…')})
+        if path == '/api/friendname':                        # whose friend link this is (shown before you are signed in)
+            t = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('t', [''])[0]; u = token_uid(t)
+            if not u or not DB: return self._json(404, {'error': 'not known'})
+            try: r = sql('select name from users where id = $1', (u,))
+            except Exception: r = []
+            return self._json(200, {'name': r[0]['name'] or 'A rider'}) if r else self._json(404, {'error': 'not known'})
         uid = self._uid()
         if not uid: return self._json(401, {'error': 'not signed in'})
         if path == '/api/me': return self._json(200, {'id': uid, 'db': bool(DB)})
         if not DB: return self._json(503, {'error': 'no database on this server'})
         try:
+            if path == '/api/friends':
+                if method == 'GET': return self._json(200, friends_view(uid))
+                try: j = json.loads(body or b'{}')
+                except ValueError: j = {}
+                return self._json(*friends_op(uid, j if isinstance(j, dict) else {}))
             if path == '/api/sync':                              # everything a device needs to know at the start
                 st = sql('select data, at from settings where uid = $1', (uid,))
                 rides = sql('select data from rides where uid = $1 order by id desc limit 300', (uid,))

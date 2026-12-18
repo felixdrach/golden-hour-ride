@@ -47,12 +47,18 @@ export async function init(ctx) {
     #grppanel .seg button.on { background: #ffcf8f; color: #1b140c; font-weight: 600; } #grppanel .seg button:disabled { cursor: default; }
     #grppanel .m { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.08); font-size: 13px; }
     #grppanel .m b { flex: 1; font-weight: 500; } #grppanel .m span { opacity: .75; font-size: 12px; } #grppanel .ms { margin: 12px 0 14px; }
-    body.clean #grp, body.clean #grppanel { display: none; }
+    #grppanel .fh { font-size: 11px; letter-spacing: .12em; opacity: .7; margin: 16px 0 4px; } #grppanel .m button.s { all: unset; cursor: pointer; font-size: 13px; padding: 6px 11px; border-radius: 9px;
+      background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); } #grppanel .m button.s.pri { background: #ffcf8f; color: #1b140c; border-color: #ffcf8f; font-weight: 600; }
+    #grpinv { position: fixed; right: 18px; top: 64px; z-index: 19; cursor: pointer; color: #1b140c; background: #ffcf8f; font: 600 14px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      padding: 10px 14px; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.4); max-width: 300px; } #grpinv[hidden] { display: none; } #grpinv small { display: block; font-weight: 400; }
+    body.clean #grp, body.clean #grppanel, body.clean #grpinv { display: none; }
     @media (max-width: 640px) { #grp { top: auto; bottom: 120px; right: 10px; min-width: 0; } #grppanel { left: 10px; right: 10px; width: auto; top: 62px; } }`;
   document.head.append(css);
   const box = document.createElement('div'); box.id = 'grp'; box.hidden = true; document.body.append(box);
   const goBox = document.createElement('div'); goBox.id = 'grpgo'; goBox.hidden = true; document.body.append(goBox);
   const panel = document.createElement('div'); panel.id = 'grppanel'; panel.hidden = true; document.body.append(panel);
+  const chip = document.createElement('div'); chip.id = 'grpinv'; chip.hidden = true; document.body.append(chip);
+  chip.addEventListener('click', () => { chip.hidden = true; openPanel(); });
   for (const ev of ['keydown', 'keyup', 'keypress']) panel.addEventListener(ev, e => e.stopPropagation());   // (typing a name is not steering)
   const say = (big, small) => { goBox.innerHTML = (big ? `<b>${esc(big)}</b>` : '') + esc(small || ''); goBox.hidden = false; };
   let sayTimer = 0;
@@ -61,28 +67,89 @@ export async function init(ctx) {
   btn.addEventListener('click', () => openPanel());
   box.addEventListener('click', () => openPanel());
 
-  /* ----- the others: a rider on a bike in each one's colour, the name above ----- */
+  /* ----- the others: a rider on a bike, in each one's colour, pedalling at their cadence, the name above. Built from a few
+     shapes shared by all (shadows on every level; rounder and with rims on medium and high) ----- */
   const gp = mkPose(), gq = mkPose();
+  const RS = ctx.QL && ctx.QL.ao ? 10 : 6;                           // (round segments: fewer on low)
+  const UP = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3();
+  const SH = {                                                       // shared by all riders (not freed with one)
+    tube: new THREE.CylinderGeometry(1, 1, 1, RS), tyre: new THREE.TorusGeometry(0.335, 0.019, 6, 28), rim: new THREE.TorusGeometry(0.305, 0.011, 4, 28),
+    hub: new THREE.SphereGeometry(0.03, 6, 4), head: new THREE.SphereGeometry(0.1, RS + 2, RS), helmet: new THREE.SphereGeometry(0.128, RS + 2, RS, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    torso: new THREE.CapsuleGeometry(0.15, 0.36, 3, RS), thigh: new THREE.CapsuleGeometry(0.068, 0.32, 2, RS), shin: new THREE.CapsuleGeometry(0.05, 0.34, 2, RS),
+    upper: new THREE.CapsuleGeometry(0.045, 0.22, 2, RS), fore: new THREE.CapsuleGeometry(0.038, 0.22, 2, RS), shoe: new THREE.BoxGeometry(0.08, 0.06, 0.22),
+    saddle: new THREE.BoxGeometry(0.1, 0.04, 0.26),
+    tyreM: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 }), rimM: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.8, roughness: 0.35 }),
+    blackM: new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.7 }), skinM: new THREE.MeshStandardMaterial({ color: 0xc98e6c, roughness: 0.75 }),
+    whiteM: new THREE.MeshStandardMaterial({ color: 0xf1f1ee, roughness: 0.4 })
+  };
+  for (const k in SH) SH[k].userData.keep = true;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const between = (m, a, b, r) => {                                  // a tube from a to b
+    tmpV.subVectors(b, a); const len = tmpV.length();
+    m.position.addVectors(a, b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(UP, tmpV.multiplyScalar(1 / len));
+    if (r) m.scale.set(r, len, r);
+  };
+  // the bike (metres; forward is +z): wheels 1 m apart, bottom bracket, saddle, bars
+  const RW = V(0, 0.34, -0.5), FW = V(0, 0.34, 0.5), BB = V(0, 0.29, -0.06), ST = V(0, 0.86, -0.22), HT = V(0, 0.86, 0.36), HB = V(0, 0.7, 0.41);
+  const HIP = 0.99, HIPZ = -0.23, CRANK = 0.17, THIGH = 0.46, SHIN = 0.47;
   const makeMesh = (col, label) => {
-    const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) }), dark = new THREE.MeshLambertMaterial({ color: 0x222222 });
-    const g = new THREE.Group();
-    for (const z of [-0.52, 0.52]) { const w = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.03, 6, 24), dark); w.rotation.y = Math.PI / 2; w.position.set(0, 0.34, z); g.add(w); }
-    const bar = (len, r, x, y, z, rx, m = mat) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), m); b.position.set(x, y, z); b.rotation.x = rx; g.add(b); };
-    bar(0.62, 0.03, 0, 0.6, 0, Math.PI / 2 - 0.25, dark);
-    bar(0.75, 0.16, 0, 1.15, -0.12, 0.75);
-    bar(0.55, 0.06, 0.12, 1.12, 0.22, 1.1); bar(0.55, 0.06, -0.12, 1.12, 0.22, 1.1);
-    bar(0.8, 0.07, 0.11, 0.7, -0.2, 0.25, dark); bar(0.8, 0.07, -0.11, 0.7, -0.2, -0.15, dark);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), mat); head.position.set(0, 1.6, 0.25); g.add(head);
+    const c = new THREE.Color(col);
+    const jersey = new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, emissive: c, emissiveIntensity: 0.12 });
+    const frame = new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(0.8), metalness: 0.4, roughness: 0.35 });
+    const g = new THREE.Group(), mats = [jersey, frame], add = (geo, m, keepMat) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; g.add(o); return o; };
+    for (const w of [RW, FW]) {
+      for (const [geo, m] of [[SH.tyre, SH.tyreM], ...(RS > 6 ? [[SH.rim, SH.rimM]] : [])]) { const o = add(geo, m); o.rotation.y = Math.PI / 2; o.position.copy(w); }
+      add(SH.hub, SH.rimM).position.copy(w);
+    }
+    const tube = (a, b, r, m = frame) => between(add(SH.tube, m), a, b, r);
+    tube(BB, ST, 0.017); tube(ST, HT, 0.016); tube(BB, HB, 0.021); tube(HB, HT, 0.02);                       // seat, top, down, head tube
+    for (const x of [-0.05, 0.05]) { tube(V(x, BB.y, BB.z), V(x, RW.y, RW.z), 0.011); tube(V(x * 0.4, ST.y - 0.02, ST.z), V(x, RW.y, RW.z), 0.01); tube(V(x * 0.6, HB.y, HB.z), V(x, FW.y, FW.z), 0.012); }
+    tube(V(0, 0.86, -0.25), V(0, 0.95, -0.25), 0.012, SH.blackM);                                                   // seat post
+    const sd = add(SH.saddle, SH.blackM); sd.position.set(0, 0.965, -0.24); sd.rotation.x = 0.04;
+    tube(HT, V(0, 0.9, 0.47), 0.014, SH.blackM);                                                                    // stem
+    tube(V(-0.21, 0.9, 0.47), V(0.21, 0.9, 0.47), 0.013, SH.blackM);                                               // bars
+    for (const x of [-0.2, 0.2]) { tube(V(x, 0.9, 0.47), V(x, 0.92, 0.55), 0.013, SH.blackM); tube(V(x, 0.92, 0.55), V(x, 0.8, 0.56), 0.013, SH.blackM); }
+    // the rider: leaning over the bars, hands on the hoods
+    const hip = V(0, HIP, HIPZ), sh = V(0, 1.36, 0.22);
+    between(add(SH.torso, jersey), V(0, HIP + 0.02, HIPZ + 0.02), sh);
+    for (const x of [-0.17, 0.17]) {
+      const s = V(x, 1.34, 0.2), e = V(x * 1.15, 1.13, 0.33), h = V(x * 1.15, 0.94, 0.53);
+      between(add(SH.upper, jersey), s, e); between(add(SH.fore, SH.skinM), e, h);
+    }
+    const head = add(SH.head, SH.skinM); head.position.set(0, 1.5, 0.37);
+    const hel = add(SH.helmet, SH.whiteM); hel.position.set(0, 1.51, 0.35); hel.rotation.x = 0.55; hel.scale.set(1, 1, 1.18);
+    const legs = [-0.1, 0.1].map(x => ({ x, thigh: add(SH.thigh, SH.blackM), shin: add(SH.shin, SH.skinM), shoe: add(SH.shoe, SH.blackM), arm: add(SH.tube, SH.rimM) }));
+    for (const l of legs) l.arm.scale.set(0.012, CRANK, 0.012);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-    const c2 = cv.getContext('2d'); c2.fillStyle = 'rgba(20,16,12,.6)'; c2.beginPath(); c2.roundRect(4, 8, 248, 48, 20); c2.fill();
-    c2.fillStyle = '#fff'; c2.font = '600 30px system-ui, sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(label.slice(0, 14), 128, 33);
+    const c2 = cv.getContext('2d'); c2.fillStyle = 'rgba(20,16,12,.85)'; c2.beginPath(); c2.roundRect(4, 8, 248, 48, 20); c2.fill();
+    c2.fillStyle = col; c2.beginPath(); c2.arc(30, 32, 9, 0, 6.283); c2.fill();
+    c2.fillStyle = '#fff'; c2.font = '600 30px system-ui, sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(label.slice(0, 13), 136, 33);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })); sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 2.15, 0); g.add(sp);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
+    sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 2.15, 0); sp.renderOrder = 10; g.add(sp);             // (the name: always readable, over walls and haze)
+    g.userData = { sp, legs, mats: [...mats], crank: Math.random() * 6.283, fresh: true };
+    pedal(g, 0);
     g.visible = false; scene.add(g); return g;
   };
+  const hipV = new THREE.Vector3(), footV = new THREE.Vector3(), kneeV = new THREE.Vector3(), crankV = new THREE.Vector3();
+  function pedal(g, a) {                                             // the cranks at angle a (0 = right foot at the top), the legs after them
+    const u = g.userData; u.crank = a;
+    for (const [k, l] of u.legs.entries()) {
+      const t = a + k * Math.PI, fy = BB.y + CRANK * Math.cos(t), fz = BB.z + CRANK * Math.sin(t);
+      crankV.set(l.x * 0.9, fy, fz); between(l.arm, footV.set(l.x * 0.9, BB.y, BB.z), crankV);
+      hipV.set(l.x, HIP, HIPZ); footV.set(l.x * 1.1, fy + 0.03, fz);
+      let dz = footV.z - hipV.z, dy = footV.y - hipV.y, d = Math.hypot(dz, dy);
+      const dd = Math.min(THIGH + SHIN - 0.002, Math.max(0.2, d)); dz /= d; dy /= d;
+      const ca = Math.max(-1, Math.min(1, (THIGH * THIGH + dd * dd - SHIN * SHIN) / (2 * THIGH * dd))), sa = Math.sqrt(1 - ca * ca);
+      kneeV.set(l.x * 1.05, hipV.y + THIGH * (ca * dy + sa * dz), hipV.z + THIGH * (ca * dz - sa * dy));        // (the knee forward)
+      footV.set(l.x * 1.1, hipV.y + dy * dd, hipV.z + dz * dd);
+      between(l.thigh, hipV, kneeV); between(l.shin, kneeV, footV);
+      l.shoe.position.set(l.x * 1.1, footV.y - 0.02, footV.z + 0.03);
+    }
+  }
   const dropMesh = r => {
     if (!r.mesh) return; scene.remove(r.mesh);
-    r.mesh.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+    r.mesh.traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); if (o.material && !o.material.userData.keep) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     r.mesh = null;
   };
   const SLOTS = [-0.9, -1.7, 0.55, -2.5, -1.3, -0.4, -2.1];      // side by side across the lane, so nobody rides through anybody
@@ -143,7 +210,7 @@ export async function init(ctx) {
         if (!x) { x = { id: m.id, slot: riders.size, disp: null, mesh: null }; riders.set(m.id, x); }
         x.name = m.name; x.phase = m.phase; x.age = m.age; x.at = Date.now() - m.age * 1000;
         if (m.phase === 'ride') x.rideSince ||= took ? Date.now() : 1; else x.rideSince = 0;     // (riding when we came: long since)
-        if (m.st && m.st.p != null) Object.assign(x, { p: m.st.p, v: m.st.v || 0, w: m.st.w, hr: m.st.hr });
+        if (m.st && m.st.p != null) Object.assign(x, { p: m.st.p, v: m.st.v || 0, w: m.st.w, hr: m.st.hr, cad: m.st.cad });
         if (x.name !== x.meshName) { dropMesh(x); x.meshName = x.name; }
       }
       for (const [id, x] of riders) if (!seen.has(id)) { dropMesh(x); riders.delete(id); }
@@ -227,9 +294,12 @@ export async function init(ctx) {
         x.mesh.position.copy(gp.p).addScaledVector(gp.r, LANE + SLOTS[x.slot % SLOTS.length]); x.mesh.position.y = gp.p.y;
         x.mesh.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z);
         x.mesh.visible = true;
-        const sp = x.mesh.children[x.mesh.children.length - 1], d = camera.position.distanceTo(x.mesh.position), k = Math.max(1, d / 30);
+        const u = x.mesh.userData, sp = u.sp, d = camera.position.distanceTo(x.mesh.position), k = Math.max(1, d / 30);
         sp.scale.set(1.6 * k, 0.4 * k, 1); sp.position.y = 2.15 + 0.2 * (k - 1);            // the name stays readable further off
-        for (const o of x.mesh.children) if (o.material && o.material.opacity !== undefined && !o.isSprite) { o.material.transparent = !x.fresh; o.material.opacity = x.fresh ? 1 : 0.45; }
+        if (u.fresh !== x.fresh) { u.fresh = x.fresh; for (const m of u.mats) { m.transparent = !x.fresh; m.opacity = x.fresh ? 1 : 0.45; } }
+        // pedalling: at their cadence, or (no sensor) about 85 when pushing, still when rolling
+        const cad = x.cad != null && x.cad > 0 ? x.cad : (x.w > 25 && x.v > 1 ? 85 : 0);
+        if (d < 120 && x.fresh && cad) pedal(x.mesh, (u.crank + cad / 60 * 6.283 * dt) % 6.283);
       }
       // the list, four times a second (not while the panel is open: it shows the same and more)
       listT -= dt; if (listT > 0) return; listT = 0.25;
@@ -244,16 +314,62 @@ export async function init(ctx) {
     const run = { code: grp.code, room, riders, stop, frame, pull, rows, pos, isQuiet: () => quiet,
       setMode: m => { if (room.host !== me) return; newMode = m; room.mode = m; beat(); },
       leave: () => { G.call(grp.code, { id: me, leave: true }); G.remember(null); stop(); } };
-    window.__ghrGroup = { room, riders, pos, st, code: grp.code, len: LEN, okAt: () => okAt };          // (for looking into it, and for the tests)
+    window.__ghrGroup = { room, riders, pos, st, code: grp.code, len: LEN, okAt: () => okAt, cam: camera, pose: s => { const q = mkPose(); at(s, q); return q.p.toArray().map(Math.round); } };          // (for looking into it, and for the tests)
     box.hidden = false;
     return run;
   }
   const gapTxt = r => r.mine ? '' : r.lobby ? 'starting' : r.gap == null ? '–' : Math.abs(r.gap) < 5 ? 'here' : (r.gap > 0 ? '+' : '−') + (Math.abs(r.gap) >= 1000 ? (Math.abs(r.gap) / 1000).toFixed(1) + ' km' : Math.round(Math.abs(r.gap)) + ' m');
   st.groupPull = v => cur ? cur.pull(v) : 0;
+  // for the map: where the others are (s on this lap's road, their colour, and whether the news is fresh)
+  st.groupDots = () => cur ? [...cur.riders].filter(([, x]) => x.disp != null && x.phase === 'ride' && x.age < 60)
+    .map(([id, x]) => ({ s: (((x.disp % 1) + 1) % 1) * LEN, colour: G.colourOf(id), name: x.name, fresh: x.fresh })) : [];
+
+  /* ----- friends (signed in with Strava): their groups, invitations; every 15 s ----- */
+  let FR = null, frSig = '', frTimer = 0, chipTimer = 0;
+  const invited = new Set(), seenInv = new Set();
+  async function frPoll() {
+    const r = await G.friends();
+    if (r.status === 401 || r.status === 503) { FR = null; clearInterval(frTimer); frTimer = setTimeout(frStartLater, 300000); return; }
+    if (!r.ok || !r.j || !r.j.me) return;
+    FR = r.j;
+    const fresh = FR.invites.filter(i => !seenInv.has(i.code) && !(cur && cur.code === i.code));
+    for (const i of FR.invites) seenInv.add(i.code);
+    if (fresh.length && panel.hidden) {
+      const i = fresh[fresh.length - 1];
+      chip.innerHTML = `✉ ${esc(G.firstName(i.name))} invites you to ride<small>${esc(i.route || '')} · tap to see</small>`; chip.hidden = false;
+      clearTimeout(chipTimer); chipTimer = setTimeout(() => { chip.hidden = true; }, 30000);
+    }
+    const sig = JSON.stringify([FR.invites, FR.groups, FR.friends]);
+    if (sig !== frSig) { frSig = sig; drawPanel(); }
+  }
+  function frStartLater() { frPoll(); frTimer = setInterval(frPoll, 15000); }
+  frStartLater();
+  const friendsHtml = () => {
+    if (!FR) return '';
+    let h = '';
+    if (!cur) {
+      const groups = FR.groups.filter(g => !g.mine && !FR.invites.some(i => i.code === g.code));
+      const rows = [...FR.invites.map(i => `<div class="m"><b>✉ ${esc(G.firstName(i.name))}: ${esc(i.route || '')}</b><button class="s pri" data-join="${esc(i.code)}">Join</button></div>`),
+        ...groups.map(g => `<div class="m"><b>${esc(g.friends.map(G.firstName).join(', '))}: ${esc(g.route || '')}</b><button class="s" data-join="${esc(g.code)}">Join</button></div>`)];
+      if (rows.length) h += `<div class="fh">FRIENDS RIDING</div>${rows.join('')}`;
+    } else if (FR.friends.length) {
+      h += `<div class="fh">INVITE FRIENDS</div>` + FR.friends.map(f => `<div class="m"><i class="d" style="background:${f.online ? '#53d17a' : '#666'}"></i><b>${esc(f.name)}</b>${f.group === cur.code ? '<span>in the group</span>'
+        : invited.has(f.id + cur.code) ? '<span>invited ✓</span>' : `<button class="s" data-inv="${f.id}">Invite</button>`}</div>`).join('');
+    }
+    return h;
+  };
+  panel.addEventListener('click', async e => {
+    const t = e.target.closest('button[data-join], button[data-inv]'); if (!t) return;
+    if (t.dataset.join) { G.friendOp({ op: 'dismiss', code: t.dataset.join }); if (!G.riderName() && FR) G.setRiderName(G.firstName(FR.me.name)); return joinGroup(t.dataset.join); }
+    t.disabled = true;
+    const r = await G.friendOp({ op: 'invite', id: +t.dataset.inv, code: cur && cur.code });
+    if (r.ok) invited.add(t.dataset.inv + (cur && cur.code)); else msg = (r.j && r.j.error) || 'That did not work just now.';
+    drawPanel(true);
+  });
 
   /* ----- Ride together…: open a group on this road, or join one, here in the ride ----- */
   let msg = '', busyP = false;
-  function openPanel() { panel.hidden = false; box.hidden = true; drawPanel(true); }
+  function openPanel() { panel.hidden = false; box.hidden = true; chip.hidden = true; drawPanel(true); }
   function closePanel() { panel.hidden = true; if (cur) box.hidden = false; }
   const memberRows = () => { const host = cur.room.host === me; return cur.rows().map(x => `<div class="m"><i class="d" style="background:${G.colourOf(x.id)}"></i><b>${esc(x.name)}${x.host || (x.mine && host) ? ' · host' : ''}</b><span>${x.mine ? (x.w != null ? Math.round(x.w) + ' W' : '') : gapTxt(x)}</span></div>`).join(''); };
   let panelMode = null, panelHost = null;
@@ -267,12 +383,12 @@ export async function init(ctx) {
     if (!force && panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;    // (not while typing)
     if (!cur) {
       panel.innerHTML = `<button class="x" id="gp-x" aria-label="Close">✕</button><h3>Ride together</h3>
-        <label>Your name<input id="gp-name" maxlength="24" autocomplete="off" value="${esc(G.riderName())}"></label>
+        <label>Your name<input id="gp-name" maxlength="24" autocomplete="off" value="${esc(G.riderName() || (FR ? G.firstName(FR.me.name) : ''))}"></label>
         <button class="b pri" id="gp-new"${busyP ? ' disabled' : ''}>Open a group on this road</button>
         <small>Your friends join with its code (start screen → Ride together) or with the link, and start right next to you.</small>
         <div class="or">or join a group that is riding this road</div>
         <div class="join"><input id="gp-code" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters"><button class="b" id="gp-join"${busyP ? ' disabled' : ''}>Join</button></div>
-        <div class="msg" id="gp-msg">${esc(msg)}</div>`;
+        <div class="msg" id="gp-msg">${esc(msg)}</div>${friendsHtml()}`;
       $('gp-x').onclick = closePanel;
       $('gp-new').onclick = openGroup;
       $('gp-join').onclick = () => joinGroup($('gp-code').value.trim().toUpperCase());
@@ -287,7 +403,7 @@ export async function init(ctx) {
       <div class="seg" id="gp-mode">${[['together', 'Stay together'], ['free', 'Own pace']].map(([k, l]) => `<button data-m="${k}" class="${r.mode === k ? 'on' : ''}"${host ? '' : ' disabled'}>${l}</button>`).join('')}</div>
       <small>${host ? (r.mode === 'together' ? 'The group is kept together: a gentle pull toward the middle.' : 'Everyone rides at their own pace.') : `${esc(hostName)} sets this.`}</small>
       <div class="ms" id="gp-ms">${memberRows()}</div>
-      <button class="b red" id="gp-leave">Leave the group</button><div class="msg" id="gp-msg">${esc(msg)}</div>`;
+      <button class="b red" id="gp-leave">Leave the group</button><div class="msg" id="gp-msg">${esc(msg)}</div>${friendsHtml()}`;
     $('gp-x').onclick = closePanel;
     $('gp-leave').onclick = () => { cur.leave(); msg = 'You ride on alone.'; drawPanel(true); };
     $('gp-share').onclick = async () => {

@@ -52,6 +52,12 @@ er ist der einzige Tester.
   Code/Link, kein Konto), Gruppen nur im Server-Speicher (nach Neustart von den Browsern wiederhergestellt), 1 Beat/s je Fahrer,
   „Stay together“ zieht sanft zur Gruppenmitte, >150 m weg → zurückgesetzt. Auch mitten in der Fahrt:
   Fahrt-Menü „Ride together…“ (aufmachen/beitreten auf derselben Straße, Modus, verlassen; kein Neuladen). Tests: `/mnt/project-files/group/tests`.
+  Andere Fahrer: Rad + Fahrer aus geteilten Formen (`makeMesh`, tritt nach Trittfrequenz, `pedal`), Name immer lesbar; Punkte auf der
+  Minikarte über `st.groupDots()`. Bild-Test: `group/tests/look.py` (Q=low|high, DIST, ZOOM=1).
+- Freunde (mit Strava angemeldet): `serve.py` Tabellen `friends`/`met`, `/api/friends` (GET Übersicht, POST op link/add/accept/
+  remove/decline/dismiss/invite), `/api/friendname`. Freundes-Link `?friend=<signed(uid)>` macht sofort befreundet; wer zusammen
+  gefahren ist, wird vorgeschlagen. Freunde sehen deine Gruppe und treten mit einem Klick bei; Einladung → Hinweis in App/Fahrt.
+  Startfenster-Karte `#s-fr` (`js/home.js`), im Fahrt-Panel „FRIENDS RIDING“/„INVITE FRIENDS“. Tests: `/mnt/project-files/friends/tests`.
 
 ## Offen
 

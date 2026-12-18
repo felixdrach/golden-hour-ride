@@ -272,6 +272,13 @@ export function init(ctx) {
       g.fillStyle = 'rgba(255,255,255,.95)';
       for (const c of st.cars) if (c.car.parent && c.car.parent.visible) { const [cx, cy] = toPx(c.car.position.x, c.car.position.z); g.beginPath(); g.arc(cx, cy, 2.2, 0, 6.283); g.fill(); }
     }
+    // the others riding with you (a group): a dot in each one's colour
+    const dots = st.groupDots ? st.groupDots() : [];
+    for (const o of dots) {
+      const k = Math.floor(o.s / LEN * N) % N, [ox, oy] = toPx(P[k].x, P[k].z);
+      g.globalAlpha = o.fresh ? 1 : 0.5; g.fillStyle = o.colour; g.strokeStyle = '#1a140e'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(ox, oy, big ? 5.5 : 4.5, 0, 6.283); g.fill(); g.stroke(); g.globalAlpha = 1;
+    }
     // you, and the way you face
     const [px, py] = toPx(P[i].x, P[i].z), j = (i + 6) % N, a = Math.atan2(P[j].z - P[i].z, P[j].x - P[i].x) + (zoom && up ? phi : 0);
     g.save(); g.translate(px, py); g.rotate(a);
@@ -286,6 +293,7 @@ export function init(ctx) {
     g.restore();
     // where you are on the profile, and how far round
     const cx = i / N * W;
+    for (const o of dots) { g.fillStyle = o.colour; g.globalAlpha = o.fresh ? 1 : 0.5; g.fillRect(o.s / LEN * W - 1.5, MH + 2, 3, PH - 2); } g.globalAlpha = 1;
     g.strokeStyle = '#ffcf8f'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx, MH + 2); g.lineTo(cx, MH + PH); g.stroke();
     g.font = '600 11px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'right';
     g.fillText(`${(st.s / 1000).toFixed(1)} / ${(LEN / 1000).toFixed(1)} km`, W - 6, MH + 12); g.textAlign = 'left';

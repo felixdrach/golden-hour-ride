@@ -56,6 +56,8 @@ export async function run() {
   };
   // the chosen route is got ready in the background as soon as it is chosen (js/prepare.js); another choice calls it off
   let prep = null;
+  let FR = null, frSig = '', frMsg = '', frWho = null, frTimer = null;        // friends (below)
+  const invited = new Set();
   let GRP = null, grpTimer = null;          // riding together (below): { code, room, err, acq, build, wantStart, sentRoute, restore }
   const keep = () => { ls(K('next'), JSON.stringify(sel)); if (prep && prep.key !== prepKey()) ensurePrep(); };
   const devs = { trainer: null, hr: null };
@@ -305,6 +307,7 @@ export async function run() {
         ${!lr.strava && !lr.demo && !strava ? '<p class="note" style="margin-top:8px">Sign in with Strava and it goes up by itself (rides of the last 14 days on the trainer). <button class="svb" id="lr-sv">Sign in with Strava</button></p>' : ''}</div>` : ''}
       <div><h1>Your next ride</h1></div>
       <div class="glass card" id="s-grp"></div>
+      <div class="glass card" id="s-fr" hidden></div>
       <div class="plan">
         <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
@@ -342,7 +345,7 @@ export async function run() {
       if (GRP) return grpStart();
       goRide(null);
     };
-    drawGroup();
+    drawGroup(); drawFriends(true);
     ridesTable($('s-rides'), 3, true);
   }
   // off to the ride (with the group's details when riding together)
@@ -355,6 +358,7 @@ export async function run() {
       home.remove(); css.remove(); document.body.classList.remove('home');
       const cont = sel.from === 'cont' ? contOf() : null;
       if (!cont || wo !== (WO_NOW && WO_NOW.id)) ls(K('workout-now'), null);   // the workout under way carries on only with the same ride and the same workout
+      clearInterval(frTimer); frTimer = null;
       if (group) { clearInterval(grpTimer); grpTimer = null; }
       G.remember(group ? { ...group, course: sel.course } : null);
       if (group) return resolve({ course: sel.course, s: startS(), cont: null, workout: wo, demo: sel.mode === 'demo' ? W : null, trainer: devs.trainer, hr: devs.hr, group });
@@ -433,7 +437,7 @@ export async function run() {
       else g.err = r.status ? 'The server had a problem (' + r.status + ')' : 'reconnecting…';
       if (r.ok) g.goneSince = 0;
     } finally { grpBusy = false; }
-    drawGroup(); grpButton();
+    drawGroup(); grpButton(); drawFriends();
   }
   // a guest: the host's route, here (one that came with the app or is here already at once; another is built from its track)
   async function grpRoute() {
@@ -490,6 +494,79 @@ export async function run() {
     if (r.started) { go.disabled = true; go.classList.add('wait'); go.textContent = ready ? 'Setting off…' : `Getting ready ${prep.state.pct} %`; return; }
     if (isHost()) { if (ready) { go.textContent = GRP.wantStart ? 'Starting…' : '▶ Start the group ride'; go.disabled = !!GRP.wantStart; } return; }
     if (ready) { go.disabled = true; go.classList.add('wait'); go.textContent = `Ready · ${hostName} starts the ride`; }
+  }
+
+  /* ---------- FRIENDS (signed in with Strava): their groups (join with one tap), invitations, requests, who you rode
+     with; your friend link. Asked for every 15 s while the start screen is open. ---------- */
+  async function frPoll() {
+    const r = await G.friends();
+    if (r.status === 401) FR = { out: true };
+    else if (r.status === 503) FR = { none: true };                   // a server without the database (local, say)
+    else if (r.ok && r.j && r.j.me) {
+      FR = r.j;
+      if (!G.riderName() && FR.me.name) G.setRiderName(G.firstName(FR.me.name));
+      const t = G.pendingFriend();
+      if (t) {                                                         // a friend link opened before signing in
+        G.pendingFriend(null);
+        const o = await G.friendOp({ op: 'link', token: t });
+        frMsg = o.ok ? `You and ${frWho || 'your friend'} are friends now.` : ((o.j && o.j.error) || 'That friend link did not work.');
+        return frPoll();
+      }
+    } else return;                                                     // (the network: keep what we had)
+    drawFriends();
+  }
+  function frStart() { frPoll(); clearInterval(frTimer); frTimer = setInterval(frPoll, 15000); }
+  async function frJoin(code) {
+    if (GRP && GRP.code === code) return;
+    if (GRP) { G.call(GRP.code, { id: ME, leave: true }); clearInterval(grpTimer); grpTimer = null; GRP = null; }
+    if (!G.riderName() && FR && FR.me) G.setRiderName(G.firstName(FR.me.name) || 'Rider');
+    G.friendOp({ op: 'dismiss', code });
+    grpOpen(code, false); drawStart();
+  }
+  function drawFriends(force) {
+    const box = $('s-fr'); if (!box) return;
+    if (!FR || FR.none) { box.hidden = true; return; }
+    const inGrp = GRP && GRP.room ? GRP.code : null;
+    const sig = JSON.stringify([FR, frMsg, frWho, inGrp, [...invited]]);
+    if (!force && sig === frSig) return; frSig = sig;
+    box.hidden = false;
+    const btn = (cls, data, label) => `<button class="${cls}" ${data}>${label}</button>`;
+    const row = (l, r) => `<div class="row"><span>${l}</span><span class="dev">${r}</span></div>`;
+    let h = `<div class="head">FRIENDS ${FR.out ? '' : '<button class="link" id="f-link">Your friend link</button>'}</div>`;
+    if (frMsg) h += `<div class="note" style="opacity:.9;color:#ffcf8f">${esc(frMsg)}</div>`;
+    if (FR.out) {
+      h += `<div class="info">${frWho ? `Sign in with Strava, and ${esc(frWho)} is your friend.` : 'Sign in with Strava to have friends here: you see when they ride, and join or invite them with one tap.'}</div>
+        <div><button class="svb" id="f-sv">Sign in with Strava</button></div>`;
+      box.innerHTML = h; $('f-sv').onclick = signIn; return;
+    }
+    const groups = FR.groups.filter(g => !g.mine && g.code !== inGrp && !FR.invites.some(i => i.code === g.code));
+    h += '<div class="devrows">';
+    for (const i of FR.invites) if (i.code !== inGrp) h += row(`✉ <b>${esc(i.name)}</b> invites you: ${esc(i.route || 'a ride')}`, btn('b pri', `data-join="${esc(i.code)}"`, 'Join') + btn('link', `data-dis="${esc(i.code)}"`, '✕'));
+    for (const g of groups) h += row(`<b>${esc(g.friends.join(', '))}</b> ${g.started ? 'riding' : 'getting ready'}: ${esc(g.route || '')} · ${g.riders} rider${g.riders === 1 ? '' : 's'}`, btn('b', `data-join="${esc(g.code)}"`, 'Join'));
+    for (const a of FR.asks) h += row(`<b>${esc(a.name)}</b> wants to be friends`, btn('b pri', `data-acc="${a.id}"`, 'Accept') + btn('link', `data-dec="${a.id}"`, 'No'));
+    for (const x of FR.suggest) h += row(`You rode with <b>${esc(x.name)}</b>`, FR.sent.includes(x.id) ? '<span class="note">asked</span>' : btn('b', `data-add="${x.id}"`, 'Add friend') + btn('link', `data-dec="${x.id}"`, '✕'));
+    for (const f of FR.friends) {
+      const state = f.group && f.group === inGrp ? 'in your group' : f.group ? 'riding' : f.online ? 'online' : '';
+      const inv = inGrp && f.group !== inGrp ? (invited.has(f.id + inGrp) ? '<span class="note">invited ✓</span>' : btn('b', `data-inv="${f.id}"`, 'Invite')) : '';
+      h += row(`<span class="dot" style="background:${f.online ? '#53d17a' : '#666'}"></span> ${esc(f.name)}`, `<span class="note">${state}</span>${inv}`);
+    }
+    h += '</div>';
+    if (!FR.friends.length) h += '<p class="note">No friends here yet. Send them your friend link: whoever opens it is your friend at once. People you ride with in a group are suggested here too.</p>';
+    box.innerHTML = h;
+    $('f-link').onclick = async () => { const link = G.friendLinkOf(FR.link); frMsg = (await G.share(link, 'Ride with me', 'Be my friend on Golden Hour Ride')) ? 'Your friend link is copied: send it to your friends.' : link; drawFriends(true); };
+    box.onclick = async e => {
+      const t = e.target.closest('button'); if (!t) return;
+      const d = t.dataset;
+      if (d.join) return frJoin(d.join);
+      if (d.dis) { FR.invites = FR.invites.filter(i => i.code !== d.dis); drawFriends(true); return G.friendOp({ op: 'dismiss', code: d.dis }); }
+      const op = d.acc ? ['accept', d.acc] : d.dec ? ['decline', d.dec] : d.add ? ['add', d.add] : d.inv ? ['invite', d.inv] : null;
+      if (!op) return;
+      t.disabled = true;
+      const r = await G.friendOp({ op: op[0], id: +op[1], code: inGrp });
+      if (op[0] === 'invite' && r.ok) invited.add(op[1] + inGrp);
+      frMsg = r.ok ? '' : ((r.j && r.j.error) || 'That did not work just now.');
+      frPoll(); drawFriends(true);
+    };
   }
   function drawGroup() {
     const box = $('s-grp'); if (!box) return;
@@ -715,6 +792,10 @@ export async function run() {
   }
   drawMe();
   // a link to a group (?group=CODE), or the group this tab was in (back from the ride to the start screen): straight into it
+  { const t = q.get('friend');                // a friend link: kept until you are signed in, then used
+    if (t) { G.pendingFriend(t); try { history.replaceState(null, '', location.pathname + '?home'); } catch {}
+      G.api('/api/friendname?t=' + encodeURIComponent(t)).then(r => { if (r.ok && r.j) { frWho = r.j.name; if (FR && FR.out) drawFriends(true); } }); }
+    frStart(); }
   { const c = (q.get('group') || '').toUpperCase(), cur = G.current(); if (G.codeOk(c)) grpOpen(c, false); else if (cur && G.codeOk(cur.code)) grpOpen(cur.code, false, true); }
   show(svBack ? 'plan' : 'start');
   pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)

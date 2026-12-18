@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 157 · 18.12. 21:33';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 158 · 18.12. 22:29';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4581,7 +4581,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
 
 /* ---------- add-ons (js/): web radio, news boards, oncoming traffic ---------- */
 {
-  const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $, resumed: !!resume,
+  const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $, resumed: !!resume, QL,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
   for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'groupride', 'parked', 'video']) {
