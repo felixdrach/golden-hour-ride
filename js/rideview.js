@@ -1,6 +1,7 @@
 // One ride, looked at again: the numbers, the route on a map, and power (with the workout's targets), heart rate,
 // cadence, speed and height over the ride. Moving over a chart shows that moment everywhere, the map included.
-// The samples are one per riding second: { t, d, s, v, p, hr, cad, alt, lat, lon, tr, wt } (js/training.js).
+// The samples are one per riding second: { t, d, s, v, p, hr, cad, alt, lat, lon, tr, wt, lr } (js/training.js).
+// lr (left share of the power in %, 10 s mean) is there only when the trainer sent a pedal power balance.
 
 const W = 1000;
 const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
@@ -51,6 +52,18 @@ export function decoupling(r, ftp) {
   return ((h1[0] / h1[1]) / (h2[0] / h2[1]) - 1) * 100;
 }
 
+// Left/right balance: the left share over the ride, weighted by power (a hard minute counts more than freewheeling), and
+// how it moved between easy and hard riding (from 75 % of FTP) and from the first half to the second, where each part has
+// at least 2 minutes. null when the ride has no balance.
+export function balance(r, ftp) {
+  const S = r.samples, k = r.step || 1; if (!S.lr) return null;
+  const mean = (i0, i1, ok) => { let a = 0, w = 0, m = 0; for (let i = i0; i < Math.min(i1, S.lr.length); i++) { const b = S.lr[i], p = S.p[i] || 0; if (b == null || p < 30 || !ok(p)) continue; a += b * p; w += p; m++; } return m * k >= 120 ? a / w : null; };
+  const n = S.t.length, all = mean(0, n, () => true); if (all == null) return null;
+  const cut = ftp ? ftp * 0.75 : null;
+  return { all, easy: cut ? mean(0, n, p => p < cut) : null, hard: cut ? mean(0, n, p => p >= cut) : null, first: mean(0, n >> 1, () => true), second: mean(n >> 1, n, () => true) };
+}
+const lrTxt = v => Math.round(v) + ' · ' + (100 - Math.round(v));
+
 // el: where it goes. r: the ride (with samples). opt: { tileUrl(z, x, y) or null, workout (from WORKOUTS) or null, expand, zoneCol, esc }
 export function drawRide(el, r, opt) {
   const S = r.samples, n = S.t.length, st = stats(r), esc = opt.esc, k = r.step || 1;
@@ -63,8 +76,12 @@ export function drawRide(el, r, opt) {
     free = S.wt.map(t => { const e = endOf(t); return !!(e && e[2]); });
     target = S.wt.map(t => { const e = endOf(t); return e && !e[2] ? e[1] * ftp : null; });
   }
-  const has = { hr: S.hr.some(v => v != null), cad: (S.cad || []).some(v => v > 0), geo: S.lat.some(v => v != null) };
-  const dc = has.hr ? decoupling(r, ftp) : null;
+  const has = { hr: S.hr.some(v => v != null), cad: (S.cad || []).some(v => v > 0), geo: S.lat.some(v => v != null), lr: !!S.lr && S.lr.some(v => v != null) };
+  const dc = has.hr ? decoupling(r, ftp) : null, bl = has.lr ? balance(r, ftp) : null;
+  const LRC = '#d9c2ff', lrNote = 'Left/right balance: each leg\'s share of your power, as the trainer measured it (left first). Within 48–52 is usual; a trainer estimates it from the flywheel, so read the trend more than one number.';
+  const lrFacts = !bl ? '' : `<div class="fact" title="${lrNote}"><b style="color:${LRC}">${lrTxt(bl.all)}</b><span>left / right balance %</span></div>`
+    + (bl.easy != null && bl.hard != null ? `<div class="fact" title="${lrNote} Easy: under 75 % of FTP; hard: from there up."><b style="color:${LRC}">${Math.round(bl.easy)} → ${Math.round(bl.hard)} %</b><span>left share easy → hard</span></div>` : '')
+    + (bl.first != null && bl.second != null ? `<div class="fact" title="${lrNote} A leg that tires shows as its share falling in the second half."><b style="color:${LRC}">${Math.round(bl.first)} → ${Math.round(bl.second)} %</b><span>left share 1st → 2nd half</span></div>` : '');
   const fact = (b, s, col) => `<div class="fact"><b${col ? ` style="color:${col}"` : ''}>${b}</b><span>${s}</span></div>`;
   const day = new Date(S.t[0]);
   el.innerHTML = `
@@ -73,6 +90,7 @@ export function drawRide(el, r, opt) {
       ${fact(Math.round(st.pw) + ' W', 'average power')}${fact(Math.round(st.np) + ' W', 'normalised power')}${fact(Math.round(st.max) + ' W', 'best second')}${fact(Math.round(st.kj) + ' kJ', 'work')}
       ${has.hr ? fact('♥ ' + Math.round(st.hr), 'average heart rate', '#ff8a80') + fact('♥ ' + st.hrMax, 'highest heart rate', '#ff8a80') : ''}
       ${has.cad ? fact(Math.round(st.cad) + ' rpm', 'average cadence') : ''}
+      ${lrFacts}
       ${dc != null ? `<div class="fact" title="Aerobic decoupling (Pa:HR): how much your heart rate drifted at the same power from the first half of this steady ride to the second. Under 5 % shows a good aerobic base for this length and effort."><b style="color:${dc < 5 ? '#53d17a' : dc < 8 ? '#ffd166' : '#ff8a6a'}">${dc.toFixed(1)} %</b><span>heart rate drift (${dc < 5 ? 'good base' : dc < 8 ? 'some drift' : 'base still building'})</span></div>` : ''}
       ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
     </div></div>
@@ -81,8 +99,9 @@ export function drawRide(el, r, opt) {
 
   // the charts, one under the other, all over the same time
   const charts = [];
-  const add = (name, col, vals, H, { lo0 = null, unit = '', fill = false, under = '' } = {}) => {
-    const rg = range(vals, 0.08, lo0); if (!rg) return;
+  const add = (name, col, vals, H, { lo0 = null, unit = '', fill = false, under = '', rg = null } = {}) => {
+    rg = rg || range(vals, 0.08, lo0); if (!rg) return;
+    if (typeof under === 'function') under = under(rg, H);
     const d = line(vals, rg[0], rg[1], H, n);
     charts.push({ name, col, vals, unit, html: `<div class="rv-c"><div class="rv-l"><b style="color:${col}">${name}</b><span>${Math.round(rg[1])} ${unit}</span><span>${Math.round(rg[0])}</span></div>
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${under}${fill ? `<path d="${d} L${W},${H} L0,${H} Z" fill="${col}" fill-opacity=".18" stroke="none"/>` : ''}<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div>` });
@@ -109,6 +128,11 @@ export function drawRide(el, r, opt) {
     <svg viewBox="0 0 ${W} 120" preserveAspectRatio="none" style="height:120px">${under}<path d="${line(p3, pr[0], pr[1], 120, n)}" fill="none" stroke="#fff" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg></div>` });
   if (has.hr) add('Heart rate', '#ff8a80', S.hr, 80, { unit: 'bpm' });
   if (has.cad) add('Cadence', '#8fd3ff', roll(S.cad.map(v => v || null), 5), 70, { unit: 'rpm' });
+  if (bl) {                // the left share, 30 s mean, round a dashed line at 50 % (at least 44–56 high, so a steady 50 looks flat)
+    const lr30 = S.lr.map((_, i) => { let a = 0, w = 0; for (let j = Math.max(0, i - Math.round(30 / k)); j <= i; j++) { const b = S.lr[j], p = S.p[j] || 0; if (b != null && p >= 30) { a += b * p; w += p; } } return w ? a / w : null; });
+    const rg0 = range(lr30, 0.1), d = Math.max(6, Math.abs(rg0[0] - 50), Math.abs(rg0[1] - 50));
+    add('Left share', LRC, lr30, 60, { unit: '%', rg: [50 - d, 50 + d], under: (rg, H) => `<line x1="0" x2="${W}" y1="${(H - 2 - (50 - rg[0]) / (rg[1] - rg[0]) * (H - 6)).toFixed(1)}" y2="${(H - 2 - (50 - rg[0]) / (rg[1] - rg[0]) * (H - 6)).toFixed(1)}" stroke="#fff" stroke-opacity=".35" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` });
+  }
   add('Speed', '#9be39b', S.v.map(v => v * 3.6), 70, { unit: 'km/h', lo0: 0 });
   const box = el.querySelector('#rv-charts');
   box.innerHTML = charts.map(c => c.html).join('') + `<div class="rv-x"><span>0:00</span><span>${fmt(n * k / 2)}</span><span>${fmt(n * k)}</span></div><div class="rv-cur" hidden></div>`;
@@ -149,6 +173,7 @@ export function drawRide(el, r, opt) {
     now.innerHTML = row('time', fmt(i * k)) + row('distance', ((S.d[i] - S.d[0]) / 1000).toFixed(2) + ' km') + row('height', Math.round(S.alt[i]) + ' m · ' + grade.toFixed(1) + ' %')
       + row('power', Math.round(p3[i]) + ' W' + (free && free[i] ? ' <small>(all out)</small>' : target && target[i] != null ? ` <small>(target ${Math.round(target[i])})</small>` : ''))
       + (has.hr ? row('heart rate', S.hr[i] != null ? '♥ ' + S.hr[i] : '–', '#ff8a80') : '') + (has.cad ? row('cadence', (S.cad[i] || 0) + ' rpm', '#8fd3ff') : '')
+      + (has.lr ? row('left / right', S.lr[i] != null ? lrTxt(S.lr[i]) + ' %' : '–', LRC) : '')
       + row('speed', (S.v[i] * 3.6).toFixed(1) + ' km/h', '#9be39b');
     mark(i);
   };

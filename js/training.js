@@ -252,6 +252,14 @@ export async function init(ctx) {
   // from one event to the next (some trainers repeat or bunch events, which read as 200 rpm); a new event only when
   // the count moved, and nothing above 180 rpm is believed
   const crank = { ev: [] };
+  // left/right balance: each reading kept for 10 s; the shown and recorded value is their power-weighted mean (a trainer
+  // reads it from the speed of the flywheel over each half turn, so one reading alone jumps about)
+  const bal = [];
+  sens.lr = () => {
+    const now = performance.now(); while (bal.length && now - bal[0][0] > 10000) bal.shift();
+    if (bal.length < 2) return null;
+    let a = 0, w = 0; for (const [, b, p] of bal) { a += b * p; w += p; } return Math.round(a / w * 10) / 10;
+  };
   const cadFrom = (revs, time) => {
     const ev = crank.ev, last = ev[ev.length - 1];
     if (last && last.revs === revs) { if (performance.now() - sens.cadAt > 2500) sens.cad = 0; return; }
@@ -267,6 +275,9 @@ export async function init(ctx) {
   st.powerData = dv => {                      // the trainer's Cycling Power Measurement: crank revolutions if it sends them
     try {
       const fl = dv.getUint16(0, true); let o = 4;
+      // pedal power balance (flag bit 0): the share of one pedal in 1/2 %; flag bit 1 says it is the left one. Trainers
+      // that don't say which (bit 1 clear) are read as left as well. Kept only while pedalling (from 30 W)
+      if (fl & 1) { const b = dv.getUint8(4) / 2, w = dv.getInt16(2, true); if (b <= 100 && w >= 30) { bal.push([performance.now(), b, w]); sens.balAt = performance.now(); } }
       if (fl & 1) o += 1; if (fl & 4) o += 2; if (fl & 16) o += 6;
       if (fl & 32) cadFrom(dv.getUint16(o, true), dv.getUint16(o + 2, true));
     } catch {}
@@ -306,7 +317,7 @@ export async function init(ctx) {
 
   /* ----- recording: one sample per riding second ----- */
   const id = st.logRide ? st.logRide.t : new Date().toISOString();
-  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [], tr: [], wt: [] });   // wt: seconds into the workout (none: null)   // tr: 1 where the power came from the trainer
+  const blank = () => ({ t: [], d: [], s: [], v: [], p: [], hr: [], cad: [], alt: [], lat: [], lon: [], tr: [], wt: [] });   // wt: seconds into the workout (none: null); lr (left share in %) only comes when the trainer sends a balance   // tr: 1 where the power came from the trainer
   let ride = { id, course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
   const old = await getRide(id).catch(() => null);
   if (old && old.course === course) ride = old;
@@ -330,6 +341,7 @@ export async function init(ctx) {
     S.lat.push(lat == null ? null : +lat.toFixed(6)); S.lon.push(lon == null ? null : +lon.toFixed(6));
     (S.tr || (S.tr = [])).push(st.trainer ? 1 : 0);
     (S.wt || (S.wt = [])).length = S.t.length - 1; S.wt.push(wo.plan ? Math.round(wo.t) : null);
+    const lr = sens.lr(); if (lr != null || S.lr) { if (!S.lr) S.lr = new Array(S.t.length - 1).fill(null); S.lr.push(lr); }   // (no holes: the cloud's thinning skips them)   // left share in %, only for a trainer that sends it
     dirty = true;
   };
   let nextAt = performance.now() + 1000;                 // driven by the frames: a sample for every second ridden, even when frames are slow
@@ -652,6 +664,7 @@ export async function init(ctx) {
   css2.textContent = `#rbar { position: fixed; left: 18px; right: 18px; bottom: 14px; z-index: 3; display: flex; gap: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; -webkit-tap-highlight-color: transparent; }
     #rbar .lf { width: 140px; flex: none; padding: 10px 12px; border-radius: 14px; background: rgba(18,15,12,.34); backdrop-filter: blur(4px); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
     #rbar .lf b { font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; } #rbar .lf .sm b { font-size: 17px; }
+    #rbar .pl.lr { padding: 3px 8px; align-self: flex-start; } #rbar .pl.lr b { font-size: 15px; color: #d9c2ff; } #rbar .pl.lr small { font-size: 10px; }
     #rbar .lf .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; } #rbar .lf .cd { text-align: right; } #rbar .lf .cd b { font-size: 20px; color: #9fd3ff; } #rbar .lf .cd.up b { font-size: 17px; color: #fff; }
     #rbar .hrc { font: inherit; font-size: 12px; color: #fff; background: rgba(18,15,12,.62); border: 1px dashed rgba(255,120,120,.7); border-radius: 10px; padding: 7px 10px; cursor: pointer; }
     #rbar .lf span { display: block; font-size: 9.5px; letter-spacing: .13em; opacity: .85; margin-top: 3px; } #rbar .lf i { font-style: normal; font-size: 11px; opacity: .7; }
@@ -728,10 +741,12 @@ export async function init(ctx) {
     const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
     const cad = '';
     $('rb-cd').hidden = sens.cad == null; if (sens.cad != null) $('rb-c').textContent = sens.cad;
+    // left/right balance, small under the others, only while the trainer sends one
+    const lr = sens.lr(), lrPill = lr == null ? '' : `<div class="pl lr" id="rb-lr" title="Left/right balance: each leg's share of your power over the last 10 seconds, as the trainer measures it"><div class="pv"><small>L</small><b>${Math.round(lr)} · ${100 - Math.round(lr)}</b><small>R %</small></div></div>`;
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
     const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;
-    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '<button class="hrc" id="rb-hr">♥ Connect heart rate</button>');
+    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '<button class="hrc" id="rb-hr">♥ Connect heart rate</button>') + lrPill;
     const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
     const W = chEl.clientWidth, H = chEl.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
