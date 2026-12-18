@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 155 · 18.12. 20:52';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 157 · 18.12. 21:33';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -2488,7 +2488,9 @@ if (XMAS) {
   folGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   folGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   folGeo.setIndex(idx);
-  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  // leaves are matt and let little of the sky's sheen through: with the crown shaded like a ball, a stronger sheen turned
+  // the top of every crown and its level cards a pale grey
+  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });
   folMat.onBeforeCompile = s => {
     s.uniforms.uTime = uTime; s.uniforms.uLeafGrey = uLeafGrey; s.uniforms.uThin = uThin;
     s.fragmentShader = 'uniform float uLeafGrey, uThin;\n' + s.fragmentShader.replace('#include <map_fragment>', `
@@ -2499,7 +2501,20 @@ if (XMAS) {
       #ifdef USE_INSTANCING_COLOR
         grey = max(grey, step(1.5, vColor.r));            // a tree in blossom
       #endif
-      diffuseColor *= vec4(mix(leaf.rgb, vec3(dot(leaf.rgb, vec3(0.3, 0.59, 0.11)) * 2.3), grey), leaf.a);`);
+      diffuseColor *= vec4(mix(leaf.rgb, vec3(dot(leaf.rgb, vec3(0.3, 0.59, 0.11)) * 2.3), grey), leaf.a);
+      // a card seen edge-on shows as a flat pale plate (the level ones in a crown, from the road below): it thins out
+      // and is gone before it is edge-on
+      #ifdef STANDARD                                    // (not in the shadow's depth pass, which shares this code)
+      {
+        vec3 fn = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        float facing = abs(dot(fn, normalize(vViewPosition)));
+        diffuseColor.a *= step(0.24, facing);
+        float level = abs((vec4(fn, 0.) * viewMatrix).y);       // a level card lies inside the crown, under the leaves above it
+        diffuseColor.rgb *= mix(1., 0.55, smoothstep(0.6, 0.9, level));
+        float ll = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+        diffuseColor.rgb = max(mix(vec3(ll), diffuseColor.rgb, 1.15), 0.);
+      }
+      #endif`);
     s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec4 wp = instanceMatrix * vec4(0., 0., 0., 1.);
@@ -2507,7 +2522,10 @@ if (XMAS) {
         transformed.z += sin(uTime * 0.9 + wp.z * 0.11) * 0.016 * position.y;
       #endif`);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
-      THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
+      THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
+      // no shine: with the crown shaded like a ball, the sun's glint at its edges (where it is seen side-on) turned the
+      // top of every crown a pale grey
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;');
   };
   const trunkGeo = real ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
   // Trees are laid out tile by tile (1 km), when the tile is built near the rider, and taken down again with it. The same
@@ -2866,7 +2884,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   const facadeMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
   facadeMat.onBeforeCompile = s => {
     s.uniforms.uWinLit = uWinLit;
-    s.vertexShader = 'attribute vec4 aFac, aFac2; varying vec3 vFac; varying vec4 vInfo, vInfo2; varying float vTop;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    s.vertexShader = 'attribute vec4 aFac, aFac2; varying vec3 vFac; flat varying vec4 vInfo, vInfo2; varying float vTop;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       {
         float sx = length(instanceMatrix[0].xyz), sy = length(instanceMatrix[1].xyz), sz = length(instanceMatrix[2].xyz);
         bool alongX = abs(normal.x) > 0.5;
@@ -2877,7 +2895,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
         vInfo = vec4(aFac.yzw, face == aFac2.x ? 1. : 0.);
         vInfo2 = vec4(aFac2.yzw, face);
       }`);
-    s.fragmentShader = `uniform float uWinLit; varying vec3 vFac; varying vec4 vInfo, vInfo2; varying float vTop;
+    s.fragmentShader = `uniform float uWinLit; varying vec3 vFac; flat varying vec4 vInfo, vInfo2; varying float vTop;     // flat: the house's seed must not drift across the wall, or the hashes below (window here? lit?) turn to snow
       float fh(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
       float rect(vec2 p, vec2 lo, vec2 hi, vec2 aa) { vec2 a = smoothstep(lo - aa, lo + aa, p) * (1. - smoothstep(hi - aa, hi + aa, p)); return a.x * a.y; }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(fh(vec3(i, 1.)), fh(vec3(i + vec2(1, 0), 1.)), f.x), mix(fh(vec3(i + vec2(0, 1), 1.)), fh(vec3(i + vec2(1, 1), 1.)), f.x), f.y); }
