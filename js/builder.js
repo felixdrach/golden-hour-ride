@@ -11,7 +11,7 @@ const OSRM = 'https://routing.openstreetmap.de/routed-car/route/v1/driving/';
 const DGM_API = 'https://api.hoehendaten.de:14444/v1/rawtif';
 // kumi.systems answers fast and has room; overpass-api.de lets each address ask two things at a time; private.coffee answered
 // with a broken database (Dec 2026) and is left out
-const OVERPASS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const OVERPASS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
 const STEP = 5, CELL = 10, MARGIN = 900, CORRIDOR = 1100;
 const AREA = 1000, AREA_KEEP = 60 * 86400e3;      // the map is asked for in 1 km areas, each kept in the browser so long
@@ -400,7 +400,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
 export const MAP_VERSION = 22;   // 22: the line every 5 m in tight bends, 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
-export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0, next = false }, log = () => {}, progress = () => {}) {
+export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0, next = false, status = () => {} }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
   const t0 = performance.now();
   let places = given;
@@ -484,6 +484,10 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     const inWin = keys.filter((k, n) => have[n] || sc.get(k) < from + near);
     if (keys.length - inWin.length > 6) { keys = inWin; part = true; log(`First the ${keys.length - have.filter(Boolean).length} squares ahead (${have.filter(Boolean).length} saved), the rest of the route next`); }
   }
+  // status: what this build is for and how far it is, for the line the ride shows (plain counts, no guessed percentages).
+  // stretch: metres along the route this build makes detailed (to: null = all of it)
+  const LENm = line.length * STEP;
+  status({ stage: 'stretch', from: part ? focus + from : focus, to: part ? Math.min(LENm, focus + from + near) : quick && near ? Math.min(LENm, focus + (mapNear || near * 1.5)) : null, len: LENm });
   let rough = null;
   if (part) {
     rough = await quickTerrain(0, 0, 0, 0, zone, log, [...want.keys()]);
@@ -494,6 +498,8 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     credits.add('Mapzen Terrain Tiles on AWS Open Data (SRTM and national surveys)');
   } else log(`Terrain: ${keys.length} tiles of 1 km² from the survey…`);
   let fresh = 0, tFirst = 0;
+  const toGet = quick ? 0 : (await Promise.all(keys.map(k => store.getTile(`${zone}_${k}`).then(t => !t, () => true)))).filter(Boolean).length;
+  if (toGet) status({ stage: 'heights', done: 0, total: toGet });
   for (let n = 0; n < (quick ? 0 : keys.length); n++) {
     const [i, j] = keys[n].split('_').map(Number);
     const [tla, tlo] = utmToLl(i * 1000 + 500, j * 1000 + 500, zone);
@@ -510,6 +516,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     }
     if (!t.empty) { terrain.set(i, j, t); if (t.credit) t.credit.split('; ').forEach(c => credits.add(c)); }
     progress(n + 1, keys.length);
+    if (t.fresh && toGet) status({ stage: 'heights', done: Math.min(fresh, toGet), total: toGet });
   }
   if (!quick) log(`  ${keys.length - fresh} tiles were already saved, ${fresh} downloaded`);
   // squares without a survey (abroad): the open terrain tiles fill them
@@ -532,6 +539,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const rbb = [rA[0], rA[1], rB[0], rB[1]].map(v => v.toFixed(5)).join(',');
   log('Map: roads, bridges, buildings and woods from OpenStreetMap…');
   let ways = [], els = [], mapOk = false, asked = 0, ringQ = Promise.resolve([]), ringDeadline = Infinity;
+  const mapAsk = { done: 0, total: 0 };          // the map areas to ask for (saved ones not counted), both kinds together
   {
     const mkRoads = box => `[out:json][timeout:120];(way["highway"]["highway"!~"^(footway|path|steps|pedestrian|bridleway|corridor|elevator|proposed|construction|platform)$"](${box});way["highway"="footway"]["footway"="sidewalk"](${box});way["highway"~"^(footway|path)$"]["bicycle"~"^(designated|yes)$"](${box}););out tags geom;`;
     const mkMap = box => `[out:json][timeout:180];(way["building"](${box});relation["building"](${box});way["natural"="wood"](${box});way["landuse"="forest"](${box});relation["natural"="wood"](${box});relation["landuse"="forest"](${box});node["natural"="tree"](${box});node["highway"="street_lamp"](${box});way["waterway"~"^(river|stream|brook|canal)$"](${box});way["natural"="tree_row"](${box});way["amenity"="parking"]["parking"!~"^(underground|multi-storey|rooftop)$"](${box});way["power"~"^(line|minor_line)$"](${box});way["railway"~"^(rail|light_rail|narrow_gauge|tram)$"](${box});way["natural"="water"](${box});way["waterway"="riverbank"](${box});way["landuse"~"^(reservoir|basin)$"](${box});way["highway"="pedestrian"]["area"="yes"](${box});way["place"="square"](${box});way["area:highway"~"^(footway|pedestrian)$"](${box});way["amenity"~"^(marketplace|fuel)$"](${box});way["landuse"="garages"](${box});node["traffic_sign"~"(city_limit|DE:310)"](${box});node["highway"~"^(traffic_signals|stop|give_way|crossing|mini_roundabout)$"](${box});way["barrier"~"^(hedge|wall|retaining_wall|guard_rail|kerb|fence)$"](${box});way["landuse"~"^(farmland|meadow|orchard|vineyard|residential|grass|allotments|cemetery|farmyard)$"](${box});way["natural"~"^(scrub|heath|grassland)$"](${box});way["leisure"~"^(park|garden|pitch)$"](${box});node["place"~"^(city|town|village|suburb|hamlet)$"](${box}););out geom;`;
@@ -563,6 +571,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       const boxes = [];
       all.forEach((a, n) => { if (saved[n]) for (const e of saved[n]) got.set(e.type + e.id, e); else if (a.sc < lim) boxes.push(a); });
       if (saved.some(Boolean)) log(`Map: ${what}, ${saved.filter(Boolean).length} areas saved, ${boxes.length} to ask for…`);
+      mapAsk.total += boxes.length; if (mapAsk.total) status({ stage: 'map', ...mapAsk });
       let next = 0, done = 0, failed = 0;
       const run = async () => {
         while (next < boxes.length && Date.now() < until - 3000) {
@@ -574,6 +583,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
             store.putTile({ key: kind + key, at: Date.now(), els }).catch(() => {});
           } catch { failed++; }
           log(`Map: ${what}, area ${++done} of ${boxes.length}…`);
+          mapAsk.done++; status({ stage: 'map', ...mapAsk });
         }
       };
       await Promise.all([run(), run()]);
@@ -724,7 +734,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
 
   // the ground, in the 1 km tiles along the route: heights every 10 m (101 a side, edges shared with the neighbours),
   // a gap in the survey filled in from round it
-  log('Shaping the ground…');
+  log('Shaping the ground…'); status({ stage: 'build' });
   await sleep(0);
   const TV = 101, gtiles = new Map();                   // local tile key "li_lj" -> { li, lj, h }
   for (const key of want.keys()) {

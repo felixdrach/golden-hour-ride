@@ -3,6 +3,7 @@
 // One preparation at a time: choosing another route, planning a new one or pressing Start calls the old one off.
 import * as store from './store.js';
 import { loadSquares, squaresRound } from './livehouses.js';
+import { note } from './loadlog.js';
 
 const RADIUS = 700;           // the houses round the start: what one sees close by (the ride fetches those ahead as it goes)
 const SLOW = 60e3;            // after that "Start anyway" is offered (a bad night on the map servers must not keep you off the bike)
@@ -92,6 +93,7 @@ export function prepare(id, s = 0, onState = () => {}) {
       clock.sqTotal = want; clock.sq = 0; clock.sqStart = clock.sqAt = Date.now();
       const failed = await loadSquares(rec.course.zone, sqs, () => { got++; clock.sq = got; clock.sqAt = Date.now(); part.houses = Math.max(part.houses, got / want); sum(); say(); }, hstop.signal, 2);
       if (!failed) { part.houses = 1; return true; }
+      note('start', `houses: ${failed} of ${want} squares did not come (map servers), round ${round + 1}`);
     }
     return false;
   };
@@ -104,6 +106,8 @@ export function prepare(id, s = 0, onState = () => {}) {
     worker.onmessage = e => {
       const m = e.data;
       // what it is on now, under the bar (the builder's own "about … left" is left out: the line has one, for all of it)
+      if (m.log && !/^\s*tile \d/.test(m.log) && !/area \d+ of/.test(m.log)) note('start', m.log.trim());
+      if (m.error) note('start', 'error: ' + m.error);
       if (m.log && !/^\s*tile \d/.test(m.log)) {
         state.step = String(m.log).replace(/…$/, '').replace(/\s*\(about [^)]* left\)/, '').trim();
         if (/^Terrain: \d+ tiles/.test(m.log)) clock.tileStart = Date.now();      // the survey squares start: their pace counts from here
@@ -160,8 +164,8 @@ export function prepare(id, s = 0, onState = () => {}) {
       state.left = '';
       if (h && m) { state.ready = true; state.pct = 100; state.line = 'Ready'; }
       else { state.failed = true; state.slow = true; state.line = !h && !m ? 'The map servers did not answer' : !h ? 'The houses round the start did not load' : 'The heights and map did not load'; }
-      say();
-    } catch (err) { console.warn('prepare:', err); state.failed = state.slow = true; state.line = 'Could not get the start ready (' + err.message + ')'; say(); }
+      note('start', state.line); say();
+    } catch (err) { console.warn('prepare:', err); note('start', 'failed: ' + err.message); state.failed = state.slow = true; state.line = 'Could not get the start ready (' + err.message + ')'; say(); }
     finally { clearTimeout(slowTimer); clearInterval(tick); freeLock(); }
   })();
 

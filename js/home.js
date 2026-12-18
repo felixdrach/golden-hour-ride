@@ -8,6 +8,7 @@ import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide, WARM_
 import { utmToLl } from './geo.js';
 import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
+import { lines as loadLines } from './loadlog.js';
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -506,11 +507,13 @@ export async function run() {
       <div class="glass sec"><h3>PICTURE &amp; SOUND</h3>${S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
         return `<div class="row">${l}<div class="seg">${opts.map(([o, t]) => `<button data-s="${i}" data-o="${o}" class="${o === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('')}
         <div class="row">Volume<input type="range" id="st-vol" min="0" max="1" step="0.05" value="${snd.master ?? 0.9}"></div></div>
+      <div class="glass sec"><h3>LOADING LOG <button id="st-logcp">Copy</button></h3><p class="note">What the loading did lately (start screen, stretches while riding, houses). Copy it and send it when something did not come.</p><pre id="st-log" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;opacity:.8;margin:0">${esc(loadLines().slice(-80).reverse().join('\n') || 'Nothing yet.')}</pre></div>
       <div class="glass sec"><h3>ACCOUNT</h3><div class="row"><span>Strava</span>${strava ? `<span>${esc(strava.name || 'signed in')}${cloud.ok ? ' · routes, rides and settings on all your devices' : ''}</span>` : '<button class="svb" id="st-sv">Sign in with Strava</button>'}</div></div>`;
     for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawSet(); };
     for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawSet(); };
     $('st-vol').oninput = e => { let o = {}; try { o = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {} o.master = +e.target.value; ls(K('sound'), JSON.stringify(o)); };
     if ($('st-sv')) $('st-sv').onclick = signIn;
+    $('st-logcp').onclick = async e => { try { await navigator.clipboard.writeText(loadLines().join('\n')); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Could not copy'; } };
   }
   const signIn = () => { location.href = '/strava/login?back=' + encodeURIComponent('/?home'); };
   function drawMe() {

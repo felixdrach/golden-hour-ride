@@ -6,7 +6,7 @@ import { llToUtm, utmToLl } from './geo.js';
 import * as store from './store.js';
 
 // kumi is a pool: a broken machine in it answers with an error, the next try often reaches a good one
-const SERVERS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const SERVERS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 export const SQ = 500;                       // the squares, in metres
 const FRESH = 90 * 86400e3;                  // after that a square is asked for again (houses change slowly)
 const AHEAD = 4000, BEHIND = 600;            // how far along the road they are fetched while riding
@@ -97,7 +97,7 @@ export function squaresRound(E, N, r) {
 }
 
 // while riding: the squares along the road ahead, a few at a time, each one's houses into the picture as it comes
-export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}, onReady = () => {} }) {
+export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}, onReady = () => {}, onTrouble = () => {} }) {
   const [o0, o1] = real.origin, zone = real.zone;
   const seen = new Set(), key = (x, z) => Math.round(x / 6) * 100003 + Math.round(z / 6);
   const have = new Map();                   // houses the course already has, per square: such squares need no asking
@@ -144,6 +144,9 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
         if (done.has(q.k)) later.delete(q.k);
         else { const n = (later.get(q.k)?.n || 0) + 1; later.set(q.k, { n, at: Date.now() + Math.min(300e3, 15e3 * 2 ** (n - 1)) }); }
       }
+      // squares that did not come: say so, and when they are asked for again (the ride shows it, not a silent gap)
+      const waits = near.filter(q => !done.has(q.k)).map(q => later.get(q.k)?.at || 0);
+      if (waits.length) onTrouble(Math.max(1, Math.round((Math.min(...waits) - Date.now()) / 1000)), waits.length);
       running--;
       if (!readyAt && done.size >= 4) { readyAt = 1; onReady(); }      // the squares round you are in: the full map may start
     });
