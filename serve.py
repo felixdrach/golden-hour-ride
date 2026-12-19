@@ -141,7 +141,7 @@ def group_beat(code, j, uid=None):
                 if x is not m and x.get('uid') and x['uid'] != uid: MET.append((min(uid, x['uid']), max(uid, x['uid'])))
         st = j.get('st') if isinstance(j.get('st'), dict) else None
         m.update(seen=now, name=gstr(j.get('name'), 24) or 'Rider', phase='ride' if j.get('phase') == 'ride' else 'lobby', pct=int(gnum(j.get('pct'), 0, 100) or 0), ready=bool(j.get('ready')),
-                 st={'p': gnum(st.get('p'), -1e5, 1e5), 'v': gnum(st.get('v'), 0, 40), 'w': gnum(st.get('w'), 0, 3000), 'hr': gnum(st.get('hr'), 0, 250), 'cad': gnum(st.get('cad'), 0, 250)} if st else m['st'])
+                 st={'p': gnum(st.get('p'), -1e5, 1e5), 'v': gnum(st.get('v'), 0, 40), 'w': gnum(st.get('w'), 0, 3000), 'hr': gnum(st.get('hr'), 0, 250), 'cad': gnum(st.get('cad'), 0, 250), 't': gnum(st.get('t'), 0, 1e14)} if st else m['st'])     # t: when p was so (the group's clock, ms)
         for i in [i for i, x in ms.items() if now - x['seen'] > GDROP]: del ms[i]
         h = ms.get(g['host'])            # the host gone quiet for long (or never back after a restart): the longest here takes over
         if (h is None and now - g['born'] > 15) or (h is not None and now - h['seen'] > GHOST):

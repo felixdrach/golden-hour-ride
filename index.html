@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 160 · 19.12. 00:52';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 161 · 19.12. 20:28';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4173,13 +4173,14 @@ const ftmsAsk = (point, bytes) => new Promise((ok, no) => {
 
 // Indoor Bike Simulation Parameters: wind, gradient, rolling resistance and drag, matching the ride's own physics.
 // (FTMS has no rider weight here; the trainer uses the weight set in its own app, the game uses MASS.)
-function simParams(gradePct) {
+// In a group's slipstream (Ride menu → Draft) the drag is smaller, on the trainer as in the ride (k: the part of the air's drag left).
+function simParams(gradePct, k = 1) {
   const d = new DataView(new ArrayBuffer(7));
   d.setUint8(0, OP_SIM);
   d.setInt16(1, 0, true);                                   // wind speed, 0.001 m/s
   d.setInt16(3, Math.round(gradePct * 100), true);          // gradient, 0.01 %
   d.setUint8(5, Math.round(0.004 / 0.0001));                // rolling resistance, 0.0001
-  d.setUint8(6, Math.round(0.5 * 1.2 * 0.32 / 0.01));       // drag (half rho CdA), 0.01 kg/m
+  d.setUint8(6, Math.round(0.5 * 1.2 * 0.32 * k / 0.01));   // drag (half rho CdA), 0.01 kg/m
   return d;
 }
 
@@ -4198,10 +4199,11 @@ async function sendGrade() {
   }
   if (bike.ergSent != null) { bike.ergSent = null; bike.at = 0; }       // back from ERG: the gradient goes out straight away
   const now = performance.now(), g = Math.max(-20, Math.min(20, grade)) * (grade > 0 ? HILLS : HILLS * 0.5), wait = now - bike.at;
-  if (!bike.point || bike.busy || wait < 250 || (wait < 1000 && Math.abs(g - bike.sent) <= 0.5)) return;
+  const k = st.groupDrag ? st.groupDrag() : 1, kb = Math.round(19.2 * k);       // (the drag as the trainer gets it: in steps of 0.01 kg/m)
+  if (!bike.point || bike.busy || wait < 250 || (wait < 1000 && Math.abs(g - bike.sent) <= 0.5 && kb === bike.kSent)) return;
   bike.busy = true; bike.at = now;
   const point = bike.point;
-  try { await point.writeValueWithResponse(simParams(g)); bike.sent = g; bike.fails = 0; }
+  try { await point.writeValueWithResponse(simParams(g, k)); bike.sent = g; bike.kSent = kb; bike.fails = 0; }
   catch (err) {
     // three misses in a row: give up on gradient and carry on with power only
     if (bike.point === point && ++bike.fails >= 3) { bike.point = null; clearInterval(bike.timer); btLabel(); }
@@ -4765,7 +4767,7 @@ function setSunTo(now) {
 {
   const { extras } = await import('./js/hovermenu.js');
   const SECTIONS = [
-    ['Ride', [['grpbtn', 'Ride with friends: a code or a link, no account; they start right next to you'], ['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
+    ['Ride', [['grpbtn', 'Ride with friends: a code or a link, no account; they start right next to you'], ['draftbtn', 'Riding with others: close behind a wheel there is less air to push (up to about 40 %), on the trainer too'], ['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
       ['finbtn', 'End the ride here: saved and sent to Strava; ride on and a new one starts'], ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
@@ -5140,7 +5142,7 @@ function tick(now) {
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
   const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
   // below 0.5 m/s the push is capped (as a real rider's is), not at 2 m/s: that stalled 220 W on 15 % climbs
-  const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake     // 97.5 % of the pedal power gets to the wheel
+  const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v * (st.groupDrag ? st.groupDrag() : 1) - brake     // 97.5 % of the pedal power gets to the wheel; less air behind a wheel (Draft, js/groupride.js)
     + (st.groupPull ? MASS * st.groupPull(v) : 0);     // riding in a group that stays together: a pull toward its middle (js/groupride.js)
   st.v = Math.max(0, v + force / MASS * dt);         // at 0 W on a climb you roll out and stop
   if (st.hold && (st.holdTrainer ? !(st.trainer && st.power > 5) : st.power < 5)) st.v = 0;             // at the start line, feet on the ground, until you pedal off
