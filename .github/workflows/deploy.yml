@@ -1,0 +1,31 @@
+# Startet "Manual Deploy" auf Render über den Deploy Hook.
+# Nur manuell (Actions → Deploy to Render → Run workflow, oder: gh workflow run deploy.yml).
+# Kein Auslöser bei Push. Der Hook steht nur im Repo-Secret RENDER_DEPLOY_HOOK.
+name: Deploy to Render
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call Render deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK fehlt (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$HOOK")
+          echo "Render antwortet HTTP $code"
+          case "$code" in 2*) echo "Deploy gestartet für ${GITHUB_SHA::7}";; *) exit 1;; esac
