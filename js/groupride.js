@@ -431,7 +431,7 @@ export async function init(ctx) {
       panel.innerHTML = `<button class="x" id="gp-x" aria-label="Close">✕</button><h3>Ride together</h3>
         <label>Your name<input id="gp-name" maxlength="24" autocomplete="off" value="${esc(G.riderName() || (FR ? G.firstName(FR.me.name) : ''))}"></label>
         <button class="b pri" id="gp-new"${busyP ? ' disabled' : ''}>Open a group on this road</button>
-        <small>Your friends join with its code (start screen → Ride together) or with the link, and start right next to you.</small>
+        <small>Your friends join with its code (start screen → Together) or with the link, and start right next to you.</small>
         <div class="or">or join a group that is riding this road</div>
         <div class="join"><input id="gp-code" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters"><button class="b" id="gp-join"${busyP ? ' disabled' : ''}>Join</button></div>
         <div class="msg" id="gp-msg">${esc(msg)}</div>${friendsHtml()}`;

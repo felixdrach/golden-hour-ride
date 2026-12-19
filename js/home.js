@@ -182,6 +182,13 @@ export async function run() {
   #home .num button { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,.08); text-align: center; line-height: 34px; font-size: 17px; }
   #home input[type=range] { accent-color: #ffcf8f; width: 180px; }
   #home .empty { opacity: .6; padding: 6px 0; }
+  /* Together: one slim row on Start, the whole lobby and the friends on their own page */
+  #home .tstrip { padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; font-size: 14px; }
+  #home .tstrip .k { font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; margin-right: 8px; }
+  #home .tstrip > span { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } #home .tstrip .inv { color: #ffcf8f; }
+  #home .tstrip .b { padding: 6px 12px; font-size: 13px; }
+  #home .nb { font-style: normal; margin-left: auto; background: #fc6b2c; color: #fff; border-radius: 9px; font-size: 11px; padding: 1px 7px; font-weight: 600; }
+  #home .tabbar .nb { position: absolute; margin: -4px 0 0 -6px; padding: 0 5px; font-size: 10px; }
   #home .tabbar, #home .mtop { display: none; }
   @media (max-width: 900px) {
     #home .app { grid-template-columns: 1fr; padding: 12px 10px 90px; }
@@ -193,18 +200,18 @@ export async function run() {
     #home .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     #home .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; justify-content: space-around; padding: 8px 4px calc(10px + env(safe-area-inset-bottom));
       background: #14110e; border-top: 1px solid rgba(255,255,255,.12); z-index: 2; }
-    #home .tabbar button { all: unset; cursor: pointer; font-size: 11px; text-align: center; opacity: .75; min-width: 56px; } #home .tabbar button.on { color: #ffcf8f; opacity: 1; }
+    #home .tabbar button { all: unset; cursor: pointer; font-size: 11px; text-align: center; opacity: .75; min-width: 52px; } #home .tabbar button.on { color: #ffcf8f; opacity: 1; }
     #home .tabbar b { display: block; font-size: 19px; font-weight: 400; }
   }`;
   document.head.append(css);
 
   const home = document.createElement('div'); home.id = 'home';
-  const TABS = [['start', '▶', 'Start'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Training'], ['rides', '📈', 'Rides'], ['set', '⚙', 'Settings']];
+  const TABS = [['start', '▶', 'Start'], ['tog', '👥', 'Together'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Training'], ['rides', '📈', 'Rides'], ['set', '⚙', 'Settings']];
   home.innerHTML = `<div class="app">
     <nav class="glass"><div class="logo"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div>
-      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div><div class="ver">${esc(window.RIDE_BUILD || '')}</div></nav>
+      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}${id === 'tog' ? '<i class="nb" hidden></i>' : ''}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div><div class="ver">${esc(window.RIDE_BUILD || '')}</div></nav>
     <main><div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride <span class="ver" style="margin-left:6px">${esc((window.RIDE_BUILD || '').split(' · ')[0])}</span></div><div id="h-mtop"></div></div><div id="h-body"></div></main></div>
-    <div class="tabbar">${TABS.map(([id, ic, l]) => `<button data-tab="${id}"><b>${ic}</b>${l}</button>`).join('')}</div>`;
+    <div class="tabbar">${TABS.map(([id, ic, l]) => `<button data-tab="${id}"><b>${ic}${id === 'tog' ? '<i class="nb" hidden></i>' : ''}</b>${l}</button>`).join('')}</div>`;
   document.body.append(home); document.body.classList.add('home');
   for (const ev of ['keydown', 'keyup', 'keypress']) home.addEventListener(ev, e => e.stopPropagation());
   const $ = id => document.getElementById(id), body = () => $('h-body');
@@ -217,7 +224,7 @@ export async function run() {
     view = v; arg = a;
     for (const b of home.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === (TAB_OF[v] || v));
     // a view that fails says so (with what failed) instead of staying empty
-    try { ({ start: drawStart, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, ride: drawRide, set: drawSet })[v](a); }
+    try { ({ start: drawStart, tog: drawTogether, routes: drawRoutes, route: drawRoute, plan: drawPlan, train: drawTrain, workout: drawWorkout, rides: drawRides, ride: drawRide, set: drawSet })[v](a); }
     catch (err) {
       console.error('start screen', v, err);
       body().innerHTML = `<div class="glass sec"><h3>THIS PAGE DID NOT DRAW</h3><p>${esc(err.message)}</p><p class="note">${esc(String(err.stack || '').split('\n').slice(0, 4).join(' · '))}</p>
@@ -306,8 +313,7 @@ export async function run() {
           <div class="fact"><b style="color:${lr.strava ? '#fc4c02' : '#fff'}">${lr.strava ? '✓ Strava' : lr.demo ? 'demo' : strava ? 'uploading…' : '–'}</b><span>${lr.strava ? 'uploaded' : lr.demo ? 'not sent to Strava' : strava ? 'to Strava' : 'not on Strava yet'}</span></div></div>
         ${!lr.strava && !lr.demo && !strava ? '<p class="note" style="margin-top:8px">Sign in with Strava and it goes up by itself (rides of the last 14 days on the trainer). <button class="svb" id="lr-sv">Sign in with Strava</button></p>' : ''}</div>` : ''}
       <div><h1>Your next ride</h1></div>
-      <div class="glass card" id="s-grp"></div>
-      <div class="glass card" id="s-fr" hidden></div>
+      <div class="glass tstrip" id="s-tog"></div>
       <div class="plan">
         <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
           <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
@@ -325,8 +331,7 @@ export async function run() {
           <div class="row"><span>Heart rate / cadence</span><div id="s-hr" class="dev"></div></div></div>
         </div>
       </div>
-      <div class="glass startbar"><span class="info">${strava ? '' : '<button class="link" id="s-sv">Not on Strava: sign in</button> · '}${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button>
-        <div class="prep" id="s-prep" hidden><div class="bar"><i></i></div><span></span><button class="link" id="s-any" hidden>Start anyway: the rest comes while you ride</button></div></div>
+      ${startBar()}
       <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
     thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 36, at && c.km ? at / (c.km * 1000) : null); });
     wireSeg('s-ms', drawStart);
@@ -337,6 +342,17 @@ export async function run() {
     deviceRow('trainer', $('s-trainer')); deviceRow('hr', $('s-hr'));
     if ($('lr-x')) $('lr-x').onclick = () => { ls(K('lastride'), null); drawStart(); };
     if ($('lr-sv')) $('lr-sv').onclick = signIn;
+    wireStartBar();
+    tSig = ''; drawStrip();
+    ridesTable($('s-rides'), 3, true);
+  }
+  // the Start bar (on Start and on Together): what you ride, and the one Start button
+  function startBar() {
+    const c = course(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
+    return `<div class="glass startbar"><span class="info">${strava ? '' : '<button class="link" id="s-sv">Not on Strava: sign in</button> · '}${esc(c.name)}${w ? ' · ' + esc(w.name) : ''} · ${sel.mode === 'demo' ? `demo at ${demoW} W` : 'trainer'}</span><button class="b pri" id="s-go">▶ Start</button>
+        <div class="prep" id="s-prep" hidden><div class="bar"><i></i></div><span></span><button class="link" id="s-any" hidden>Start anyway: the rest comes while you ride</button></div></div>`;
+  }
+  function wireStartBar() {
     if ($('s-sv')) $('s-sv').onclick = signIn;
     ensurePrep(); showPrep();
     $('s-any').onclick = () => { if (prep) prep.state.ready = true; $('s-go').disabled = false; $('s-go').click(); };
@@ -345,8 +361,42 @@ export async function run() {
       if (GRP) return grpStart();
       goRide(null);
     };
-    drawGroup(); drawFriends(true);
-    ridesTable($('s-rides'), 3, true);
+  }
+  // the page you are on, drawn again (a group opened or left, the host's route came)
+  const redraw = () => { if (view === 'tog') drawTogether(); else if (view === 'start') drawStart(); else drawStrip(); };
+
+  /* ---------- TOGETHER: the group (lobby) and the friends on a page of their own; Start shows one slim row of it ---------- */
+  function drawTogether() {
+    body().innerHTML = `<div><h1>Ride together</h1><p class="sub">With friends, by a code or a link, no account needed. Everyone rides the host's route.</p></div>
+      <div class="glass card" id="s-grp"></div>
+      <div class="glass card" id="s-fr" hidden></div>
+      ${startBar()}`;
+    wireStartBar();
+    drawGroup(); drawFriends(true); drawStrip();
+  }
+  const draftOn = () => { try { return sessionStorage.getItem('ghr-draft') !== '0'; } catch { return true; } };
+  let tSig = '';
+  function drawStrip() {
+    const inGrp = GRP && GRP.room ? GRP.code : null;
+    const invites = FR && FR.invites ? FR.invites.filter(i => i.code !== inGrp) : [], asks = FR && FR.asks ? FR.asks.length : 0;
+    for (const nb of home.querySelectorAll('.nb')) { nb.textContent = invites.length + asks; nb.hidden = !(invites.length + asks); }
+    const box = $('s-tog'); if (!box) return;
+    let left, right = '';
+    if (GRP && GRP.room) {
+      const r = GRP.room, n = r.members.length, rd = r.members.filter(m => m.ready).length;
+      left = `Group <b>${esc(GRP.code)}</b> · ${n} rider${n === 1 ? '' : 's'}${r.started ? ', riding' : `, ${rd} ready`} · ${(GRP.mode || r.mode) === 'free' ? 'Own pace' : 'Stay together'} · Draft ${draftOn() ? 'on' : 'off'}${GRP.err ? ` · <span style="color:#ffb08a">${esc(GRP.err)}</span>` : ''}`;
+    } else if (GRP) left = `Group <b>${esc(GRP.code)}</b> · ${GRP.goneSince ? 'looking for the group…' : 'joining…'}`;
+    else {
+      const fr = FR && FR.friends ? FR.friends : [], on = fr.filter(f => f.online).length, riding = FR && FR.groups ? FR.groups.filter(g => !g.mine).length : 0;
+      left = GRP_MSG ? `<span class="note" style="opacity:.85">${esc(GRP_MSG)}</span>` : `Ride with friends${on ? ` · ${on} friend${on === 1 ? '' : 's'} online` : ''}${riding ? ` · ${riding} group${riding === 1 ? "" : "s"} open` : ''}`;
+    }
+    if (invites.length) right += `<span class="inv">✉ <b>${esc(invites[0].name)}</b> invites you</span><button class="b pri" data-join="${esc(invites[0].code)}">Join</button>`;
+    if (asks) right += `<button class="link" data-tab="tog">${asks} friend request${asks === 1 ? '' : 's'}</button>`;
+    right += `<button class="link" data-tab="tog">${GRP ? 'Open ›' : 'Start or join a group ›'}</button>`;
+    const h = `<span><span class="k">TOGETHER</span><span>${left}</span></span><span>${right}</span>`;
+    if (h === tSig) return; tSig = h;
+    box.innerHTML = h;
+    box.onclick = e => { const t = e.target.closest('[data-join]'); if (t) frJoin(t.dataset.join); };
   }
   // off to the ride (with the group's details when riding together)
   function goRide(group) {
@@ -384,7 +434,7 @@ export async function run() {
     const startU = km ? Math.min(0.999, ownStart() / (km * 1000)) : 0;
     const r = await G.call('new', { id: ME, name, route, startU, mode: 'together' });
     if (!r.ok || !r.j || !r.j.code) { grpMsg(r.status ? 'The server said no: ' + ((r.j && r.j.error) || r.status) : 'The server cannot be reached just now (it may be waking up: try again in a minute).'); return; }
-    GRP = { code: r.j.code, room: r.j, sentRoute: c.id }; grpRun(); drawStart();
+    GRP = { code: r.j.code, room: r.j, sentRoute: c.id }; grpRun(); redraw();
   }
   // join a group (a code typed in, a link, the group this tab was in); quiet: no message when it has gone
   async function grpOpen(code, ask = true, quiet = false) {
@@ -396,7 +446,7 @@ export async function run() {
     if (GRP) G.call(GRP.code, { id: ME, leave: true });
     clearInterval(grpTimer); grpTimer = null; GRP = null; G.remember(null);
     try { history.replaceState(null, '', '?home'); } catch {}
-    ensurePrep(); drawStart();
+    ensurePrep(); redraw();
   }
   function grpRun() { clearInterval(grpTimer); grpBeat(); grpTimer = setInterval(grpBeat, 1500); }
   let grpBusy = false;
@@ -431,19 +481,19 @@ export async function run() {
         } else if ((g.goneSince ||= Date.now()) < Date.now() - 12000) {          // (a few beats: after a server restart the group is back within seconds)
           clearInterval(grpTimer); grpTimer = null; GRP = null; G.remember(null);
           if (!g.quiet) grpMsg(`There is no group ${g.code} (any more). Check the code, or start a group of your own.`);
-          return drawStart();
+          return redraw();
         }
       } else if (r.status === 409) { grpLeave(); grpMsg((r.j && r.j.error) || 'This group is full.'); return; }
       else g.err = r.status ? 'The server had a problem (' + r.status + ')' : 'reconnecting…';
       if (r.ok) g.goneSince = 0;
     } finally { grpBusy = false; }
-    drawGroup(); grpButton(); drawFriends();
+    drawGroup(); grpButton(); drawFriends(); drawStrip();
   }
   // a guest: the host's route, here (one that came with the app or is here already at once; another is built from its track)
   async function grpRoute() {
     const r = GRP.room.route; if (!r || !r.id || GRP.acq === r.id) return;
     if (sel.course === r.id && (pick(r.id) || builtin(r.id))) return;
-    if (pick(r.id) || builtin(r.id)) { sel.course = r.id; keep(); ensurePrep(); if (view === 'start') drawStart(); return; }
+    if (pick(r.id) || builtin(r.id)) { sel.course = r.id; keep(); ensurePrep(); if (view === 'start' || view === 'tog') redraw(); return; }
     const g = GRP; g.acq = r.id; g.build = 'Getting the route…';
     try {
       if (await store.getCourse(r.id).catch(() => null)) { /* there already (built in this browser before) */ }
@@ -461,7 +511,7 @@ export async function run() {
       sel.course = r.id; sel.from = 'start'; keep(); ensurePrep(); g.build = null;
     } catch (err) { if (GRP === g) g.build = 'Could not build the route: ' + err.message + ' (trying again)'; }
     finally { if (GRP === g) g.acq = null; }
-    if (view === 'start') drawStart();
+    if (view === 'start' || view === 'tog') redraw();
   }
   function grpStart() {                          // the host's Start; Start for one who comes when the group is already riding
     if (!GRP || !GRP.room || !prep || !prep.state.ready) return;
@@ -513,7 +563,7 @@ export async function run() {
         return frPoll();
       }
     } else return;                                                     // (the network: keep what we had)
-    drawFriends();
+    drawFriends(); drawStrip();
   }
   function frStart() { frPoll(); clearInterval(frTimer); frTimer = setInterval(frPoll, 15000); }
   async function frJoin(code) {
@@ -521,7 +571,7 @@ export async function run() {
     if (GRP) { G.call(GRP.code, { id: ME, leave: true }); clearInterval(grpTimer); grpTimer = null; GRP = null; }
     if (!G.riderName() && FR && FR.me) G.setRiderName(G.firstName(FR.me.name) || 'Rider');
     G.friendOp({ op: 'dismiss', code });
-    grpOpen(code, false); drawStart();
+    grpOpen(code, false); redraw();
   }
   function drawFriends(force) {
     const box = $('s-fr'); if (!box) return;
@@ -579,7 +629,7 @@ export async function run() {
         <p class="note" id="g-msg">${esc(GRP_MSG)}</p>`;
       GRP_MSG = '';
       $('g-new').onclick = grpNew;
-      const join = () => { const c = $('g-code').value.trim().toUpperCase(); if (!G.codeOk(c)) return grpMsg('A code is five letters, like KTRWZ.'); if (grpName()) grpOpen(c); drawStart(); };
+      const join = () => { const c = $('g-code').value.trim().toUpperCase(); if (!G.codeOk(c)) return grpMsg('A code is five letters, like KTRWZ.'); if (grpName()) grpOpen(c); redraw(); };
       $('g-join').onclick = join; $('g-code').onkeydown = e => { if (e.key === 'Enter') join(); };
       $('g-name').onchange = () => { if ($('g-name').value.trim()) G.setRiderName($('g-name').value); };
       return;
@@ -590,6 +640,7 @@ export async function run() {
     box.innerHTML = `<div class="head">RIDE TOGETHER · ${esc(GRP.code)} <span><button class="link" id="g-share">Copy the link</button> <button class="link" id="g-leave">Leave</button></span></div>
       <div class="withrow"><div><div class="name">${esc((r.route && r.route.name) || '')}</div><div class="info">${r.route && r.route.km ? (+r.route.km).toFixed(1) + ' km' : ''}${r.startU > 0.001 && r.route && r.route.km ? ' · from km ' + (r.startU * r.route.km).toFixed(1) : ''}${GRP.err ? ' · <span style="color:#ffb08a">' + esc(GRP.err) + '</span>' : ''}</div></div>
         <div class="seg" id="g-mode">${[['together', 'Stay together'], ['free', 'Everyone at their own pace']].map(([k, l]) => `<button data-m="${k}" class="${(GRP.mode || r.mode) === k ? 'on' : ''}"${host ? '' : ' disabled'}>${l}</button>`).join('')}</div></div>
+      <div class="row" style="border-top:1px solid rgba(255,255,255,.07)"><span>Draft for you <span class="note">· less air close behind a wheel, on the trainer too</span></span><div class="seg" id="g-draft"><button data-d="1" class="${draftOn() ? 'on' : ''}">On</button><button data-d="0" class="${draftOn() ? '' : 'on'}">Off</button></div></div>
       ${GRP.build ? `<div class="note">${esc(GRP.build)}</div>` : ''}
       ${G.riderName() ? '' : `<div class="withrow"><label class="dev">Your name <input class="wattin" id="g-name" style="width:130px;text-align:left" maxlength="24"></label><button class="b" id="g-nameok">OK</button></div>`}
       <div class="devrows">${r.members.map(m => `<div class="row"><span class="dev"><span class="dot" style="background:${G.colourOf(m.id)}"></span>${esc(m.name)}${m.id === ME ? ' (you)' : ''}${m.id === r.host ? ' · host' : ''}</span><span class="note" style="opacity:.85">${state(m)}</span></div>`).join('')}</div>
@@ -601,6 +652,7 @@ export async function run() {
       try { if (navigator.share && /iPhone|iPad|Android/.test(navigator.userAgent)) await navigator.share({ title: 'Ride with me', text: 'Golden Hour Ride, group ' + GRP.code, url: link }); else { await navigator.clipboard.writeText(link); $('g-share').textContent = '✓ Copied'; } }
       catch { $('g-msg').textContent = link; }
     };
+    for (const b of $('g-draft').querySelectorAll('button')) b.onclick = () => { try { sessionStorage.setItem('ghr-draft', b.dataset.d); } catch {} drawGroup(); drawStrip(); };
     if (host) for (const b of $('g-mode').querySelectorAll('button')) b.onclick = () => { GRP.mode = b.dataset.m; drawGroup(); grpBeat(); };
   }
 
@@ -797,7 +849,8 @@ export async function run() {
       G.api('/api/friendname?t=' + encodeURIComponent(t)).then(r => { if (r.ok && r.j) { frWho = r.j.name; if (FR && FR.out) drawFriends(true); } }); }
     frStart(); }
   { const c = (q.get('group') || '').toUpperCase(), cur = G.current(); if (G.codeOk(c)) grpOpen(c, false); else if (cur && G.codeOk(cur.code)) grpOpen(cur.code, false, true); }
-  show(svBack ? 'plan' : 'start');
+  const tab0 = q.get('tab');
+  show(svBack ? 'plan' : G.codeOk((q.get('group') || '').toUpperCase()) || q.get('friend') || tab0 === 'tog' ? 'tog' : TABS.some(t => t[0] === tab0) ? tab0 : 'start');
   pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)
   // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
   if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })
