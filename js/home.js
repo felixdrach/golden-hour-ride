@@ -14,6 +14,7 @@ import * as BTS from './btshare.js';
 const BLE = BTS.bluetooth;
 
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const tip = (t, r) => `<span class="i${r ? ' r' : ''}" data-tip="${esc(t)}">i</span>`;
 const day = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return `${h}:${String(m).padStart(2, '0')}`; };
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} return null; };
@@ -93,28 +94,33 @@ export async function run() {
       const any = bar.querySelector('button'); any.hidden = !st.slow;
     }
     grpButton();
+    if (ready && fillMap) fillMap();
   }
+  let fillMap = null;
 
   const css = document.createElement('style');
   css.textContent = `
   #home { position: fixed; inset: 0; z-index: 40; overflow: auto; color: #fff; font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
     background: radial-gradient(120% 80% at 70% 0%, #4a3423 0%, #1d1712 45%, #0e0c0a 100%); }
   #home * { box-sizing: border-box; }
-  #home .app { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; padding: 16px; min-height: 100%; }
-  #home .glass { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; }
-  #home nav { padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 16px; height: calc(100vh - 32px); }
-  #home .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; margin: 2px 6px 16px; }
-  #home .logo img { width: 30px; height: 30px; border-radius: 8px; }
-  #home nav button { all: unset; display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 10px; color: #ddd; cursor: pointer; font-size: 15px; }
-  #home nav button.on { background: rgba(255,207,143,.16); color: #ffcf8f; } #home nav .sp { flex: 1; }
-  #home .me { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.05); font-size: 13px; }
-  #home .av { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#8a9bb0,#4b5563); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
-  #home .ver { font-size: 11px; opacity: .5; text-align: center; margin-top: 8px; font-weight: 400; }
+  #home .app { padding: 0 32px 24px; min-height: 100%; }
+  #home .glass { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; }
+  #home nav.top { display: flex; align-items: center; gap: 20px; padding: 16px 0; max-width: 1120px; margin: 0 auto; }
+  #home nav .tabs { flex: 1; display: flex; justify-content: center; gap: 4px; } #home nav .who { display: flex; align-items: center; gap: 8px; }
+  #home .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; white-space: nowrap; }
+  #home .logo img { width: 28px; height: 28px; border-radius: 8px; }
+  #home nav .tabs button { all: unset; display: flex; gap: 6px; align-items: center; padding: 8px 15px; border-radius: 999px; color: #cfc6bc; cursor: pointer; font-size: 14px; }
+  #home nav .gear { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; color: #cfc6bc; }
+  #home nav .gear:hover, #home nav .tabs button:hover { background: rgba(255,255,255,.06); }
+  #home nav button.on, #home nav .gear.on { background: rgba(255,207,143,.14); color: #ffcf8f; }
+  #home .me { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  #home .av { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg,#8a9bb0,#4b5563); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
+  #home .ver { font-size: 11px; opacity: .45; font-weight: 400; }
   #home .me small { display: block; font-size: 11px; color: #fc6b2c; }
   #home button.svb { all: unset; cursor: pointer; font-size: 13px; color: #fff; background: #fc4c02; padding: 9px 12px; border-radius: 9px; font-weight: 600; }
-  #home main { max-width: 920px; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
+  #home main { max-width: 1120px; margin: 0 auto; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
   #home #h-body { display: flex; flex-direction: column; gap: 16px; }
-  #home h1 { font-size: 24px; font-weight: 500; margin: 6px 0 2px; } #home .sub { opacity: .65; margin: 0 0 4px; }
+  #home h1 { font-size: 26px; font-weight: 500; margin: 4px 0 2px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } #home .sub { opacity: .65; margin: 0 0 4px; }
   #home h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #home h3 button, #home .link { all: unset; cursor: pointer; color: #ffcf8f; letter-spacing: 0; font-weight: 500; font-size: 13px; }
   #home .sec { padding: 16px; }
@@ -158,12 +164,12 @@ export async function run() {
   #home .startbar .info { opacity: .75; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #home .note { font-size: 12px; opacity: .6; }
   /* lists */
-  #home .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
-  #home .tile { all: unset; cursor: pointer; position: relative; background: rgba(255,255,255,.05); border-radius: 12px; padding: 8px; font-size: 12px; min-width: 0; border: 1px solid transparent; }
+  #home .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  #home .tile { all: unset; cursor: pointer; position: relative; background: rgba(255,255,255,.04); border-radius: 16px; padding: 8px 8px 12px; font-size: 12px; min-width: 0; border: 1px solid rgba(255,255,255,.08); }
   #home .tile:hover { border-color: rgba(255,255,255,.2); } #home .tile.cur { border-color: #ffcf8f; }
   #home .tile svg { display: block; width: 100%; height: auto; } #home .tile .ph { height: 90px; border-radius: 10px; background: rgba(255,255,255,.04); }
-  #home .tile b { display: block; font-size: 14px; font-weight: 500; margin: 7px 0 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #home .tile span { opacity: .7; } #home .tile small { display: block; opacity: .55; margin-top: 3px; }
+  #home .tile b { display: block; font-size: 15px; font-weight: 500; margin: 9px 4px 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #home .tile span { opacity: .7; margin: 0 4px; } #home .tile small { display: block; opacity: .55; margin: 3px 4px 0; }
   #home .tile .badge { position: absolute; top: 14px; left: 14px; background: #ffcf8f; color: #1b140c; font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; }
   #home .tile.new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px dashed rgba(255,207,143,.5); color: #ffcf8f; font-size: 14px; min-height: 150px; }
   #home .wgroup { margin: 18px 0 8px; font-size: 11px; letter-spacing: .12em; opacity: .6; } #home .wgroup:first-child { margin-top: 0; }
@@ -182,6 +188,38 @@ export async function run() {
   #home .num button { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,.08); text-align: center; line-height: 34px; font-size: 17px; }
   #home input[type=range] { accent-color: #ffcf8f; width: 180px; }
   #home .empty { opacity: .6; padding: 6px 0; }
+  /* a hint: the (i) shows its text on hover, or on a tap on a phone */
+  #home .i { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); font: 600 10px/1 system-ui, sans-serif; align-items: center; justify-content: center;
+    color: #cfc6bc; position: relative; cursor: help; letter-spacing: 0; vertical-align: 1px; flex: none; text-transform: none; }
+  #home .i:hover::after, #home .i.show::after { content: attr(data-tip); position: absolute; left: -10px; top: 22px; width: 250px; padding: 10px 12px; border-radius: 10px; background: #2a221b;
+    border: 1px solid rgba(255,255,255,.15); font: 400 12.5px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #eee; z-index: 6; box-shadow: 0 8px 24px rgba(0,0,0,.5); text-align: left; white-space: normal; }
+  #home .i.r:hover::after, #home .i.r.show::after { left: auto; right: -10px; }
+  /* Ride: the route big on the left; the start point, workout and trainer on the right, then Start */
+  #home .hero { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); overflow: hidden; }
+  #home .hmap { position: relative; min-height: 340px; background: #26332a; }
+  #home .hmap .pic svg { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 56px); }
+  #home .hmap .pic svg + svg { top: auto; bottom: 0; height: 56px; }
+  #home .hmap .over { position: absolute; left: 20px; bottom: 68px; right: 20px; text-shadow: 0 1px 8px rgba(0,0,0,.6); pointer-events: none; }
+  #home .hmap .over b { display: block; font-size: 24px; font-weight: 500; } #home .hmap .over .link { pointer-events: auto; }
+  #home .hmap .ms { position: absolute; right: 12px; top: 12px; } #home .hmap .ms .seg { background: rgba(20,16,12,.8); }
+  #home .hmap .pic { position: absolute; inset: 0; }
+  #home .hmap .shade { position: absolute; left: 0; right: 0; bottom: 56px; height: 130px; background: linear-gradient(rgba(15,12,9,0), rgba(15,12,9,.88)); pointer-events: none; }
+  #home .hside { padding: 22px 24px; display: flex; flex-direction: column; min-width: 0; }
+  #home .pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 0; border-bottom: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
+  #home .pick .l { font-size: 11px; letter-spacing: .12em; opacity: .6; margin-bottom: 3px; display: flex; align-items: center; gap: 6px; }
+  #home .pick .v { font-size: 16px; } #home .pick .sub2 { font-size: 13px; opacity: .7; margin-top: 4px; }
+  #home .pick .seg button { font-size: 12px; padding: 5px 9px; }
+  #home .gobox { margin-top: auto; padding-top: 18px; display: flex; flex-direction: column; gap: 8px; }
+  #home .b.big { display: block; font-size: 17px; padding: 15px; border-radius: 14px; }
+  #home .gobox .note { text-align: center; }
+  #home .slim { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; font-size: 14px; }
+  #home .slim .k { font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .75; margin-right: 8px; }
+  /* lists: one line per workout */
+  #home .wrow { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 12px 18px; border-top: 1px solid rgba(255,255,255,.06); cursor: pointer; }
+  #home .wrow:first-child { border-top: 0; } #home .wrow:hover { background: rgba(255,255,255,.03); } #home .wrow svg { display: block; width: 100%; height: 34px; }
+  #home .wrow .t { min-width: 0; } #home .wrow .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; opacity: .65; }
+  #home .wrow.cur { background: rgba(255,207,143,.06); }
+  #home .tile .more { all: unset; cursor: pointer; position: absolute; right: 12px; top: 12px; width: 28px; height: 28px; border-radius: 50%; background: rgba(20,16,12,.75); text-align: center; line-height: 26px; font-size: 16px; color: #fff; }
   /* Together: one slim row on Start, the whole lobby and the friends on their own page */
   #home .tstrip { padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; font-size: 14px; }
   #home .tstrip .k { font-size: 12px; letter-spacing: .14em; font-weight: 600; opacity: .85; margin-right: 8px; }
@@ -189,28 +227,32 @@ export async function run() {
   #home .tstrip .b { padding: 6px 12px; font-size: 13px; }
   #home .nb { font-style: normal; margin-left: auto; background: #fc6b2c; color: #fff; border-radius: 9px; font-size: 11px; padding: 1px 7px; font-weight: 600; }
   #home .tabbar .nb { position: absolute; margin: -4px 0 0 -6px; padding: 0 5px; font-size: 10px; }
-  #home .tabbar, #home .mtop { display: none; }
+  #home .tabbar { display: none; }
   @media (max-width: 900px) {
-    #home .app { grid-template-columns: 1fr; padding: 12px 10px 90px; }
-    #home nav { display: none; } #home .mtop { display: flex; align-items: center; gap: 10px; }
-    #home .plan, #home .detail { grid-template-columns: 1fr; } #home .plan > *, #home .detail > * { min-width: 0; }
+    #home .app { padding: 0 12px 90px; }
+    #home nav .tabs { display: none; } #home nav.top { padding: 12px 2px; } #home nav .who { margin-left: auto; }
+    #home .plan, #home .detail, #home .hero { grid-template-columns: 1fr; } #home .plan > *, #home .detail > * { min-width: 0; }
+    #home .hmap { min-height: 230px; } #home .hside { padding: 6px 18px 18px; } #home .hmap .over b { font-size: 20px; }
+    #home .wrow { grid-template-columns: 84px minmax(0, 1fr) auto; gap: 12px; padding: 12px; }
+    #home .i:hover::after, #home .i.show::after { width: 220px; }
     #home .facts { grid-template-columns: 1fr 1fr !important; }
     #home .hide-s { display: none; }
     #home .startbar { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 1; background: #221b15; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
     #home .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     #home .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; justify-content: space-around; padding: 8px 4px calc(10px + env(safe-area-inset-bottom));
       background: #14110e; border-top: 1px solid rgba(255,255,255,.12); z-index: 2; }
-    #home .tabbar button { all: unset; cursor: pointer; font-size: 11px; text-align: center; opacity: .75; min-width: 52px; } #home .tabbar button.on { color: #ffcf8f; opacity: 1; }
+    #home .tabbar button { all: unset; cursor: pointer; font-size: 11px; text-align: center; opacity: .75; min-width: 56px; } #home .tabbar button.on { color: #ffcf8f; opacity: 1; }
     #home .tabbar b { display: block; font-size: 19px; font-weight: 400; }
   }`;
   document.head.append(css);
 
   const home = document.createElement('div'); home.id = 'home';
-  const TABS = [['start', '▶', 'Start'], ['tog', '👥', 'Together'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Training'], ['rides', '📈', 'Rides'], ['set', '⚙', 'Settings']];
+  const TABS = [['start', '▶', 'Ride'], ['routes', '🗺', 'Routes'], ['train', '⚡', 'Workouts'], ['tog', '👥', 'Together'], ['rides', '📈', 'History']], VIEWS = [...TABS.map(t => t[0]), 'set'];
   home.innerHTML = `<div class="app">
-    <nav class="glass"><div class="logo"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride</div>
-      ${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${ic}&nbsp; ${l}${id === 'tog' ? '<i class="nb" hidden></i>' : ''}</button>`).join('')}<div class="sp"></div><div class="me" id="h-me"></div><div class="ver">${esc(window.RIDE_BUILD || '')}</div></nav>
-    <main><div class="mtop"><div class="logo" style="margin:0;flex:1"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride <span class="ver" style="margin-left:6px">${esc((window.RIDE_BUILD || '').split(' · ')[0])}</span></div><div id="h-mtop"></div></div><div id="h-body"></div></main></div>
+    <nav class="top"><div class="logo"><img src="assets/icons/icon-192.png" alt="">Golden Hour Ride <span class="ver">${esc((window.RIDE_BUILD || '').split(' · ')[0])}</span></div>
+      <div class="tabs">${TABS.map(([id, ic, l]) => `<button data-tab="${id}">${l}${id === 'tog' ? '<i class="nb" hidden></i>' : ''}</button>`).join('')}</div>
+      <div class="who"><span class="me" id="h-me"></span><button class="gear" data-tab="set" title="Settings">⚙</button></div></nav>
+    <main><div id="h-body"></div></main></div>
     <div class="tabbar">${TABS.map(([id, ic, l]) => `<button data-tab="${id}"><b>${ic}${id === 'tog' ? '<i class="nb" hidden></i>' : ''}</b>${l}</button>`).join('')}</div>`;
   document.body.append(home); document.body.classList.add('home');
   for (const ev of ['keydown', 'keyup', 'keypress']) home.addEventListener(ev, e => e.stopPropagation());
@@ -233,12 +275,25 @@ export async function run() {
     }
     home.scrollTop = 0;
   };
-  home.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) show(t.dataset.tab); });
+  home.addEventListener('click', e => {
+    const i = e.target.closest('.i');                    // a hint: a tap shows it (phones have no hover), another tap hides it
+    for (const x of home.querySelectorAll('.i.show')) if (x !== i) x.classList.remove('show');
+    if (i) { i.classList.toggle('show'); e.stopPropagation(); return; }
+    const t = e.target.closest('[data-tab]'); if (t) show(t.dataset.tab);
+  });
 
   /* ---------- pictures of a route: the line and the heights, worked out once and kept ---------- */
   async function thumb(id) {
     try { const c = JSON.parse(ls(K('thumb3-' + id)) || 'null'); if (c) return c; } catch {}
-    const r = await store.getCourse(id).catch(() => null), C = r && r.course, road = C && C.road;
+    const r = await store.getCourse(id).catch(() => null);
+    let C = r && r.course;
+    // a route that came with the app is not in the store: its file, once (the picture is kept after that)
+    if (!C && (window.RIDE_COURSE_LIST || []).some(b => b.id === id && !b.vintage)) {
+      window.RIDE_COURSES = window.RIDE_COURSES || {};
+      if (!window.RIDE_COURSES[id]) await new Promise(ok => { const el = document.createElement('script'); el.src = `assets/${id}.js?v=4`; el.onload = el.onerror = ok; document.head.append(el); });
+      C = window.RIDE_COURSES[id];
+    }
+    const road = C && C.road;
     if (!road || road.length < 4) return null;
     const step = Math.max(1, Math.floor(road.length / 120)), pts = [], el = [], ll = [];
     for (let i = 0; i < road.length; i += step) {
@@ -301,39 +356,38 @@ export async function run() {
 
   /* ---------- START: what you are about to ride, and the one Start button ---------- */
   function drawStart() {
-    const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180);
+    const c = course(), at = lastAt(), w = sel.workout && WORKOUTS.find(x => x.id === sel.workout), demoW = +(ls(K('demo-w')) || 180), cont = contOf();
     let lr = null; try { lr = JSON.parse(ls(K('lastride')) || 'null'); } catch {}
     if (lr && Date.now() - lr.at > 12 * 3600e3) lr = null;
     if (lr) for (const k of ['secs', 'km', 'up', 'pw']) lr[k] = Number.isFinite(+lr[k]) ? +lr[k] : 0;   // (a ride saved with gaps must not stop the page)
-    body().innerHTML = `${lr ? `<div class="glass sec lastride"><h3>RIDE FINISHED <button id="lr-x" title="Hide">✕</button></h3>
-        <div class="facts" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">
-          <div class="fact"><b>${clock(lr.secs)} h</b><span>${esc(lr.name || lr.course)}</span></div><div class="fact"><b>${lr.km.toFixed(1)} km</b><span>distance</span></div>
-          <div class="fact"><b>${Math.round(lr.up)} HM</b><span>climbing</span></div><div class="fact"><b>${Math.round(lr.pw)} W</b><span>average power</span></div>
-          ${lr.hr ? `<div class="fact"><b>♥ ${Math.round(lr.hr)}</b><span>average heart rate</span></div>` : ''}
-          <div class="fact"><b style="color:${lr.strava ? '#fc4c02' : '#fff'}">${lr.strava ? '✓ Strava' : lr.demo ? 'demo' : strava ? 'uploading…' : '–'}</b><span>${lr.strava ? 'uploaded' : lr.demo ? 'not sent to Strava' : strava ? 'to Strava' : 'not on Strava yet'}</span></div></div>
-        ${!lr.strava && !lr.demo && !strava ? '<p class="note" style="margin-top:8px">Sign in with Strava and it goes up by itself (rides of the last 14 days on the trainer). <button class="svb" id="lr-sv">Sign in with Strava</button></p>' : ''}</div>` : ''}
-      <div><h1>Your next ride</h1></div>
+    // where you set off: carry on with the ride before, on from where you stopped, or from the start (in a group: the group's)
+    const froms = [cont ? ['cont', `Carry on (${(cont.dist / 1000).toFixed(1)} km, ${Math.round((cont.secs || 0) / 60)} min)`] : null, at ? ['last', `On from km ${(at / 1000).toFixed(1)}`] : null, ['start', 'From the start']].filter(Boolean);
+    const from = froms.find(f => f[0] === sel.from) || froms[froms.length - 1];
+    body().innerHTML = `<div><h1>Your next ride</h1></div>
+      <div class="glass hero">
+        <div class="hmap"><div class="pic" id="s-map"></div><div class="shade"></div><div class="ms">${styleSeg('s-ms')}</div>
+          <div class="over"><b>${esc(c.name)}</b><span>${routeLine(c)} · <button class="link" data-tab="routes">change route</button></span></div></div>
+        <div class="hside">
+          <div class="pick"><div><div class="l">START</div><div class="v">${GRP && GRP.room ? 'Where the group starts' : esc(from[1])}</div></div>
+            ${!GRP && froms.length > 1 ? `<div class="seg" id="s-from">${froms.filter(f => f !== from).map(([k, l]) => `<button data-f="${k}">${esc(l)}</button>`).join('')}</div>` : ''}</div>
+          <div class="pick"><div style="min-width:0"><div class="l">WORKOUT ${tip('No workout: a free ride, the road sets the resistance (or set a power to hold while riding). With a workout the trainer holds the power of each step for you (ERG).')}</div>
+            <div class="v">${w ? `${esc(w.name)} <span class="note">· ${Math.round(woStats(w).T / 60)} min${w.test ? '' : ` at FTP ${FTP()} W`}</span>` : 'Free ride'}</div></div>
+            <span class="dev">${w ? '<button class="link" id="s-nowo" title="Ride without a workout">✕</button>' : ''}<button class="link" data-tab="train">${w ? 'Change' : 'Add'}</button></span></div>
+          <div class="pick"><div style="min-width:0"><div class="l">RIDE WITH</div>
+            ${sel.mode === 'demo' ? `<div class="v dev">Demo at <input class="wattin" id="s-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</div>` : '<div class="v"><div id="s-trainer" class="dev"></div></div>'}
+            <div class="sub2 dev">♥ <span id="s-hr" class="dev"></span></div></div>
+            <div class="seg" id="s-mode"><button data-m="trainer" class="${sel.mode === 'trainer' ? 'on' : ''}">Trainer</button><button data-m="demo" class="${sel.mode === 'demo' ? 'on' : ''}" title="No trainer: you ride at a set power">Demo</button></div></div>
+          <div class="gobox"><button class="b pri big" id="s-go">▶ Start</button>
+            <div class="prep" id="s-prep" hidden><div class="bar"><i></i></div><span></span><button class="link" id="s-any" hidden>Start anyway: the rest comes while you ride</button></div>
+            ${strava ? '' : '<div class="note"><button class="link" id="s-sv">Sign in with Strava</button> to upload your rides by themselves</div>'}</div>
+        </div></div>
       <div class="glass tstrip" id="s-tog"></div>
-      <div class="plan">
-        <div class="glass card"><div class="head">ROUTE <span>${styleSeg('s-ms')} <button class="link" data-tab="routes">Change ›</button></span></div>
-          <div id="s-map"><div class="tile"><div class="ph"></div></div></div>
-          <div><div class="name">${esc(c.name)}</div><div class="info">${routeLine(c)}</div></div>
-          ${at || contOf() ? `<div class="seg" id="s-from">${contOf() ? `<button data-f="cont" class="${sel.from === 'cont' ? 'on' : ''}">Carry on with this ride (${(contOf().dist / 1000).toFixed(1)} km, ${Math.round((contOf().secs || 0) / 60)} min)</button>` : ''}${at ? `<button data-f="last" class="${sel.from === 'last' ? 'on' : ''}">On from km ${(at / 1000).toFixed(1)}</button>` : ''}<button data-f="start" class="${sel.from === 'start' ? 'on' : ''}">From the start</button></div>` : ''}
-        </div>
-        <div class="glass card"><div class="head">WORKOUT <button class="link" data-tab="train">${w ? 'Change ›' : 'Choose ›'}</button></div>
-          ${w ? `<div>${woSvg(w, 400, 90, false)}</div><div><div class="name">${esc(w.name)}</div><div class="info">${Math.round(woStats(w).T / 60)} min${w.test ? '' : ` · at FTP ${FTP()} W`}</div></div>
-            <div><button class="link" id="s-nowo">✕ Ride without a workout</button></div>`
-          : `<div class="info" style="flex:1">No workout: a free ride. The road sets the resistance, or you set a power to hold.</div>`}
-        </div>
-        <div class="glass card with"><div class="head">RIDE WITH <div class="seg" id="s-mode"><button data-m="trainer" class="${sel.mode === 'trainer' ? 'on' : ''}">Trainer</button><button data-m="demo" class="${sel.mode === 'demo' ? 'on' : ''}">Demo, no trainer</button></div></div>
-          <div class="devrows">${sel.mode === 'demo' ? `<div class="row"><span>Demo power</span><label class="dev"><input class="wattin" id="s-demow" type="number" min="50" max="600" step="10" value="${demoW}"> W</label></div>`
-            : '<div class="row"><span>Trainer</span><div id="s-trainer" class="dev"></div></div>'}
-          <div class="row"><span>Heart rate / cadence</span><div id="s-hr" class="dev"></div></div></div>
-        </div>
-      </div>
-      ${startBar()}
-      <div class="glass sec"><h3>THIS WEEK <button data-tab="rides">All rides ›</button></h3><div id="s-rides"></div></div>`;
-    thumb(c.id).then(t => { if (t && $('s-map')) $('s-map').innerHTML = routeMap(t, 400, 150, at && c.km ? at / (c.km * 1000) : null) + profSvg(t, 400, 36, at && c.km ? at / (c.km * 1000) : null); });
+      ${lr ? `<div class="glass slim"><span><span class="k">LAST RIDE</span>${esc(lr.name || lr.course)}</span>
+        <span class="dev">${clock(lr.secs)} h · ${lr.km.toFixed(1)} km · ${Math.round(lr.up)} m · ${Math.round(lr.pw)} W${lr.hr ? ` · ♥ ${Math.round(lr.hr)}` : ''} ·
+          <b style="font-weight:500;color:${lr.strava ? '#fc4c02' : '#cfc6bc'}">${lr.strava ? '✓ Strava' : lr.demo ? 'demo' : strava ? 'uploading…' : '<button class="link" id="lr-sv">Sign in to upload</button>'}</b>
+          <button class="link" id="lr-x" title="Hide">✕</button></span></div>` : ''}`;
+    fillMap = () => thumb(c.id).then(t => { const u = at && c.km && sel.from === 'last' ? at / (c.km * 1000) : null; const box = $('s-map'); if (t && box && view === 'start') { const W = Math.max(300, Math.round(box.clientWidth)), H = Math.max(150, Math.round(box.clientHeight) - 56); box.innerHTML = routeMap(t, W, H, u) + profSvg(t, W, 56, u); fillMap = null; } });
+    fillMap();
     wireSeg('s-ms', drawStart);
     if ($('s-from')) for (const b of $('s-from').querySelectorAll('button')) b.onclick = () => { sel.from = b.dataset.f; keep(); drawStart(); };
     if (w) $('s-nowo').onclick = () => { sel.workout = null; keep(); drawStart(); };
@@ -344,7 +398,6 @@ export async function run() {
     if ($('lr-sv')) $('lr-sv').onclick = signIn;
     wireStartBar();
     tSig = ''; drawStrip();
-    ridesTable($('s-rides'), 3, true);
   }
   // the Start bar (on Start and on Together): what you ride, and the one Start button
   function startBar() {
@@ -367,11 +420,11 @@ export async function run() {
 
   /* ---------- TOGETHER: the group (lobby) and the friends on a page of their own; Start shows one slim row of it ---------- */
   function drawTogether() {
-    body().innerHTML = `<div><h1>Ride together</h1><p class="sub">With friends, by a code or a link, no account needed. Everyone rides the host's route.</p></div>
+    body().innerHTML = `<div><h1>Ride together ${tip("With friends, by a five-letter code or a link; no account needed. Everyone rides the host's route and sets off together.")}</h1></div>
       <div class="glass card" id="s-grp"></div>
       <div class="glass card" id="s-fr" hidden></div>
-      ${startBar()}`;
-    wireStartBar();
+      ${GRP ? startBar() : ''}`;
+    if (GRP) wireStartBar();
     drawGroup(); drawFriends(true); drawStrip();
   }
   const draftOn = () => { try { return sessionStorage.getItem('ghr-draft') !== '0'; } catch { return true; } };
@@ -622,7 +675,7 @@ export async function run() {
     const box = $('s-grp'); if (!box) return;
     if (GRP && document.activeElement && document.activeElement.tagName === 'INPUT' && box.contains(document.activeElement)) return;   // (not while typing)
     if (!GRP) {
-      box.innerHTML = `<div class="head">RIDE TOGETHER</div>
+      box.innerHTML = `<div class="head">START OR JOIN A GROUP</div>
         <div class="withrow"><label class="dev">Your name <input class="wattin" id="g-name" style="width:130px;text-align:left" maxlength="24" value="${esc(G.riderName())}"></label>
           <button class="b" id="g-new">Start a group on this route</button>
           <span class="dev"><input class="wattin" id="g-code" style="width:84px;text-align:center;text-transform:uppercase" maxlength="5" placeholder="CODE" autocomplete="off"><button class="b" id="g-join">Join</button></span></div>
@@ -640,7 +693,7 @@ export async function run() {
     box.innerHTML = `<div class="head">RIDE TOGETHER · ${esc(GRP.code)} <span><button class="link" id="g-share">Copy the link</button> <button class="link" id="g-leave">Leave</button></span></div>
       <div class="withrow"><div><div class="name">${esc((r.route && r.route.name) || '')}</div><div class="info">${r.route && r.route.km ? (+r.route.km).toFixed(1) + ' km' : ''}${r.startU > 0.001 && r.route && r.route.km ? ' · from km ' + (r.startU * r.route.km).toFixed(1) : ''}${GRP.err ? ' · <span style="color:#ffb08a">' + esc(GRP.err) + '</span>' : ''}</div></div>
         <div class="seg" id="g-mode">${[['together', 'Stay together'], ['free', 'Everyone at their own pace']].map(([k, l]) => `<button data-m="${k}" class="${(GRP.mode || r.mode) === k ? 'on' : ''}"${host ? '' : ' disabled'}>${l}</button>`).join('')}</div></div>
-      <div class="row" style="border-top:1px solid rgba(255,255,255,.07)"><span>Draft for you <span class="note">· less air close behind a wheel, on the trainer too</span></span><div class="seg" id="g-draft"><button data-d="1" class="${draftOn() ? 'on' : ''}">On</button><button data-d="0" class="${draftOn() ? '' : 'on'}">Off</button></div></div>
+      <div class="row" style="border-top:1px solid rgba(255,255,255,.07)"><span class="dev">Draft for you ${tip('Close behind a wheel there is less air to push (up to about 40 %), on the trainer too. Only for you: the others choose for themselves. Also in the ride menu.')}</span><div class="seg" id="g-draft"><button data-d="1" class="${draftOn() ? 'on' : ''}">On</button><button data-d="0" class="${draftOn() ? '' : 'on'}">Off</button></div></div>
       ${GRP.build ? `<div class="note">${esc(GRP.build)}</div>` : ''}
       ${G.riderName() ? '' : `<div class="withrow"><label class="dev">Your name <input class="wattin" id="g-name" style="width:130px;text-align:left" maxlength="24"></label><button class="b" id="g-nameok">OK</button></div>`}
       <div class="devrows">${r.members.map(m => `<div class="row"><span class="dev"><span class="dot" style="background:${G.colourOf(m.id)}"></span>${esc(m.name)}${m.id === ME ? ' (you)' : ''}${m.id === r.host ? ' · host' : ''}</span><span class="note" style="opacity:.85">${state(m)}</span></div>`).join('')}</div>
@@ -683,13 +736,16 @@ export async function run() {
   /* ---------- ROUTES: all routes; a tap shows the route ---------- */
   function drawRoutes() {
     const list = COURSES.filter(c => !gone.has(c.id));
-    body().innerHTML = `<div><h1>Routes</h1><p class="sub">Tap a route to see it, then choose it for your next ride.</p></div>
-      <div class="glass sec"><div class="tiles">${list.map(c => `<button class="tile${c.id === sel.course ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"><div class="ph"></div></div>
-        ${c.id === sel.course ? '<span class="badge">CHOSEN</span>' : ''}<b>${esc(c.name)}</b><span>${routeLine(c)}</span>${c.away ? '<small>☁ planned on another device</small>' : ''}</button>`).join('')}
-        <button class="tile new" id="r-new"><div style="font-size:28px">＋</div>Plan a new route<span style="opacity:.7;color:#fff">or open a GPX file</span></button></div></div>`;
+    body().innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1>Routes ${tip('A tap on a route takes it for your next ride. The ⋯ shows the map, the heights, where you stopped, and Delete.')}</h1><button class="b pri" id="r-new">＋ New route</button></div>
+      <div class="tiles">${list.map(c => `<div class="glass tile${c.id === sel.course ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"><div class="ph"></div></div><button class="more" data-d="${esc(c.id)}" title="Details">⋯</button>
+        ${c.id === sel.course ? '<span class="badge">CHOSEN</span>' : ''}<b>${esc(c.name)}</b><span>${routeLine(c)}</span>${c.away ? '<small>☁ planned on another device: built here first</small>' : ''}</div>`).join('')}</div>`;
     for (const el of body().querySelectorAll('[data-c]')) {
-      el.onclick = () => show('route', el.dataset.c);
-      if (!COURSES.find(c => c.id === el.dataset.c).away) thumb(el.dataset.c).then(t => { if (t) el.querySelector('.m').innerHTML = mapSvg(t, 200, 90) + profSvg(t, 200, 24); });
+      const c = COURSES.find(x => x.id === el.dataset.c);
+      el.onclick = e => {
+        if (e.target.closest('[data-d]') || c.away) return show('route', c.id);          // (one from another device is built on its page first)
+        sel.course = c.id; sel.from = 'last'; keep(); show('start');
+      };
+      if (!c.away) thumb(c.id).then(t => { if (t && el.isConnected) el.querySelector('.m').innerHTML = mapSvg(t, 260, 110) + profSvg(t, 260, 24); });
     }
     $('r-new').onclick = () => show('plan');
   }
@@ -703,7 +759,7 @@ export async function run() {
           <div class="fact"><b>${c.last ? new Date(c.last).toLocaleDateString() : '–'}</b><span>last ridden here</span></div>
           <div class="fact"><b>${at != null && at > 0 ? 'km ' + (LAST.s / 1000).toFixed(1) : '–'}</b><span>where you stopped</span></div></div>
           ${c.away ? '<p class="note">Planned on another device. It is built here once (about a minute), then you can choose it.</p>' : ''}
-          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
+          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Ride</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
           ${own(c) ? '<button class="b red" id="d-del">Delete</button>' : ''}</div><p class="note" id="d-msg"></p></div></div>`;
     thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = routeMap(t, 560, 340, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
     wireSeg('d-ms', () => drawRoute(id));
@@ -726,7 +782,7 @@ export async function run() {
     };
   }
   function drawPlan() {
-    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>Plan a new route</h1><p class="sub">Places along the way, a GPX file, or a ride or route from Strava. Building takes about a minute.</p></div>
+    body().innerHTML = `<div><button class="back" data-tab="routes">‹ Routes</button><h1>New route</h1><p class="sub">Places along the way, a GPX file, or a ride or route from Strava. Building takes about a minute.</p></div>
       <div class="glass sec" id="p-box"></div>`;
     import('./planner.js').then(p => { if (view !== 'plan') return; planner = p; const sv = svBack; svBack = false;
       p.togglePlanner({ embed: $('p-box'), strava: sv, onClose: () => { planner = null; if (view === 'plan') show('routes'); },
@@ -736,17 +792,23 @@ export async function run() {
   /* ---------- TRAINING: the workouts in groups; a tap shows the workout ---------- */
   function drawTrain() {
     const groups = [...new Set(WORKOUTS.map(w => w.group || 'Workouts'))];
-    body().innerHTML = `<div><h1>Training</h1><p class="sub">Tap a workout to see it, then choose it. The trainer holds the power for you (ERG).</p>
-      <p class="note" style="margin:8px 0 0;max-width:720px">A good week is mostly easy: about four of every five hours in the easy and endurance zones, and two (at most three) hard sessions. The easy hours build the base and keep you fresh enough for the hard ones to work.</p></div>
-      <div class="glass sec">${groups.map(g => `<div class="wgroup">${esc(g.toUpperCase())}</div><div class="tiles">` + WORKOUTS.filter(w => (w.group || 'Workouts') === g).map(w =>
-        `<button class="tile${w.id === sel.workout ? ' cur' : ''}" data-w="${w.id}">${woSvg(w, 220, 48, false)}${w.id === sel.workout ? '<span class="badge">CHOSEN</span>' : ''}
-          <b>${esc(w.name)}</b><span>${Math.round(woStats(w).T / 60)} min</span></button>`).join('') + '</div>').join('')}</div>`;
-    for (const el of body().querySelectorAll('[data-w]')) el.onclick = () => show('workout', el.dataset.w);
+    const row = w => `<div class="wrow${w.id === sel.workout ? ' cur' : ''}" data-w="${w.id}">${woSvg(w, 220, 48, false)}<div class="t"><b style="font-weight:500">${esc(w.name)}</b> <span class="note">· ${Math.round(woStats(w).T / 60)} min</span><div>${esc(w.about || '')}</div></div>
+      ${w.id === sel.workout ? '<button class="b pri" data-un="1">✓ Chosen</button>' : `<button class="b" data-pick="${w.id}">Choose</button>`}</div>`;
+    body().innerHTML = `<div><h1>Workouts <span class="note" style="font-size:13px;opacity:.6">FTP ${FTP()} W</span> ${tip('A good week is mostly easy: about four of every five hours in the easy and endurance zones, and two (at most three) hard sessions. Your FTP sets the power of every step: change it in Settings, or ride the Ramp test.')}</h1></div>
+      <div class="glass" style="overflow:hidden"><div class="wrow${sel.workout ? '' : ' cur'}" data-free="1"><div class="note" style="text-align:center">—</div><div class="t"><b style="font-weight:500">Free ride</b><div>The road sets the resistance</div></div>${sel.workout ? '<button class="b" data-un="1">Choose</button>' : '<button class="b pri">✓ Chosen</button>'}</div></div>
+      ${groups.map(g => `<div class="wgroup">${esc(g.toUpperCase())}</div><div class="glass" style="overflow:hidden">${WORKOUTS.filter(w => (w.group || 'Workouts') === g).map(row).join('')}</div>`).join('')}`;
+    body().onclick = e => {
+      if (view !== 'train') return;
+      const t = e.target.closest('[data-pick],[data-un],[data-w],[data-free]'); if (!t) return;
+      if (t.dataset.pick) { sel.workout = t.dataset.pick; keep(); return show('start'); }
+      if (t.dataset.un || t.dataset.free) { sel.workout = null; keep(); return show('start'); }
+      show('workout', t.dataset.w);
+    };
   }
   function drawWorkout(id) {
     const w = WORKOUTS.find(x => x.id === id); if (!w) return show('train');
     const s = woStats(w), chosen = sel.workout === w.id, F = FTP();
-    body().innerHTML = `<div><button class="back" data-tab="train">‹ Training</button><h1>${esc(w.name)}</h1><p class="sub">${esc(w.about || '')}</p></div>
+    body().innerHTML = `<div><button class="back" data-tab="train">‹ Workouts</button><h1>${esc(w.name)}</h1><p class="sub">${esc(w.about || '')}</p></div>
       ${w.goal ? `<div class="glass sec"><h3>WHAT IT TRAINS</h3><div style="font-size:15px;line-height:1.5">${esc(w.goal)}</div>${w.warm && WARM_TEXT[w.warm] ? `<p class="note" style="margin:10px 0 0;font-size:13px">Warm-up: ${esc(WARM_TEXT[w.warm])}</p>` : ''}</div>` : ''}
       <div class="glass sec">${woSvg(w, 880, 170, true)}</div>
       <div class="detail"><div class="glass sec"><div class="facts">
@@ -755,7 +817,7 @@ export async function run() {
           <div class="fact"><b>${w.test ? '–' : Math.round(s.load)}</b><span>training load (TSS)</span></div>
           <div class="fact"><b>${w.test === 'ramp' ? 'until you stop' : w.test || expand(w).some(x => x[2] && x[2].free) ? 'all out' : Math.round(Math.max(...expand(w).map(x => x[1])) * F) + ' W'}</b><span>${w.test === 'ramp' ? 'ramp' : 'hardest step'}</span></div></div></div>
         <div class="glass sec"><h3>TIME IN EACH ZONE</h3>${s.zones.map(([n, t]) => `<div class="row"><span>${n}</span><span>${t ? clock(t) + ' h' : '–'}</span></div>`).join('')}
-          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Start</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
+          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Ride</button><button class="b" id="w-un">Remove</button>' : '<button class="b pri" id="w-pick">Choose this workout</button>'}</div></div></div>`;
     if ($('w-pick')) $('w-pick').onclick = () => { sel.workout = w.id; keep(); show('start'); };
     if ($('w-un')) $('w-un').onclick = () => { sel.workout = null; keep(); show('train'); };
   }
@@ -792,7 +854,7 @@ export async function run() {
   // one ride again: from this browser (every second of it) or, ridden elsewhere, from the cloud
   async function drawRide(id) {
     const name = x => esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course || 'Ride');
-    body().innerHTML = `<div><button class="back" data-tab="rides">‹ Rides</button><h1 id="rv-h">Ride</h1><p class="sub" id="rv-sub"></p></div><div id="rv" class="col"><div class="glass sec note">Loading the ride…</div></div>`;
+    body().innerHTML = `<div><button class="back" data-tab="rides">‹ History</button><h1 id="rv-h">Ride</h1><p class="sub" id="rv-sub"></p></div><div id="rv" class="col"><div class="glass sec note">Loading the ride…</div></div>`;
     let r = (await allRides().catch(() => [])).find(x => x.id === id);
     if (!r || !r.samples) r = await cloud.trace(id).catch(() => null);
     if (view !== 'ride' || arg !== id || !$('rv')) return;
@@ -802,7 +864,7 @@ export async function run() {
     RV.drawRide($('rv'), r, { tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
   }
   function drawRides() {
-    body().innerHTML = `<div><h1>Rides</h1><p class="sub">From all your devices. Rides on the trainer go to Strava by themselves.</p></div><div class="glass sec" id="rd"></div>`;
+    body().innerHTML = `<div><h1>History ${tip('Your rides from all your devices. Rides on the trainer go to Strava by themselves once you are signed in.')}</h1></div><div class="glass sec" id="rd"></div>`;
     ridesTable($('rd'), 200, false);
   }
 
@@ -815,13 +877,13 @@ export async function run() {
       ['Weather', 'weather', 'day', [['day', 'Day'], ['golden', 'Golden hour'], ['overcast', 'Overcast'], ['rain', 'Rain'], ['mist', 'Mist'], ['starry', 'Night']]],
       ['Season', 'season', 'summer', [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']]]];
     let snd = {}; try { snd = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {}
-    body().innerHTML = `<div><h1>Settings</h1></div>
-      <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row">${l}<div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('')}
-        <p class="note">Don't know your FTP? Training → Test → Ramp test.</p></div>
+    body().innerHTML = `<div><h1>Settings <span class="note" style="font-size:12px">${esc(window.RIDE_BUILD || '')}</span></h1></div>
+      <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row"><span class="dev">${l}${i === 0 ? ' ' + tip("Don't know your FTP? Workouts → Ramp test.") : ''}</span><div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('')}
+</div>
       <div class="glass sec"><h3>PICTURE &amp; SOUND</h3>${S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
         return `<div class="row">${l}<div class="seg">${opts.map(([o, t]) => `<button data-s="${i}" data-o="${o}" class="${o === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('')}
         <div class="row">Volume<input type="range" id="st-vol" min="0" max="1" step="0.05" value="${snd.master ?? 0.9}"></div></div>
-      <div class="glass sec"><h3>LOADING LOG <button id="st-logcp">Copy</button></h3><p class="note">What the loading did lately (start screen, stretches while riding, houses). Copy it and send it when something did not come.</p><pre id="st-log" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;opacity:.8;margin:0">${esc(loadLines().slice(-80).reverse().join('\n') || 'Nothing yet.')}</pre></div>
+      <div class="glass sec"><h3><span class="dev">LOADING LOG ${tip('What the loading did lately (start screen, stretches while riding, houses). Copy it and send it when something did not come.')}</span><button id="st-logcp">Copy</button></h3><pre id="st-log" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;opacity:.8;margin:0">${esc(loadLines().slice(-80).reverse().join('\n') || 'Nothing yet.')}</pre></div>
       <div class="glass sec"><h3>ACCOUNT</h3><div class="row"><span>Strava</span>${strava ? `<span>${esc(strava.name || 'signed in')}${cloud.ok ? ' · routes, rides and settings on all your devices' : ''}</span>` : '<button class="svb" id="st-sv">Sign in with Strava</button>'}</div></div>`;
     for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawSet(); };
     for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawSet(); };
@@ -832,10 +894,10 @@ export async function run() {
   const signIn = () => { top.location.href = '/strava/login?back=' + encodeURIComponent('/?home'); };
   function drawMe() {
     const me = strava ? (strava.name || 'You') : cloud.ok ? (cloud.user.name || 'You') : null;
-    $('h-me').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div><div>${esc(me)}<small>${cloud.ok ? 'on all your devices' : 'signed in with Strava'}</small></div>` : '<button class="svb" id="h-sv">Sign in with Strava</button>';
-    $('h-mtop').innerHTML = me ? `<div class="av">${esc(me[0].toUpperCase())}</div>` : '<button class="svb" id="h-sv3">Strava</button>';
-    for (const id of ['h-sv', 'h-sv3']) if ($(id)) $(id).onclick = signIn;
+    $('h-me').innerHTML = me ? `<button class="av" data-tab="set" title="${esc(me)}${cloud.ok ? ' · on all your devices' : ' · signed in with Strava'}">${esc(me[0].toUpperCase())}</button>` : '<button class="svb" id="h-sv"><span class="hide-s">Sign in with </span>Strava</button>';
+    if ($('h-sv')) $('h-sv').onclick = signIn;
   }
+
 
   // back from Strava after allowing it to read your rides (the planner's "From Strava" asked): straight back to that list
   let svBack = false;
@@ -850,7 +912,7 @@ export async function run() {
     frStart(); }
   { const c = (q.get('group') || '').toUpperCase(), cur = G.current(); if (G.codeOk(c)) grpOpen(c, false); else if (cur && G.codeOk(cur.code)) grpOpen(cur.code, false, true); }
   const tab0 = q.get('tab');
-  show(svBack ? 'plan' : G.codeOk((q.get('group') || '').toUpperCase()) || q.get('friend') || tab0 === 'tog' ? 'tog' : TABS.some(t => t[0] === tab0) ? tab0 : 'start');
+  show(svBack ? 'plan' : G.codeOk((q.get('group') || '').toUpperCase()) || q.get('friend') || tab0 === 'tog' ? 'tog' : VIEWS.includes(tab0) ? tab0 : 'start');
   pushRides().catch(() => {});            // rides of this browser to your other devices (also those ridden before signing in)
   // finished trainer rides not on Strava yet (say you signed in afterwards) go up from here too
   if (strava) uploadPending(rec => { try { const lr = JSON.parse(ls(K('lastride')) || 'null'); if (lr && lr.id === rec.id) { lr.strava = true; ls(K('lastride'), JSON.stringify(lr)); } } catch {} if (view === 'start') drawStart(); })
