@@ -61,7 +61,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt, strava }
     <div class="row"><span class="muted">Roads:</span><label><input type="radio" name="pl-how" value="bike"> road bike (quiet, paved)</label><label><input type="radio" name="pl-how" value="car"> main roads</label></div>
     <div class="row"><button class="go" id="pl-check">Check the route</button><button id="pl-build" disabled title="Check the route first">Build the course</button><span class="muted">places, addresses or “lat, lon”</span></div>
     <div id="pl-prev"></div>
-    <div class="muted" style="font-size:11px">For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
+    <div class="muted" style="font-size:11px">One way: at its end you turn round and ride back on the same roads, so there is no need to plan the way back. For a round trip, give three places or more, so the way back can take other roads. You can set off within a minute: the route starts on quick terrain, and the 1 m survey heights follow while you ride.</div>
     <pre id="pl-log"></pre>
     <h3 style="margin-top:16px" class="listpart">Your routes</h3>
     <div id="pl-list"></div>

@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 171 · 21.12. 18:41';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 172 · 21.12. 19:14';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -694,6 +694,7 @@ const vlimFor = (MU, back) => {      // back: for riding the route the other way
   const hdg = (a, b) => Math.atan2(P[at_(b)].z - P[at_(a)].z, P[at_(b)].x - P[at_(a)].x);
   const v = new Float32Array(N);
   for (let i = 0; i < N; i++) {
+    if (!LOOPED && i === (back ? 0 : N - 1)) { v[i] = 4; continue; }     // a one-way route's end: you turn round there (st.turnAround), at about 15 km/h
     let d = hdg(i, i + k) - hdg(i - k, i); d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
     const kappa = Math.max(d / (k * ds), 1e-4);
     v[i] = Math.max(3, Math.min(VTOP, 0.9 * Math.sqrt(MU * G / kappa)));
@@ -4076,21 +4077,25 @@ let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
 if (resume) { Object.assign(st, { s: resume.s, dir: resume.dir === -1 ? -1 : 1, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
-else if (CHOICE && CHOICE.s != null) st.s = CHOICE.s;               // ride on from the spot of last time
+else if (CHOICE && CHOICE.s != null) {                               // ride on from the spot of last time (the way you were going: turned round too)
+  st.s = CHOICE.s; if (LAST && LAST.course === COURSE && LAST.dir === -1 && Math.abs(LAST.s - CHOICE.s) < 5) st.dir = -1; }
 window.ride = st; st.cloudSh = CLOUD_SH; st.skyAmt = SKY_AMT; st.sunDir = sunDir; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
 st.pose = () => { const o = atRide(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
 st.goNear = (x, z) => { let b = 0, bd = 1e12; for (let i = 0; i < N; i++) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } st.s = Math.max(0, b * LEN / N - 60); return Math.round(Math.sqrt(bd)); };   // for checking: ride to the road nearest a point
 st.weather = (n, i) => setWeather(n, i);
-const skip = m => { st.s = (((st.s + st.dir * m) % LEN) + LEN) % LEN; };      // up the road the way you ride (turned round: the other way)
+const skip = m => { st.s = LOOPED || turnBlock() ? (((st.s + st.dir * m) % LEN) + LEN) % LEN : Math.max(0, Math.min(LEN - 0.5, st.s + st.dir * m)); };   // (a one-way route: not past its ends)      // up the road the way you ride (turned round: the other way)
 // Turn round: ride the route the other way from where you are, on the other side of the road. Nothing is built again and nothing
 // reloads (the trainer and strap stay joined): only the way along the road changes; the view swings round in the next frames.
 // Not in a group ride (everyone rides the same way round) nor under a ride video (it only plays forwards).
 let turnT = 1, turnSide = 1;
 const turnBlock = () => window.__ghrGroup ? 'Not while riding in a group: everyone rides the same way round' : window.__rideVideo ? 'Not with the ride video on: it only plays forwards' : '';
-st.turnAround = () => {
+// A one-way route turns you round by itself at either end (auto): out and back on the same roads, no way back to plan.
+st.turns = 0;                                                           // turns by hand (a ride with one is no ghost)
+st.turnAround = auto => {
   if (turnBlock()) return false;
+  if (auto !== true) st.turns++;
   st.dir = st.dir < 0 ? 1 : -1;
   turnT = 0; turnSide = COURSE_INFO.drive === 'right' ? 1 : -1;      // over the road: to the left where you keep right
   st.v = Math.min(st.v, 4);                                             // a U-turn is taken slowly; you pick up speed again as you pedal
@@ -4623,7 +4628,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   $('ctl').append(homeBtn);
 }
 // where you are, kept now and then: the start screen offers to ride on from there next time
-setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), at: Date.now(), logT: st.logRide && st.logRide.t, secs: st.logRide && st.logRide.s, dist: Math.round(st.dist) })); } catch {} }, 10000);
+setInterval(() => { if (st.dist > 50 && !document.body.classList.contains('home')) try { localStorage.setItem(LAST_KEY, JSON.stringify({ course: COURSE, s: Math.round(st.s), dir: st.dir, at: Date.now(), logT: st.logRide && st.logRide.t, secs: st.logRide && st.logRide.s, dist: Math.round(st.dist) })); } catch {} }, 10000);
 
 /* ---------- the horizon: the hills around the course out to about 25 km, from open terrain tiles (about 150 m detail),
    fetched after the start. Woods on the slopes and tops, fields on the flats; the haze of the weather over them. ---------- */
@@ -5159,7 +5164,11 @@ function tick(now) {
     scene_t += dt;
     if (scene_t >= SCENE_PLAN[scene_i][1]) { scene_t = 0; scene_i = (scene_i + 1) % SCENE_PLAN.length; setWeather(SCENE_PLAN[scene_i][0]); }
   }
-  st.s = (((st.s + st.dir * st.v * dt) % LEN) + LEN) % LEN; st.dist += st.v * dt;
+  { let ns = st.s + st.dir * st.v * dt;
+    // a one-way route's end (or its start, riding back): turn round there and ride back; in a group ride or under the video, on to the start as before
+    if (!LOOPED && (st.dir > 0 ? ns >= LEN - 0.5 : ns <= 0.5) && !turnBlock()) { ns = Math.max(0.5, Math.min(LEN - 0.5, ns)); st.turnAround(true); }
+    st.s = ((ns % LEN) + LEN) % LEN; }
+  st.dist += st.v * dt;
   }
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 

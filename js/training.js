@@ -339,12 +339,13 @@ export async function init(ctx) {
   const old = await getRide(id).catch(() => null);
   if (old && old.course === course) ride = old;
   const pose = mkPose();
-  let lastS = st.s, lastDist = st.dist, dirty = false;
+  let lastS = st.s, lastDist = st.dist, dirty = false, lastTurns = st.turns || 0;
   const known = new Set((await allRides().catch(() => [])).map(r => r.id));
   const tick = () => {
     // a jump (skip, restart, a click on the profile) makes this ride no use as a ghost
-    let ds = st.s - lastS; if (ds < -ctx.LEN / 2) ds += ctx.LEN;
-    if (Math.abs(ds - (st.dist - lastDist)) > 25 || st.dir < 0) ride.skipped = true;      // (turned round: no use as a ghost either)
+    let ds = Math.abs(st.s - lastS); if (ds > ctx.LEN / 2) ds = ctx.LEN - ds;       // (either way along the road: turned round)
+    if (Math.abs(ds - (st.dist - lastDist)) > 25 || (st.turns || 0) !== lastTurns) ride.skipped = true;      // (turned round by hand: no use as a ghost either; the turn at a one-way route's end is fine)
+    lastTurns = st.turns || 0;
     lastS = st.s; lastDist = st.dist;
     const now = performance.now();
     if (now - sens.cadAt > 3000 && sens.cad) sens.cad = 0;
@@ -894,7 +895,7 @@ export async function init(ctx) {
     const loop = ctx.LOOP, L = ctx.LEN, cols = Math.ceil(W), el = new Float32Array(cols + 1);
     let lo = 1e9, hi = -1e9;
     for (let c = 0; c <= cols; c += 1) {
-      let s = st.s + (st.dir < 0 ? -1 : 1) * (c - mx) * mpx; if (loop) s = ((s % L) + L) % L; else s = Math.max(0, Math.min(L, s));
+      let s = st.s + (st.dir < 0 ? -1 : 1) * (c - mx) * mpx; if (loop) s = ((s % L) + L) % L; else { s = ((s % (2 * L)) + 2 * L) % (2 * L); if (s > L) s = 2 * L - s; }   // (one way: turned round at the ends)
       at(s, pose2); el[c] = pose2.p.y; if (el[c] < lo) lo = el[c]; if (el[c] > hi) hi = el[c];
     }
     hi = Math.max(hi, lo + 30);
@@ -974,9 +975,10 @@ export async function init(ctx) {
     const S = ride.samples, sec = S.t.length, mine = sec ? st.dist - S.d[0] : 0;
     const gd = ghost.d[Math.min(ghost.d.length - 1, sec)];
     if (sec >= ghost.d.length) { g.visible = false; gapBox.hidden = true; return; }
-    const s = (ride.s0 + gd) % ctx.LEN;
-    at(s, gp); at(s + 1, gq);
-    g.position.copy(gp.p).addScaledVector(gp.r, LANE * 0.55); g.position.y = gp.p.y;
+    // where the ghost is: on a one-way route it turns round at the ends as you do (out and back)
+    const L = ctx.LEN, x = ride.s0 + gd, m = ((x % (2 * L)) + 2 * L) % (2 * L), gdir = ctx.LOOP || m <= L ? 1 : -1, s = ctx.LOOP ? x % L : gdir > 0 ? m : 2 * L - m;
+    at(s, gp); at(s + gdir, gq);
+    g.position.copy(gp.p).addScaledVector(gp.r, gdir * LANE * 0.55); g.position.y = gp.p.y;
     g.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z);
     g.visible = Math.abs(gd - mine) < 400;
     // the gap in seconds: when the ghost was where you are now
