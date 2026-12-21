@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 173 · 21.12. 19:31';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 174 · 21.12. 20:11';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -726,6 +726,19 @@ P.forEach((p, i) => {
   (grid.get(k) || grid.set(k, []).get(k)).push(i);
 });
 const near = { d: 0, y: 0, i: 0, side: 0 };
+// the highest the ground may be at a point so as to keep below every piece of the road within reach (not bridges): 0.6 m
+// under the asphalt, rising one in four from 3.5 m out (as terrainH does for the nearest piece)
+function belowRoads(x, z, reach) {
+  let h = Infinity;
+  for (let cx = Math.floor((x - reach) / CELL); cx <= Math.floor((x + reach) / CELL); cx++) for (let cz = Math.floor((z - reach) / CELL); cz <= Math.floor((z + reach) / CELL); cz++) {
+    const arr = grid.get(gkey(cx, cz)); if (!arr) continue;
+    for (const i of arr) {
+      const ex = x - P[i].x, ez = z - P[i].z; if (Math.abs(ex) > reach || Math.abs(ez) > reach || onBridge[i]) continue;
+      const d = Math.sqrt(ex * ex + ez * ez); if (d < reach) h = Math.min(h, P[i].y - 0.6 + Math.max(0, d - 3.5) * 0.25);
+    }
+  }
+  return h;
+}
 function nearRoad(x, z) {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   let best = 1e12, bi = -1;
@@ -892,6 +905,11 @@ function terrainH(x, z) {
   if (bk !== null) h = Math.min(h, bk - 1.4 * smooth(33, 25, n.d));
   // and on a steep hillside the road runs in a cutting, its bank no steeper than one in four, for the same reason
   if (n && !onBridge[n.i]) h = Math.min(h, n.y - 0.6 + Math.max(0, n.d - 3.5) * 0.25);
+  // in a tight bend, and between the legs of a pass's hairpins, a point of the ground lies close to the road more than
+  // once, the nearest point being only one of them: the ground keeps below all of them, or a cell of the 10 m grid spans
+  // from one leg to the next at the height of the higher one, through the asphalt of the lower (where the legs are a few
+  // metres apart and several metres apart in height, the higher one then stands on its bank, its own strip, below)
+  if (n && n.d < 16 && real) h = Math.min(h, belowRoads(x, z, 16));
   // and under a bridge the ground stays below the deck (about 1 m thick), however high the survey says it is: it may never come up through the asphalt
   if (n && onBridge[n.i]) h = Math.min(h, n.y - 1.2 + Math.max(0, n.d - 4.7) * 0.5);
   return h;
@@ -1297,8 +1315,9 @@ if (BK) {
   const stripMat = once('stripMat', () => { const m = terrainMat.clone(); m.onBeforeCompile = terrainMat.onBeforeCompile;
   m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -1; m.side = THREE.DoubleSide; return m; });
   const ST = 6, CH = 360;                          // a row every 9 m; pieces of about 540 m
+  const OWN_K = ST + Math.ceil(6 / (LEN / N));     // a strip point is its row's own while its nearest road point is within a row and 6 m of it
   for (let c0 = 0; c0 < N; c0 += CH) for (const side of [-1, 1]) {
-    const pos = [], uv = [], cl = [], mx = [], sh = [], idx = [];
+    const pos = [], uv = [], cl = [], mx = [], sh = [], idx = [], own = [];
     let rows = 0, cols = 0;
     for (let i = c0; i <= Math.min(LOOPED ? c0 + CH : N - 1, c0 + CH); i += ST) {
       const ii = i % N, offs = [];
@@ -1306,12 +1325,16 @@ if (BK) {
       cols = offs.length;
       for (const o of offs) {
         const off = Math.max(o, inner(ii) - 0.3) + (o - 3) * 0, x = P[ii].x + R[ii].x * side * off, z = P[ii].z + R[ii].z * side * off;
+        // on the inside of a tight bend the strip's far points lie nearer another part of the road than their own: no
+        // strip there (its rows, 9 m apart, would fan out across the bend and over the asphalt); the ground shows instead
+        const nr = nearRoad(x, z); let dk = nr ? Math.abs(nr.i - ii) : 1e9; if (LOOPED) dk = Math.min(dk, N - dk);
+        own.push(dk <= OWN_K ? 1 : 0);
         let h = meshH(x, z);
         if (onBridge[ii] || inTun[ii]) h = meshCoarse(x, z) - 3;      // none here: tucked under the ground
         pos.push(x, h, z); uv.push(x / 4, z / 4);
         const ta = tileAttr(x, z); if (ta) { const { t, k } = ta; cl.push(t.col[k * 3], t.col[k * 3 + 1], t.col[k * 3 + 2]); mx.push(t.mix[k * 2], t.mix[k * 2 + 1]); sh.push(t.shade[k]); } else { cl.push(0.8, 0.95, 0.7); mx.push(0, 0); sh.push(1); }
       }
-      if (rows) { const b = rows * cols; for (let j = 0; j + 1 < cols; j++) { const a0 = b - cols + j, a1 = a0 + 1, b0 = b + j, b1 = b0 + 1; side > 0 ? idx.push(a0, b0, a1, a1, b0, b1) : idx.push(a0, a1, b0, a1, b1, b0); } }
+      if (rows) { const b = rows * cols; for (let j = 0; j + 1 < cols; j++) { const a0 = b - cols + j, a1 = a0 + 1, b0 = b + j, b1 = b0 + 1; if (!(own[a0] && own[a1] && own[b0] && own[b1])) continue; side > 0 ? idx.push(a0, b0, a1, a1, b0, b1) : idx.push(a0, a1, b0, a1, b1, b0); } }
       rows++;
     }
     if (!idx.length) continue;
@@ -1319,7 +1342,7 @@ if (BK) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mx, 2)); g.setAttribute('aShade', new THREE.Float32BufferAttribute(sh, 1));
     g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, stripMat); m.receiveShadow = true; m.castShadow = true; scene.add(m);
+    const m = new THREE.Mesh(g, stripMat); m.receiveShadow = true; m.castShadow = true; m.userData.strip = [c0, side]; scene.add(m);
   }
 }
 yield;
@@ -5240,7 +5263,7 @@ function tick(now) {
   }
 
   if (!window.__rideVideo && !holdPicture) composer.render();          // under a ride video the drawn road is not drawn (the ride itself goes on)
-  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, surfaceH, st, at, mkPose, tiles, P, renderer, composer, sun, ao: aoPass, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
+  if (first && /[?&]debug/.test(location.search)) window.__dbg = { THREE, scene, camera, meshH, meshCoarse, nearRoad: (x, z) => { const n = nearRoad(x, z); return n && { ...n }; }, halfW, surfaceH, st, at, mkPose, tiles, P, renderer, composer, sun, ao: aoPass, addHousesLive: l => addHousesLive(l) };   // for looking into a glitch
   if (first) { first = false; window.__rideUp = true; $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
   requestAnimationFrame(tick);
 }
