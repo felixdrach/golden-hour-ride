@@ -201,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 170 · 21.12. 18:41';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 171 · 21.12. 18:41';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4204,7 +4204,7 @@ async function sendGrade() {
     bike.busy = false; return;
   }
   if (bike.ergSent != null) { bike.ergSent = null; bike.at = 0; }       // back from ERG: the gradient goes out straight away
-  const now = performance.now(), g = Math.max(-20, Math.min(20, grade)) * (grade > 0 ? HILLS : HILLS * 0.5), wait = now - bike.at;
+  const now = performance.now(), g = st.fixGrade != null ? st.fixGrade : Math.max(-20, Math.min(20, grade)) * (grade > 0 ? HILLS : HILLS * 0.5), wait = now - bike.at;   // (st.fixGrade: an all-out test step without cadence, js/training.js)
   const k = st.groupDrag ? st.groupDrag() : 1, kb = Math.round(19.2 * k);       // (the drag as the trainer gets it: in steps of 0.01 kg/m)
   if (!bike.point || bike.busy || wait < 250 || (wait < 1000 && Math.abs(g - bike.sent) <= 0.5 && kb === bike.kSent)) return;
   bike.busy = true; bike.at = now;

@@ -168,12 +168,12 @@ const WORKOUTS = [
   { id: 'sprint', warm: 'sprint', goal: 'Neuromuscular power. Maximal short sprints train top power and recruitment of all muscle fibres; the long rests keep each one fresh. In the sprints the trainer lets go of the power (no ERG): shift up and go as hard as you can; the peak shows afterwards.', group: 'VO2max & short', name: 'Sprints 8×15 s', about: 'All-out bursts, long rests.', steps: [...WU.sprint, ...rep(8, [0.25, 1.8, { free: true, cue: 'All out!' }], [3.75, 0.5]), [5, 0.5]] },
   { id: 'quick20', warm: 'short', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [...WU.short, ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
   { id: 'ramp', goal: 'A test, not a training. Finds your current FTP, so that all workouts and zones are set to the right power. Repeat it every 4 to 6 weeks. The 75 % fits most riders, but it reads high if you have a strong sprint or short punch, and low if you are a steady "diesel". If the workouts then feel too hard or too easy, the 20-minute test is closer.', group: 'Test', name: 'Ramp test (FTP)', about: 'One-minute steps getting harder until you cannot hold them. Your FTP: 75 % of your best minute.', test: 'ramp', steps: [[5, 0.45], ...ramp] },
-  { id: 'ftp20', warm: 'hard', goal: 'A test, not a training: 20 minutes as hard as you can hold them evenly. Your FTP is 95 % of the average. Harder to pace than the ramp, but closer for most riders, especially steady ones. The trainer lets go of the power (no ERG): you set the pace with your gears. Start at about your FTP, and only push on in the last five minutes.', group: 'Test', name: '20-minute test (FTP)', about: 'Twenty minutes all you can hold. Your FTP: 95 % of the average.', test: 'ftp20', steps: [...WU.hard, [5, 0.55], [20, 1.0, { free: true, cue: 'Even pace: start near FTP, push on in the last 5 minutes' }], [10, 0.5]] },
+  { id: 'ftp20', warm: 'hard', goal: 'A test, not a training: 20 minutes as hard as you can hold them evenly. Your FTP is 95 % of the average. Harder to pace than the ramp, but closer for most riders, especially steady ones. No shifting needed: in the test the trainer’s power follows your cadence like a fixed gear (your FTP at 90 rpm, more when you spin faster), so you set the pace with your legs. Start at about your FTP, and only push on in the last five minutes.', group: 'Test', name: '20-minute test (FTP)', about: 'Twenty minutes all you can hold. Your FTP: 95 % of the average.', test: 'ftp20', steps: [...WU.hard, [5, 0.55], [20, 1.0, { free: true, cue: 'Even pace: start near FTP, push on in the last 5 minutes' }], [10, 0.5]] },
   // RPO 1-12 (Gotti, Filipas et al., University of Milan, Int J Sports Med 2026): 1 minute all out, 20 minutes easy (about
   // 100 W), 12 minutes all out; threshold = average of the 12 minutes − 5 % of the average of the 1 minute
   { id: 'rpo112', warm: 'hard', group: 'Test', name: '1-12 test (FTP)', test: 'rpo112',
     about: 'One minute all out, 20 minutes easy, twelve minutes all out. Your FTP: the 12 minutes less 5 % of the minute.',
-    goal: 'A test, not a training: the "Record Power Output 1-12" test from the University of Milan (2026). The one minute measures your punch, the twelve minutes your engine; taking 5 % of the minute off the twelve corrects for riders with a strong sprint, which makes a short test read too high. Shorter to suffer than the 20-minute test. Both efforts are all out and the trainer lets go of the power (no ERG): you set the pace with your gears. Go hard from the start in the minute; pace the twelve minutes evenly, start a little above FTP and push on in the last two. Honestly: the study was small (23 trained cyclists) and fits the group well, the single rider less exactly, so compare it with your other tests.',
+    goal: 'A test, not a training: the "Record Power Output 1-12" test from the University of Milan (2026). The one minute measures your punch, the twelve minutes your engine; taking 5 % of the minute off the twelve corrects for riders with a strong sprint, which makes a short test read too high. Shorter to suffer than the 20-minute test. Both efforts are all out, and no shifting is needed: the trainer’s power follows your cadence like a fixed gear (spin faster for more), so you set the pace with your legs. Go hard from the start in the minute; pace the twelve minutes evenly, start a little above FTP and push on in the last two. Honestly: the study was small (23 trained cyclists) and fits the group well, the single rider less exactly, so compare it with your other tests.',
     steps: [...WU.hard, [1, 1.5, { free: true, cue: 'One minute all out: go from the start, hang on' }], [20, 0.4, { cue: 'Easy, about 100 W: let the legs come back' }],
       [12, 1.05, { free: true, cue: 'Twelve minutes all out: even pace, push on in the last two' }], [10, 0.5]] },
 ];
@@ -569,7 +569,7 @@ export async function init(ctx) {
       #wobias button { width: 42px; height: 40px; border-radius: 20px; font: inherit; font-size: 20px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
-  const stop = () => { wo.plan = null; st.erg = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
+  const stop = () => { wo.plan = null; st.erg = null; st.fixGrade = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
   const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.marks = {}; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
@@ -585,6 +585,22 @@ export async function init(ctx) {
   // a step's target in watts: FTP, the − / + share and, in a workout with a heart rate ceiling, how much it held the blocks back
   const targetOf = ([, f]) => Math.round(FTP * f * (wo.bias || 1) * (wo.plan && wo.plan.hrCap && f >= 0.85 ? wo.cut || 1 : 1) / 5) * 5;
   const hrMax = () => +localStorage.getItem('golden-hour-ride-hrmax') || 185;
+  // An all-out step of a minute or more (the tests) without gears: the trainer stays in ERG, and its target follows your
+  // cadence like a fixed gear on a road: the step's aim at 90 rpm, rising with the square of the cadence (105 rpm: +36 %,
+  // 75 rpm: −31 %), so spinning faster is going harder, and you need no shifting. − / + in the ride bar act as a lighter or
+  // heavier gear. Without a cadence from the trainer or a sensor: the trainer gets a steady 2 % instead of the road's
+  // gradient, so that the course's hills don't set the pace. Short sprints stay on the road's gradient.
+  const CAD_REF = 90;
+  const longFree = s => !!(s && s[2] && s[2].free && s[0] >= 60);
+  // (a cadence counts for 10 s: one late reading must not flip the trainer between ERG and gradient)
+  const cadFresh = () => sens.cadAt > 0 && performance.now() - sens.cadAt < 10000;
+  // (the recorder sets the cadence to 0 after 3 s without a reading: then the last real one holds until the 10 s are up)
+  const freeW = s => {
+    if (!cadFresh()) return null;
+    if (sens.cad > 0) wo.cadLast = sens.cad;
+    const c = Math.max(50, Math.min(130, wo.cadLast || CAD_REF));
+    return Math.round(targetOf(s) * (c / CAD_REF) ** 2 / 5) * 5;
+  };
   function draw() {
     if (!wo.plan) return;
     const total = wo.steps.reduce((a, s) => a + s[0], 0);
@@ -604,6 +620,7 @@ export async function init(ctx) {
     wo.fNow = free ? (dur >= 60 ? `AVG ${Math.round(fAvg)} W` : `PEAK ${Math.round(fPeak)} W`) : '';
     wo.cues = [opt && opt.cue,
       after && (wo.steps[after.k][0] < 60 ? `That one: peak ${Math.round(after.peak)} W` : `That one: average ${Math.round(after.avg)} W`),
+      free && dur >= 60 && (cadFresh() ? `No shifting: spin faster for more power · at ${CAD_REF} rpm ${target} W` : 'No cadence from the trainer: a steady 2 % instead of the road'),
       cap && `Heart rate ceiling ${cap} bpm${wo.cut < 1 ? ` · blocks ${Math.round((1 - wo.cut) * 100)} % easier` : ''}`].filter(Boolean);
     let x = 0; const bars = wo.steps.map(([d, ff], i) => {
       const w = d / total * 300, h = Math.min(1.3, ff) / 1.3 * 32, c = ff >= 1.05 ? '#ff8a6a' : ff >= 0.88 ? '#ffc46a' : ff >= 0.7 ? '#9fd88a' : '#8ab8e8';
@@ -619,8 +636,9 @@ export async function init(ctx) {
     // the trainer takes a second or two to change its resistance: around short steps the next target goes out a little early,
     // so a 15-second rest is a rest (and the trainer lets go before a sprint, never brakes into one)
     const lead = next && !free && (dur <= 60 || next[0] <= 60) && left <= ERG_LEAD;
-    const ergNow = lead ? (next[2] && next[2].free ? null : targetOf(next)) : free ? null : target;
+    const ergNow = lead ? (next[2] && next[2].free ? (longFree(next) ? freeW(next) : null) : targetOf(next)) : free ? (longFree(wo.steps[k]) ? freeW(wo.steps[k]) : null) : target;
     st.erg = ergNow;
+    st.fixGrade = ergNow == null && (lead ? longFree(next) : longFree(wo.steps[k])) ? 2 : null;
     if (!st.trainer) st.target = target;                     // on the slider: ride the plan without touching it
     if (wo.t >= total) { if (wo.plan.test) testDone(); else stop(); return; }
     // the ramp test ends when the step can no longer be held for eight seconds
