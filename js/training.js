@@ -796,14 +796,15 @@ export async function init(ctx) {
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     const g = cx2; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const narrow = W < 500, mx = Math.round(W * (narrow ? 0.5 : 0.62));
-    const pTop = 22, pBot = H * 0.42, hTop = H * 0.4, hBot = H * 0.72;
+    // one scale for all three lines: 140 W, a pulse of 140 and 140 rpm sit at the same height (watts, beats and turns
+    // per minute share the numbers); riding the course from 0 to 400 W (or 1.6 × FTP), in a workout the blocks' scale
+    const pTop = 22, pBot = H - 24;
     const pMax = Math.max(400, FTP * 1.6), py = p => pBot - Math.max(0, Math.min(1, p / pMax)) * (pBot - pTop);
+    let vy = py;                                // the shared scale (the workout sets its own below)
     // cadence, light blue like its number
-    // cadence on the heart rate's scale (both per minute): the same number sits at the same height, so 90 rpm runs
-    // under a pulse of 140; below the heart rate band the scale simply carries on down (to the chart's foot)
-    const cyy = c => Math.max(2, Math.min(H - 3, hBot - (c / HRMAX - 0.5) / 0.5 * (hBot - hTop)));
+    const cyy = c => vy(c);
     const cadLine = (xs, cs) => { if (cs.some(c => c)) { g.globalAlpha = 0.85; line(xs, cs.map(c => c ? cyy(c) : null), '#9fd3ff', 1.3); g.globalAlpha = 1; } };
-    const hy = h => hBot - Math.max(0, Math.min(1, (h / HRMAX - 0.5) / 0.5)) * (hBot - hTop);
+    const hy = h => vy(h);
     // at the white "now" line: a dot where each line is, and beside it a small tag with its number; tags that would
     // touch slide apart (a thin stroke leads from the dot to its tag), so they never cover each other
     const tags = (x, items) => {
@@ -844,6 +845,7 @@ export async function init(ctx) {
       // the workout in time: target blocks, then your power and heart rate over them
       const total = wo.steps.reduce((a, s) => a + s[0], 0), X = t => t / total * W, now = Math.min(total, wo.t), nx = X(now);
       const by = f => H - 6 - Math.min(1.6, f) / 1.6 * (H - 34);
+      vy = v => by(v / FTP);
       let t = 0;
       for (const [d, f] of wo.steps) { g.globalAlpha = t < now ? 0.62 : 0.3; const fb = f * (wo.bias || 1); g.fillStyle = PZ.c[zoneOf(fb, PZ)]; g.beginPath(); g.roundRect(X(t) + 1, by(fb), Math.max(1, X(d) - 2), H - 6 - by(fb), 3); g.fill(); t += d; }
       g.globalAlpha = 1;
