@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { utmToLl } from './geo.js';
 import { choiceMenu } from './hovermenu.js';
 import * as BTS from './btshare.js';
+import { climbed, climbStep, climbCount, smoothHeights, jumpAt } from './climb.js';
 const BLE = BTS.bluetooth;
 
 /* ---------- storage: one record per ride, in its own IndexedDB ---------- */
@@ -61,7 +62,7 @@ export function buildFit(r) {
   const avg = a => { let k = 0, m = 0; for (const v of a) if (v != null) { k += v; m++; } return m ? k / m : null; };
   const max = a => a.reduce((m, v) => v != null && v > m ? v : m, 0);
   const hr = has(s.hr) ? s.hr : null, cad = has(s.cad) ? s.cad : null, geo = s.lat && s.lat.some(v => v != null);
-  let asc = 0; for (let i = 1; i < n; i++) { const d = s.alt[i] - s.alt[i - 1]; if (d > 0) asc += d; }
+  const asc = climbed(s), alt = smoothHeights(s);       // (skips are no climb: js/climb.js)
   const dist = s.d[n - 1] - s.d[0], secs = n;            // one sample per riding second: the timer time
 
   msg(0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 0], [3, 'u32z', (t0 / 1000) >>> 0], [4, 'u32', ts(t0)]]);     // file id: an activity
@@ -70,7 +71,7 @@ export function buildFit(r) {
   for (let i = 0; i < n; i++) {
     const f = [[253, 'u32', ts(s.t[i])]];
     if (geo) f.push([0, 's32', s.lat[i] == null ? null : semi(s.lat[i])], [1, 's32', s.lon[i] == null ? null : semi(s.lon[i])]);
-    f.push([2, 'u16', (s.alt[i] + 500) * 5], [5, 'u32', (s.d[i] - s.d[0]) * 100], [6, 'u16', s.v[i] * 1000], [7, 'u16', s.p[i]]);
+    f.push([2, 'u16', alt[i] == null ? null : (alt[i] + 500) * 5], [5, 'u32', (s.d[i] - s.d[0]) * 100], [6, 'u16', s.v[i] * 1000], [7, 'u16', s.p[i]]);
     if (hr) f.push([3, 'u8', hr[i]]);
     if (cad) f.push([4, 'u8', cad[i]]);
     msg(20, f);
@@ -224,6 +225,14 @@ export async function uploadOne(id) {
   const tk = await stravaAccess(); if (!tk) return false;
   const act = await sendRide(rec, tk); if (act == null) return false;
   rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); return true;
+}
+// once more, say after deleting it on Strava to correct it: 'ok', 'still' (Strava still has the old one), 'signin', 'failed'
+export async function uploadAgain(id) {
+  const rec = await getRide(id).catch(() => null); if (!rec || rec.samples.t.length < 2) return 'failed';
+  const tk = await stravaAccess(); if (!tk) return 'signin';
+  const act = await sendRide(rec, tk); if (act == null) return 'failed';
+  if (rec.strava && rec.strava.activity && act === rec.strava.activity) return 'still';      // (Strava: a duplicate of the one there)
+  rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); return 'ok';
 }
 export async function uploadPending(onEach = () => {}) {
   if (localStorage.getItem('golden-hour-ride-strava-auto') === '0') return 0;
@@ -489,7 +498,7 @@ export async function init(ctx) {
     done.finished = true; dirty = true; await save();
     ride = { id: new Date().toISOString(), course, name: COURSE_INFO.name, s0: st.s, skipped: false, samples: blank() };
     if (st.logRide) { st.logRide.t = ride.id; st.logRide.s = 0; }
-    upI = 0; upRef = null; upSum = 0; st.dist = 0; lastDist = 0;
+    upI = 0; upC = climbCount(); upSum = 0; st.dist = 0; lastDist = 0;
     const toStrava = sv.tok && pedalled(done);
     finCard.innerHTML = `<h3>Ride finished</h3><p>${km.toFixed(1)} km · ${mins} min${toStrava ? ' · going to Strava…' : !sv.tok ? ' · not signed in to Strava' : ' · a demo ride: not sent to Strava'}</p>
       ${toHome ? '' : '<button class="go" id="fin-on">Ride on</button><button id="fin-home">Start screen</button>'}`;
@@ -768,19 +777,19 @@ export async function init(ctx) {
   const pill = (col, val, unit, z, zb, extra = '', top = '') => `<div class="pl">${top}<div class="pv"><b style="color:${col}">${val}</b><small>${unit}</small>${extra}<em style="background:${z.c}22;color:${z.c}">Z${z.k + 1}</em></div>${zb}</div>`;
   const pose2 = mkPose(), clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const smoothArr = (a, r) => a.map((_, i) => { let t = 0, n = 0; for (let j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) if (a[j] != null) { t += a[j]; n++; } return n ? t / n : null; });
-  let upI = 0, upRef = null, upSum = 0;
+  let upI = 0, upC = climbCount(), upSum = 0;
   function drawBar() {
     const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
     $('rb-v').textContent = (st.v * 3.6).toFixed(1);
     $('rb-d').innerHTML = (st.dist / 1000).toFixed(1) + (ctx.real ? ` <i>/ ${(ctx.LEN / 1000).toFixed(1)}</i>` : '');
-    // metres climbed so far: the rises of the ride's own heights, read on 2 m steps so small ups and downs don't add up
-    for (; upI < n; upI++) { const a = S.alt[upI]; if (a == null) continue; if (upRef == null) upRef = a; else if (a > upRef + 2) { upSum += a - upRef; upRef = a; } else if (a < upRef - 2) upRef = a; }
+    // metres climbed so far (a skip is no climb: js/climb.js)
+    for (; upI < n; upI++) climbStep(S, upI, upC); upSum = upC.up;
     $('rb-up').textContent = Math.round(upSum);
     $('rb-avg').textContent = n > 5 ? ((S.d[n - 1] - S.d[0]) / n * 3.6).toFixed(1) : '–';     // average over the time ridden
     // VAM: metres up per hour, over the last 10 seconds (going down counts as 0)
-    { let i0 = n - 11; while (i0 >= 0 && S.alt[i0] == null) i0--;
+    { let i0 = n - 1; while (i0 > 0 && i0 > n - 11 && !jumpAt(S, i0)) i0--; while (i0 >= 0 && S.alt[i0] == null) i0--;   // (not over a skip)
       const a1 = n ? S.alt[n - 1] : null, a0 = i0 >= 0 ? S.alt[i0] : null;
-      $('rb-vam').textContent = a1 != null && a0 != null ? Math.round(Math.max(0, (a1 - a0) * 3600 / (n - 1 - i0)) / 10) * 10 : '–'; }
+      $('rb-vam').textContent = a1 != null && a0 != null && n - 1 - i0 >= 3 ? Math.round(Math.max(0, (a1 - a0) * 3600 / (n - 1 - i0)) / 10) * 10 : '–'; }
     const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
     // the time ridden stands at the white "now" line, at the foot of the chart (with the ghost's gap); the gradient at its top
     const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });

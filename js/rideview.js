@@ -3,6 +3,8 @@
 // The samples are one per riding second: { t, d, s, v, p, hr, cad, alt, lat, lon, tr, wt, lr } (js/training.js).
 // lr (left share of the power in %, 10 s mean) is there only when the trainer sent a pedal power balance.
 
+import { climbed, jumpAt } from './climb.js';
+
 const W = 1000;
 const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 
@@ -28,7 +30,7 @@ const roll = (a, w) => { const out = new Array(a.length); let s = 0, k = 0; for 
 
 export function stats(r) {
   const S = r.samples, n = S.t.length, k = r.step || 1;     // k: seconds per sample (2 for a very long ride from the cloud)
-  let up = 0, ref = null; for (const a of S.alt) if (a != null) { if (ref == null) ref = a; else if (a > ref + 2) { up += a - ref; ref = a; } else if (a < ref - 2) ref = a; }
+  const up = climbed(S, k);       // (skips are no climb)
   const p30 = roll(S.p, Math.round(30 / k)), np = Math.pow(p30.reduce((a, v) => a + v ** 4, 0) / n, 0.25);
   const hrs = S.hr.filter(v => v != null), cads = (S.cad || []).filter(v => v > 0);
   const km = (S.d[n - 1] - S.d[0]) / 1000;
@@ -167,7 +169,8 @@ export function drawRide(el, r, opt) {
   const show = clientX => {
     const rc = box.querySelector('svg').getBoundingClientRect(), f = Math.max(0, Math.min(1, (clientX - rc.left) / rc.width)), i = Math.round(f * (n - 1));
     cur.hidden = false; cur.style.left = (rc.left - box.getBoundingClientRect().left + f * rc.width) + 'px';
-    const j = Math.max(0, i - Math.round(10 / k)), grade = S.d[i] - S.d[j] > 5 ? (S.alt[i] - S.alt[j]) / (S.d[i] - S.d[j]) * 100 : 0;
+    let j = i; while (j > 0 && i - j < Math.round(10 / k) && !jumpAt(S, j, k)) j--;      // (the gradient not over a skip)
+    const grade = S.d[i] - S.d[j] > 5 ? (S.alt[i] - S.alt[j]) / (S.d[i] - S.d[j]) * 100 : 0;
     const row = (k, v, col) => `<div class="row"><span>${k}</span><b${col ? ` style="color:${col}"` : ''}>${v}</b></div>`;
     now.className = 'rv-rows';
     now.innerHTML = row('time', fmt(i * k)) + row('distance', ((S.d[i] - S.d[0]) / 1000).toFixed(2) + ' km') + row('height', Math.round(S.alt[i]) + ' m · ' + grade.toFixed(1) + ' %')

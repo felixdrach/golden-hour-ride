@@ -3,6 +3,7 @@
 // rides and routes from your other devices show up on the start screen (a route from elsewhere is built here on first use).
 import * as store from './store.js';
 import { allRides, stravaAccess } from './training.js';
+import { climbed } from './climb.js';
 
 const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
@@ -61,9 +62,8 @@ function pushSettings(beacon) {
 // a ride in a few numbers: what the start screen lists (the full ride stays in the browser it was ridden in)
 export function rideSum(r) {
   const S = r.samples, n = S && S.t ? S.t.length : 0; if (!n) return null;
-  let up = 0, ref = null, pw = 0, hr = 0, hn = 0;
+  const up = climbed(S, r.step || 1); let pw = 0, hr = 0, hn = 0;
   for (let i = 0; i < n; i++) {
-    const a = S.alt[i]; if (a != null) { if (ref == null) ref = a; else if (a > ref + 2) { up += a - ref; ref = a; } else if (a < ref - 2) ref = a; }
     pw += S.p[i] || 0; if (S.hr[i] != null) { hr += S.hr[i]; hn++; }
   }
   return { id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
@@ -76,11 +76,12 @@ export async function pushRides() {
   const all = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).sort((a, b) => a.id < b.id ? 1 : -1);
   let n = 0;
   for (const r of all) {
-    const sig = r.samples.t.length + (r.strava ? 's' : '');
+    const old = r.samples.t.length + (r.strava ? 's' : ''), sig = old + 'c';      // (c: climbing without skips, js/climb.js)
     if (sent[r.id] === sig) continue;
     if (n++ >= 20) break;
     const sum = rideSum(r), ok = await post('/api/ride', sum).then(x => x.ok).catch(() => false);
     if (!ok) break;
+    if (sent[r.id] === old) { sent[r.id] = sig; const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; continue; }   // (its seconds are up already: only the new numbers)
     // every second of it as well, so the ride can be looked at on another device (js/rideview.js)
     let samples = r.samples, step = 1;          // a very long ride goes up as every 2nd second (the server takes 1.5 MB at most)
     while (JSON.stringify(samples).length > 1.3e6) samples = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, Array.isArray(v) ? v.filter((_, i) => i % 2 === 0) : v])), step *= 2;

@@ -4,7 +4,7 @@
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
 import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide } from './cloud.js';
-import { WORKOUTS, expand, allRides, uploadPending, uploadOne, deleteRide, WARM_TEXT } from './training.js';
+import { WORKOUTS, expand, allRides, uploadPending, uploadOne, uploadAgain, deleteRide, WARM_TEXT } from './training.js';
 import { utmToLl } from './geo.js';
 import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
@@ -893,6 +893,18 @@ export async function run() {
     if (view !== 'ride' || arg !== id || !$('rv')) return;
     if (!r || !r.samples || r.samples.t.length < 2) { $('rv').innerHTML = '<div class="glass sec note">The seconds of this ride are on the device it was ridden on, and not in the cloud yet: open it there once and they come over.</div>'; return; }
     $('rv-h').innerHTML = name(r); $('rv-sub').textContent = new Date(r.samples.t[0]).toLocaleString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) + (r.strava ? ' · ✓ on Strava' : '');
+    // on Strava with wrong numbers (deleted there to correct it): sent again from this browser, which has its seconds
+    if (r.strava && (await allRides().catch(() => [])).some(x => x.id === id)) {
+      const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Send to Strava again';
+      b.title = 'Delete the ride on Strava first, then send it again: it goes up with the numbers of this version'; b.style.marginLeft = '10px';
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'sending…';
+        const k = await uploadAgain(id);
+        b.textContent = k === 'ok' ? '✓ sent again' : k === 'still' ? 'Strava still has it: delete it there first' : k === 'signin' ? 'sign in with Strava first' : 'failed: try again';
+        b.disabled = k === 'ok';
+      };
+      if ($('rv-sub')) $('rv-sub').append(b);
+    }
     const wo = r.workout && WORKOUTS.find(w => w.id === r.workout.id);
     RV.drawRide($('rv'), r, { tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
   }
