@@ -360,16 +360,18 @@ export async function run() {
     let lr = null; try { lr = JSON.parse(ls(K('lastride')) || 'null'); } catch {}
     if (lr && Date.now() - lr.at > 12 * 3600e3) lr = null;
     if (lr) for (const k of ['secs', 'km', 'up', 'pw']) lr[k] = Number.isFinite(+lr[k]) ? +lr[k] : 0;   // (a ride saved with gaps must not stop the page)
+    if (lr && lr.secs < 60 && lr.km < 0.1) lr = null;                 // (nothing ridden: no row for it)
     // where you set off: carry on with the ride before, on from where you stopped, or from the start (in a group: the group's)
     const froms = [cont ? ['cont', `Carry on (${(cont.dist / 1000).toFixed(1)} km, ${Math.round((cont.secs || 0) / 60)} min)`] : null, at ? ['last', `On from km ${(at / 1000).toFixed(1)}`] : null, ['start', 'From the start']].filter(Boolean);
     const from = froms.find(f => f[0] === sel.from) || froms[froms.length - 1];
     body().innerHTML = `<div><h1>Your next ride</h1></div>
       <div class="glass hero">
-        <div class="hmap"><div class="pic" id="s-map"></div><div class="shade"></div><div class="ms">${styleSeg('s-ms')}</div>
-          <div class="over"><b>${esc(c.name)}</b><span>${routeLine(c)} · <button class="link" data-tab="routes">change route</button></span></div></div>
+        <div class="hmap"><div class="pic" id="s-map"></div><div class="ms">${styleSeg('s-ms')}</div></div>
         <div class="hside">
-          <div class="pick"><div><div class="l">START</div><div class="v">${GRP && GRP.room ? 'Where the group starts' : esc(from[1])}</div></div>
-            ${!GRP && froms.length > 1 ? `<div class="seg" id="s-from">${froms.filter(f => f !== from).map(([k, l]) => `<button data-f="${k}">${esc(l)}</button>`).join('')}</div>` : ''}</div>
+          <div class="pick"><div style="min-width:0"><div class="l">ROUTE</div><div class="v">${esc(c.name)}</div>
+            <div class="sub2">${routeLine(c)} · ${GRP && GRP.room ? 'where the group starts' : esc(from[1].replace(/^On from/, 'on from').replace(/^From the start/, 'from the start').replace(/^Carry on/, 'carry on'))}</div>
+            ${!GRP && froms.length > 1 ? `<div class="seg" id="s-from" style="margin-top:8px">${froms.filter(f => f !== from).map(([k, l]) => `<button data-f="${k}">${esc(l)}</button>`).join('')}</div>` : ''}</div>
+            <button class="link" data-tab="routes">Change</button></div>
           <div class="pick"><div style="min-width:0"><div class="l">WORKOUT ${tip('No workout: a free ride, the road sets the resistance (or set a power to hold while riding). With a workout the trainer holds the power of each step for you (ERG).')}</div>
             <div class="v">${w ? `${esc(w.name)} <span class="note">· ${Math.round(woStats(w).T / 60)} min${w.test ? '' : ` at FTP ${FTP()} W`}</span>` : 'Free ride'}</div></div>
             <span class="dev">${w ? '<button class="link" id="s-nowo" title="Ride without a workout">✕</button>' : ''}<button class="link" data-tab="train">${w ? 'Change' : 'Add'}</button></span></div>
