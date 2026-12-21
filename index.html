@@ -158,7 +158,6 @@
   <select id="course" title="Choose a course: the invented valley or a real road built from survey data" aria-label="Course"></select>
   <button id="plan" title="Plan your own route (road-bike routing), or open a GPX file from Komoot, Strava or Garmin">Routes</button>
   <button id="season" title="Season: spring blossom, summer, autumn colours, or winter snow. Point at it to choose; a click goes to the next">Season: Summer</button>
-  <button id="houses" hidden title="Houses: all, only those further off (simple shapes look best from a distance), or none. Point at it to choose; a click goes to the next">Houses: all</button>
   <button id="wx" title="Weather. Point at it to choose; a click goes to the next">Weather: Golden</button>
   <button id="wxlive" title="Use the real weather where this course lies (Open-Meteo): sun, cloud, mist, rain or snow. Checked every 15 minutes">Live weather: off</button>
   <button id="sunclock" title="Sun by the clock: the sun stands where it really is now and moves on with the time. Off: the weather's own sun">Sun: weather</button>
@@ -201,7 +200,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 167 · 21.12. 18:18';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 168 · 21.12. 18:20';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -2848,7 +2847,6 @@ if (!EAGER) {
 }           // builds the squares of land the rider can see (set below for real courses)
 // The houses, hedges, walls, lamps, signs and posts: built by buildHouses into a group of their own, built again into a
 // new group when better data come in while riding
-let houseApply = null, houseUi = false;
 function* buildHouses(scene) {           // (scene: the group it all goes into)
 if (real && real.osm) {                 // (also with no houses yet: walls, rails, posts and signs along the road)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
@@ -3044,8 +3042,8 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   const oldCore = (x, z) => { let d = 1e9; for (const [cx, cz] of CHURCH) d = Math.min(d, Math.hypot(cx - x, cz - z)); return smooth(380, 120, d); };
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   const SHOW_TOWN = !COURSE_INFO.vintage;     // 19th-century Leckhampton: a village among fields, so the modern town is left out
-  // Simple house shapes hold up best at a distance; the rider chooses whether the ones by the road are drawn too
-  // (Houses button). Either way no corner may reach onto the road or a side road.
+  // Simple house shapes hold up best at a distance; the ones by the road are drawn too (always).
+  // No corner may reach onto the road or a side road.
   const KEEP_OUT = 150, HOUSES_KEY = 'golden-hour-ride-houses';
   const farFromRoad = (x, z) => { for (let k = 0; k < N; k += 8) { const ex = P[k].x - x, ez = P[k].z - z; if (ex * ex + ez * ez < KEEP_OUT * KEEP_OUT) return false; } return true; };
   const clearOfRoads = (x, z, w, d, c, sn) => {
@@ -3467,23 +3465,9 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
     return g;
   };
 
-  // houses: all, distant only, or none (the Houses button); the German courses go through towns: all by default
-  const btn = $('houses'), MODES = [['all', 'All'], ['distant', 'Distant only'], ['off', 'Off']];
-  // houses are always shown (the setting was taken off the start screen): an old 'off' kept in the browser no longer hides them
-  let mode = COURSE_INFO.drive !== 'left' ? 'all' : 'distant';
-  try { if (localStorage.getItem(HOUSES_KEY) === 'off') localStorage.removeItem(HOUSES_KEY); } catch {}
-  const showMode = () => { for (const c of cells.values()) { if (c.far3) c.far3.visible = mode !== 'off'; if (c.close3) c.close3.visible = mode === 'all'; } };
-  const apply = m => {
-    mode = MODES.some(([k]) => k === m) ? m : 'all'; showMode();
-    btn.textContent = 'Houses: ' + MODES.find(([k]) => k === mode)[1].toLowerCase();
-    try { localStorage.setItem(HOUSES_KEY, mode); } catch {}
-  };
-  houseApply = apply;
-  if ((far.length || close.length) && !houseUi) {
-    houseUi = true; btn.hidden = false; apply(mode);
-    choiceMenu(btn, () => { let cur = mode; try { cur = localStorage.getItem(HOUSES_KEY) || mode; } catch {} return MODES.map(([id, label]) => ({ id, label, on: id === cur })); }, m => houseApply(m));
-    btn.onclick = () => { let m = mode; try { m = localStorage.getItem(HOUSES_KEY) || mode; } catch {} houseApply(MODES[(MODES.findIndex(([k]) => k === m) + 1) % MODES.length][0]); };
-  } else if (houseUi) { try { const m = localStorage.getItem(HOUSES_KEY); if (m) mode = m; } catch {} apply(mode); }
+  // houses: always all of them (the Houses button and menu entry are gone); an old choice kept in the browser is dropped
+  const mode = 'all';
+  try { localStorage.removeItem(HOUSES_KEY); } catch {}
 
   const take = grp => { if (!grp) return null; scene.remove(grp); grp.traverse(o => { if (o.isInstancedMesh) { o.dispose(); if (o.geometry.attributes.aFac) o.geometry.dispose(); } }); return null; };
   const cull = grp => { grp.traverse(o => { if (o.isInstancedMesh) { o.frustumCulled = true; o.computeBoundingSphere(); } }); return grp; };
@@ -4772,11 +4756,11 @@ function setSunTo(now) {
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
     ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
-    ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''], ['houses', ''],
+    ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''],
       ['detail', 'Lower it if the picture stutters'], ['videobtn', 'A YouTube video of this road instead of the drawn one, kept in step with you']]],
     ['Sound', [['sound', 'Tap: all sound on or off · ▾ the volumes'], ['radio', 'Tap: on or off · ▾ the stations'], ['newsbtn', ''],
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
-  const CHOOSE = new Set(['wx', 'season', 'houses', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
+  const CHOOSE = new Set(['wx', 'season', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
   const PANEL = new Set(['grpbtn', 'plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
