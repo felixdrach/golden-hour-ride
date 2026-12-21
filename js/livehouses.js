@@ -121,7 +121,7 @@ export function start({ real, st, at, mkPose, LEN, addHouses, onCount = () => {}
   const squaresAhead = () => {
     const out = [], s0 = st.s;
     for (let d = -BEHIND; d <= AHEAD; d += SQ / 2) {
-      let s = s0 + d; if (real.loop !== false) s = ((s % LEN) + LEN) % LEN; else if (s < 0 || s > LEN) continue;
+      let s = s0 + (st.dir < 0 ? -d : d); if (real.loop !== false) s = ((s % LEN) + LEN) % LEN; else if (s < 0 || s > LEN) continue;
       at(s, pose);
       const [i, j] = squareOf(pose.p.x + o0, o1 - pose.p.z), k = i + ',' + j;
       if ((have.get(k) || 0) >= 5) done.add(k);

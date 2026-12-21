@@ -173,7 +173,8 @@ export function init(ctx) {
     for (const [k, g] of Object.entries(styles[kinds[n % kinds.length]])) { const m = new THREE.Mesh(g, k === 'body' ? paint : mats[k]); m.castShadow = true; m.receiveShadow = k === 'body'; c.car.add(m); }
   };
   const makeCar = s => {
-    const n = serial++, dir = n % 5 === 1 || n % 5 === 3 ? 1 : -1;      // +1: your way, -1: towards you
+    // dir +1: along the road (the way you ride it, unless you turned round), -1: the other way; 2 in 5 go your way
+    const n = serial++, dir = (n % 5 === 1 || n % 5 === 3 ? 1 : -1) * (ctx.st.dir || 1);
     const c = { car: new THREE.Group(), n, dir, s, v: 12, want: 17 + rnd() * 6, lat: dir * LANE, latV: 0, passing: false };
     dress(c, n); group.add(c.car);
     return c;
@@ -216,7 +217,8 @@ export function init(ctx) {
   };
   const limit = { 1: ahead(bend, 1), '-1': ahead(bend, -1) };
   const idx = s => Math.floor(((s % LEN) + LEN) % LEN / DS) % N;
-  const fwd = (a, b) => (((b - a) % LEN) + LEN) % LEN;                    // how far b is ahead of a, along the ride
+  const fwd = (a, b) => (((b - a) % LEN) + LEN) % LEN;                    // how far b is ahead of a, along the road
+  const ahd = (d, a, b) => d > 0 ? fwd(a, b) : fwd(b, a);                 // how far b is ahead of a for one going the way d
 
   setCount(target());
   ctx.st.cars = cars;                                    // for checking
@@ -266,37 +268,38 @@ export function init(ctx) {
   let lastS = null;
   const frame = dt => {
     if (!on) return;
-    const ac = ctx.audio(), vol = level('traffic'), me = ctx.st;
-    if (lastS !== null && Math.abs(fwd(lastS, me.s) - me.v * dt) > 20 && Math.abs(fwd(me.s, lastS) + me.v * dt) > 20) {
+    const ac = ctx.audio(), vol = level('traffic'), me = ctx.st, D = me.dir || 1;      // D: the way the rider goes along the road (-1: turned round)
+    if (lastS !== null && Math.min(fwd(lastS, me.s), fwd(me.s, lastS)) > me.v * dt + 20) {
       // the rider jumped (skip, back): a car that lands close behind, going the same way, is moved out of the way
-      for (const c of cars) if (c.dir > 0 && fwd(c.s, me.s) < 150) { c.s = ((me.s - 180 - rnd() * 120) % LEN + LEN) % LEN; c.v = Math.min(c.v, me.v + 6); c.passing = false; c.lat = LANE; c.latV = 0; }
+      for (const c of cars) if (c.dir === D && ahd(D, c.s, me.s) < 150) { c.s = ((me.s - D * (180 + rnd() * 120)) % LEN + LEN) % LEN; c.v = Math.min(c.v, me.v + 6); c.passing = false; c.lat = D * LANE; c.latV = 0; }
     }
     lastS = me.s;
     for (const c of cars) {
       let want = Math.min(c.want, limit[c.dir][idx(c.s)]);
       // keep a distance to the car in front going the same way
       for (const o of cars) if (o !== c && o.dir === c.dir) {
-        const gap = c.dir > 0 ? fwd(c.s, o.s) : fwd(o.s, c.s);
+        const gap = ahd(c.dir, c.s, o.s);
         if (gap < 40) want = Math.min(want, o.v + (gap - 25) * 0.3);
       }
-      if (c.dir < 0) {                                     // oncoming: slow right down for a car overtaking in your lane
-        for (const o of cars) if (o.passing && o.dir > 0) { const d = fwd(o.s, c.s); if (d < 150) want = Math.min(want, 3 + d * 0.05); }
+      if (c.dir !== D) {                                   // oncoming: slow right down for a car overtaking in your lane
+        c.passing = false;                                 // (one that was overtaking you when you turned round goes back to its side)
+        for (const o of cars) if (o.passing && o.dir === -c.dir) { const d = ahd(o.dir, o.s, c.s); if (d < 150) want = Math.min(want, 3 + d * 0.05); }
       }
       let close = false;
-      if (c.dir > 0) {                                     // coming up behind the rider
-        const gap = fwd(c.s, me.s), past = fwd(me.s, c.s);
+      if (c.dir === D) {                                   // coming up behind the rider
+        const gap = ahd(D, c.s, me.s), past = ahd(D, me.s, c.s);
         if (past < 30) want = Math.max(want, me.v + 3);                 // just ahead of a fast rider (downhill): keep pulling away
         if (past < 6 || (past < 30 && me.v > c.v + 0.5)) c.passing = true;   // the rider is catching it up: make room
         if (c.passing && past > 20 && past < LEN / 2) c.passing = false;     // well clear in front: back to the right lane
         if (gap < 120) {
           // overtake only well faster than the rider, with no tight bend coming, and with the other lane clear for as far
           // as an oncoming car could come while it is out there, with plenty to spare
-          const room = Math.min(c.want, limit[1][idx(c.s)]) - me.v;
+          const room = Math.min(c.want, limit[c.dir][idx(c.s)]) - me.v;
           const need = 100 + 1.4 * (gap + 25) / Math.max(0.5, room) * (c.want + 20);
           let free = 1e9;
-          for (const o of cars) if (o.dir < 0) free = Math.min(free, fwd(c.s, o.s));
+          for (const o of cars) if (o.dir !== D) free = Math.min(free, ahd(D, c.s, o.s));
           let bendOK = true;
-          for (let d = 0; d < 160 && bendOK; d += 10) if (bend[idx(c.s + d)] < 15) bendOK = false;
+          for (let d = 0; d < 160 && bendOK; d += 10) if (bend[idx(c.s + D * d)] < 15) bendOK = false;
           if (!c.passing && gap < 70 && room >= 3 && bendOK && free > need) c.passing = true;
           if (c.passing && gap > 8 && free < need * 0.6) c.passing = false;   // something is coming after all, and it is not alongside yet: drop back
           if (!c.passing) { want = Math.min(want, me.v + Math.max(0, gap - 25) * 0.3); close = gap < 40; }   // otherwise stay well back, about 25 m
@@ -306,7 +309,7 @@ export function init(ctx) {
       c.v += Math.max((close ? -9 : -4) * dt, Math.min(2 * dt, want - c.v));   // close behind the rider it may brake hard
       c.s = ((c.s + c.dir * c.v * dt) % LEN + LEN) % LEN;
       // the lane: your side for cars going your way, the other side for oncoming ones and for overtaking
-      const lane = c.dir > 0 && !c.passing ? LANE : c.passing ? -LANE - Math.sign(LANE) * 0.4 : -LANE;   // overtaking: a little beyond the middle of the other lane, for room
+      const lane = c.dir * (c.passing ? -LANE - Math.sign(LANE) * 0.4 : LANE);   // overtaking: a little beyond the middle of the other lane, for room
       // a critically damped spring: the car eases out, drifts across and eases in again, a smooth S without a kink at either end
       const K = 0.9, h = Math.min(dt, 0.05);
       c.latV += (K * (lane - c.lat) - 2 * Math.sqrt(K) * c.latV) * h;

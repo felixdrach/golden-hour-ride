@@ -40,6 +40,7 @@ export function init(ctx) {
     const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.append(s);
   }));
   async function show() {
+    if (st.dir < 0 && st.turnAround) st.turnAround();          // the video only plays forwards: the usual way round again
     box.hidden = false; window.__rideVideo = true;
     if (player) { if (player.getVideoData && player.getVideoData().video_id !== conf.id) player.loadVideoById({ videoId: conf.id, startSeconds: conf.start }); return; }
     const YT = await loadApi();

@@ -114,7 +114,7 @@ export function init(ctx) {
   let up = false; try { up = localStorage.getItem('golden-hour-ride-minimap-up') === '1'; } catch {}
   let phi = 0, headA = 0;
   const looped = !(real && real.loop === false);
-  const heading = i => { const j = looped ? (i + 8) % N : Math.min(N - 1, i + 8), k = looped ? i : Math.max(0, Math.min(i, N - 9)); return Math.atan2(P[j].z - P[k].z, P[j].x - P[k].x); };
+  const heading = i => { const j = looped ? (i + 8) % N : Math.min(N - 1, i + 8), k = looped ? i : Math.max(0, Math.min(i, N - 9)); return Math.atan2(P[j].z - P[k].z, P[j].x - P[k].x) + (st.dir < 0 ? Math.PI : 0); };   // (turned round: the other way)
   function layout() {
     W = big ? 340 : 200; MH = W; PH = big ? 64 : 44;
     cv.width = W * dpr; cv.height = (MH + PH) * dpr; cv.style.width = W + 'px'; cv.style.height = (MH + PH) + 'px';
@@ -280,7 +280,7 @@ export function init(ctx) {
       g.beginPath(); g.arc(ox, oy, big ? 5.5 : 4.5, 0, 6.283); g.fill(); g.stroke(); g.globalAlpha = 1;
     }
     // you, and the way you face
-    const [px, py] = toPx(P[i].x, P[i].z), j = (i + 6) % N, a = Math.atan2(P[j].z - P[i].z, P[j].x - P[i].x) + (zoom && up ? phi : 0);
+    const [px, py] = toPx(P[i].x, P[i].z), j = (i + 6) % N, a = Math.atan2(P[j].z - P[i].z, P[j].x - P[i].x) + (st.dir < 0 ? Math.PI : 0) + (zoom && up ? phi : 0);
     g.save(); g.translate(px, py); g.rotate(a);
     g.fillStyle = '#ffcf8f'; g.strokeStyle = '#1a140e'; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(8, 0); g.lineTo(-5, 5); g.lineTo(-2, 0); g.lineTo(-5, -5); g.closePath(); g.fill(); g.stroke();
@@ -299,7 +299,7 @@ export function init(ctx) {
     g.fillText(`${(st.s / 1000).toFixed(1)} / ${(LEN / 1000).toFixed(1)} km`, W - 6, MH + 12); g.textAlign = 'left';
     // the gradient here, beside the marker (over about 20 m)
     { const k = Math.max(1, Math.round(10 / (LEN / N))), a = Math.max(0, i - k), b2 = Math.min(N - 1, i + k);
-      const gr = (P[b2].y - P[a].y) / Math.max(1, (b2 - a) * LEN / N) * 100, txt = (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %';
+      const gr = (P[b2].y - P[a].y) / Math.max(1, (b2 - a) * LEN / N) * 100 * (st.dir < 0 ? -1 : 1), txt = (gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %';
       g.font = '700 12px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#ffcf8f'; g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 4;
       const right = cx < W - 60; g.textAlign = right ? 'left' : 'right'; g.fillText(txt, cx + (right ? 5 : -5), MH + 28); g.textAlign = 'left'; g.shadowBlur = 0; }
   }

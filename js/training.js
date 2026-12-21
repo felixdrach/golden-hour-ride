@@ -344,7 +344,7 @@ export async function init(ctx) {
   const tick = () => {
     // a jump (skip, restart, a click on the profile) makes this ride no use as a ghost
     let ds = st.s - lastS; if (ds < -ctx.LEN / 2) ds += ctx.LEN;
-    if (Math.abs(ds - (st.dist - lastDist)) > 25) ride.skipped = true;
+    if (Math.abs(ds - (st.dist - lastDist)) > 25 || st.dir < 0) ride.skipped = true;      // (turned round: no use as a ghost either)
     lastS = st.s; lastDist = st.dist;
     const now = performance.now();
     if (now - sens.cadAt > 3000 && sens.cad) sens.cad = 0;
@@ -779,7 +779,7 @@ export async function init(ctx) {
       $('rb-a3').style.visibility = tx - tw / 2 < 60 ? 'hidden' : ''; $('rb-a4').style.visibility = tx + tw / 2 > W - 70 ? 'hidden' : '';
       g.shadowBlur = 0; g.textAlign = 'left';
     };
-    const gradeNow = () => { at(Math.max(0, st.s - 10), pose2); const a = pose2.p.y; at(Math.min(ctx.LEN, st.s + 10), pose2); return (pose2.p.y - a) / 20 * 100; };
+    const gradeNow = () => { at(Math.max(0, st.s - 10), pose2); const a = pose2.p.y; at(Math.min(ctx.LEN, st.s + 10), pose2); return (pose2.p.y - a) / 20 * 100 * (st.dir < 0 ? -1 : 1); };
     const pz = { k: zoneOf(st.power / FTP, PZ) }; pz.c = PZ.c[pz.k];
     const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
     const cad = '';
@@ -876,7 +876,7 @@ export async function init(ctx) {
     const loop = ctx.LOOP, L = ctx.LEN, cols = Math.ceil(W), el = new Float32Array(cols + 1);
     let lo = 1e9, hi = -1e9;
     for (let c = 0; c <= cols; c += 1) {
-      let s = st.s + (c - mx) * mpx; if (loop) s = ((s % L) + L) % L; else s = Math.max(0, Math.min(L, s));
+      let s = st.s + (st.dir < 0 ? -1 : 1) * (c - mx) * mpx; if (loop) s = ((s % L) + L) % L; else s = Math.max(0, Math.min(L, s));
       at(s, pose2); el[c] = pose2.p.y; if (el[c] < lo) lo = el[c]; if (el[c] > hi) hi = el[c];
     }
     hi = Math.max(hi, lo + 30);

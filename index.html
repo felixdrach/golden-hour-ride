@@ -152,6 +152,7 @@
   <input id="pwr" type="range" min="0" max="600" step="5" value="0" aria-label="Power in watts">
   <span id="keys">↑ ↓ keys</span>
   <button id="skip" title="Jump 250 m up the road (→ key; ← goes back)">Skip 250 m ›</button>
+  <button id="turnbtn" title="Turn round here and ride the route the other way (U key)">Turn around</button>
   <button id="restart" title="Back to the start of the route (you can also click anywhere on the height profile in the map)">Restart</button>
   <button id="sound" title="Sound mixer: wind and tyres, rain, traffic and radio">Sound</button>
   <button id="voice" title="Say: rain, mist, overcast, sunny, skip, back, hide or show. For a smart trainer: easier or gear down, harder or gear up, flat, full">Voice: off</button>
@@ -200,7 +201,7 @@ const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 169 · 21.12. 18:39';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 170 · 21.12. 18:41';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -686,7 +687,7 @@ function liftRoad(oldRoad, newRoad) {
 // that. Before a slow bend the limit counts back from it at a braking rate of 4 m/s², so you slow down in good time.
 // The grip depends on the weather (setWeather sets it): 0.7 dry, 0.6 damp, 0.45 wet, 0.25 snow; braking is as good as the grip, 4 m/s² when dry.
 let BRK = 4;
-const vlimFor = MU => {
+const vlimFor = (MU, back) => {      // back: for riding the route the other way round (turned round), the braking counts the other way
   BRK = 5.7 * MU;
   const ds = LEN / N, k = Math.max(2, Math.round(8 / ds)), G = 9.81, A = BRK, VTOP = 28;
   const at_ = i => LOOPED ? ((i % N) + N) % N : Math.max(0, Math.min(N - 1, i));
@@ -698,10 +699,11 @@ const vlimFor = MU => {
     v[i] = Math.max(3, Math.min(VTOP, 0.9 * Math.sqrt(MU * G / kappa)));
   }
   for (let pass = 0; pass < (LOOPED ? 2 : 1); pass++)
-    for (let i = N - 1; i >= 0; i--) { if (!LOOPED && i === N - 1) continue; const j = (i + 1) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * A * ds)); }
+    if (back) for (let i = 0; i < N; i++) { if (!LOOPED && i === 0) continue; const j = (i - 1 + N) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * A * ds)); }
+    else for (let i = N - 1; i >= 0; i--) { if (!LOOPED && i === N - 1) continue; const j = (i + 1) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * A * ds)); }
   return v;
 };
-let VLIM = vlimFor(0.7);
+let VLIM = vlimFor(0.7), VLIMB = vlimFor(0.7, true);
 
 function at(s, out) {
   const f = (((s % LEN) + LEN) % LEN) / LEN * N;
@@ -712,6 +714,9 @@ function at(s, out) {
   return out;
 }
 const mkPose = () => ({ p: new V3(), t: new V3(), r: new V3() });
+// the rider's pose: like at(), but facing the way the rider goes (turned round, st.dir -1: the route the other way, the right-hand
+// side of the road and the slope as they are that way). The road, houses and all else stay as they are, so turning needs no rebuild.
+function atRide(s, out) { at(s, out); if (st.dir < 0) { out.t.negate(); out.r.negate(); } return out; }
 
 // Spatial hash so "how far is this point from the road" is cheap.
 const CELL = 64, grid = new Map(), gkey = (cx, cz) => cx * 4096 + cz;
@@ -2833,7 +2838,7 @@ if (!EAGER) {
     if (Math.abs(st.s - lastS) > 150) all = true;       // a jump (restart, a click in the profile): what is close at once
     lastS = st.s;
     const now = performance.now(); if (!all && now - lastT < 250) return; lastT = now;
-    at(st.s, sp);
+    atRide(st.s, sp);
     const px = sp.p.x, pz = sp.p.z, tl = Math.hypot(sp.t.x, sp.t.z) || 1, tx = sp.t.x / tl, tz = sp.t.z / tl;
     const todo = [];
     for (const t of tileList) {
@@ -3485,7 +3490,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   houseStream = (s, all) => {
     if (Math.abs(s - lastS) > 150) all = true;        // a jump (restart, a click in the profile): build what is in view at once
     lastS = s;
-    at(s, tmp);
+    atRide(s, tmp);
     const px = tmp.p.x, pz = tmp.p.z, tl = Math.hypot(tmp.t.x, tmp.t.z) || 1, tx = tmp.t.x / tl, tz = tmp.t.z / tl;
     const todo = [];
     for (const c of cells.values()) {
@@ -3783,7 +3788,7 @@ function setWeather(name, instant) {
   // between a low-sun weather and a high-sun one the sun moves too (by the clock it stays where the clock puts it)
   if (lowSunOf(name) !== LOW_SUN) { LOW_SUN = lowSunOf(name); if (typeof setSunTo === 'function') setSunTo(SUN_NOW); }
   wxTarget = WEATHER[name];
-  VLIM = vlimFor({ rain: 0.45, snow: 0.25, mist: 0.6, overcast: 0.7 }[name] || 0.7);      // wet roads grip less, so bends are taken slower
+  { const mu = { rain: 0.45, snow: 0.25, mist: 0.6, overcast: 0.7 }[name] || 0.7; VLIM = vlimFor(mu); VLIMB = vlimFor(mu, true); }      // wet roads grip less, so bends are taken slower
   if (instant) Object.assign(wx, JSON.parse(JSON.stringify(wxTarget)));
   // re-bake what the road and bike reflect, using the new sky
   const u = dome.material.uniforms, was = [u.uA.value, u.uH.value.clone(), u.uZ.value.clone(), u.uPaint.value];
@@ -4064,27 +4069,43 @@ addEventListener('resize', () => {
 
 /* ---------- input: keys, slider, smart trainer ---------- */
 const START = real ? COURSE_INFO.start || 0 : 0;     // Leckhampton: 850, on the lane about 150 m below where the hill steepens
-const st = { s: START, v: 0, power: 0, target: 0, dist: 0, trainer: false };          // standing at the start until the trainer or a demo sets off
+const st = { s: START, v: 0, power: 0, target: 0, dist: 0, trainer: false, dir: 1 };          // standing at the start until the trainer or a demo sets off
 // back from switching a planned route to its survey heights: carry on from the same spot, as the same ride
 const RESUME_KEY = 'golden-hour-ride-resume';
 let resume = null;
 try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); sessionStorage.removeItem(RESUME_KEY); } catch {}
 if (resume && (resume.course !== COURSE || Date.now() - resume.t > 120000)) resume = null;
-if (resume) { Object.assign(st, { s: resume.s, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
+if (resume) { Object.assign(st, { s: resume.s, dir: resume.dir === -1 ? -1 : 1, dist: resume.dist, target: resume.target, power: resume.target, v: resume.v || 6 }); $('pwr').value = resume.target; }
 else if (CHOICE && CHOICE.s != null) st.s = CHOICE.s;               // ride on from the spot of last time
 window.ride = st; st.cloudSh = CLOUD_SH; st.skyAmt = SKY_AMT; st.sunDir = sunDir; st.__r = renderer; Object.defineProperty(st, 'vlim', { get: () => VLIM }); st.haze = hazeCol; st.built = st0; st.scene = scene; st.real = real; st.P = P; st.R = R; st.LEN = LEN;
 st.probe = (x, z) => { const r = nearRoad(x, z), sd = nearSide(x, z); return { mesh: meshH(x, z), road: r && { d: r.d, y: r.y, i: r.i }, side: sd && { d: sd.d, y: sd.y } }; };   // for checking: ground and road heights at a point
 st.groundAt = (x, z) => meshH(x, z);
-st.pose = () => { const o = at(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
+st.pose = () => { const o = atRide(st.s, mkPose()); return [o.p.x, o.p.y, o.p.z, o.t.x, o.t.z]; };
 st.goNear = (x, z) => { let b = 0, bd = 1e12; for (let i = 0; i < N; i++) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } st.s = Math.max(0, b * LEN / N - 60); return Math.round(Math.sqrt(bd)); };   // for checking: ride to the road nearest a point
 st.weather = (n, i) => setWeather(n, i);
-const skip = m => { st.s = (((st.s + m) % LEN) + LEN) % LEN; };
+const skip = m => { st.s = (((st.s + st.dir * m) % LEN) + LEN) % LEN; };      // up the road the way you ride (turned round: the other way)
+// Turn round: ride the route the other way from where you are, on the other side of the road. Nothing is built again and nothing
+// reloads (the trainer and strap stay joined): only the way along the road changes; the view swings round in the next frames.
+// Not in a group ride (everyone rides the same way round) nor under a ride video (it only plays forwards).
+let turnT = 1, turnSide = 1;
+const turnBlock = () => window.__ghrGroup ? 'Not while riding in a group: everyone rides the same way round' : window.__rideVideo ? 'Not with the ride video on: it only plays forwards' : '';
+st.turnAround = () => {
+  if (turnBlock()) return false;
+  st.dir = st.dir < 0 ? 1 : -1;
+  turnT = 0; turnSide = COURSE_INFO.drive === 'right' ? 1 : -1;      // over the road: to the left where you keep right
+  st.v = Math.min(st.v, 4);                                             // a U-turn is taken slowly; you pick up speed again as you pedal
+  turnLabel();
+  return true;
+};
+const turnLabel = () => { const b = $('turnbtn'); if (!b) return; const no = turnBlock(); b.disabled = !!no; b.title = no || (st.dir < 0 ? 'You are riding the route backwards: turn round again to ride it the usual way (U key)' : 'Turn round here and ride the route the other way (U key)'); };
+setInterval(turnLabel, 1000);
 const setTarget = w => { st.target = Math.min(900, Math.max(0, w)); if (!st.trainer) $('pwr').value = st.target; };   // (with the trainer the slider is its ERG target)
 addEventListener('keydown', e => {
   if (e.key === 'ArrowUp') setTarget(st.target + 10);
   if (e.key === 'ArrowDown') setTarget(st.target - 10);
   if (e.key === 'ArrowRight') skip(250);
   if (e.key === 'ArrowLeft') skip(-250);
+  if ((e.key === 'u' || e.key === 'U') && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) st.turnAround();
 });
 $('pwr').addEventListener('input', e => {
   // with the trainer on a route: the slider sets a power for the trainer to hold (ERG); right down at the left, back to the gradient
@@ -4100,6 +4121,7 @@ $('clean').addEventListener('click', e => { e.stopPropagation(); setClean(true);
 addEventListener('click', () => { if (isClean()) setClean(false); });
 addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !e.metaKey && !e.ctrlKey && !e.altKey) setClean(!isClean()); });
 $('skip').addEventListener('click', () => skip(250));
+$('turnbtn').addEventListener('click', () => st.turnAround());
 /* Smart trainer. Power is read from the Cycling Power service. If the trainer also has the Fitness Machine
    Service (FTMS), the game takes control of it and sends the road gradient, so climbs feel harder on the bike.
    Without FTMS, or if the trainer refuses control, it stays power only. */
@@ -4317,7 +4339,7 @@ if (!resume && SCENERY === null && BLE && BLE.getDevices && lastTrainer()) (asyn
 })();
 
 // for a page that leaves and comes back (the Strava sign-in): the ride carries on from the same spot
-st.keepResume = () => sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
+st.keepResume = () => sessionStorage.setItem(RESUME_KEY, JSON.stringify({ course: COURSE, t: Date.now(), s: st.s, dir: st.dir, v: st.v, dist: st.dist, target: st.target, hold: !!st.hold, trainer: st.trainer,
   logT: st.logRide.t, secs: st.logRide.s }));
 
 // the screen stays on while the ride is open (as a video does): asked again whenever the page comes back into view
@@ -4468,6 +4490,7 @@ const EXT_WORDS = [];                    // added by the add-ons (radio, news): 
     [/\b(overcast|cloud|clouds|cloudy|grey|gray|bewölkt|wolken|wolkig|grau)\b/, 'Overcast', () => setWeather('overcast')],
     [/\b(golden|sun|sunny|sunshine|sunset|clear|evening|sonne|sonnig|abendsonne)\b/, 'Golden', () => setWeather('golden')],
     ...(LAB ? [[/\b(starry|stars|night|painting|van gogh)\b/, 'Starry', () => setWeather('starry')]] : []),
+    [/\b(turn around|turn round|u-turn|umdrehen|wenden|umkehren)\b/, 'Turned around', () => st.turnAround()],
     [/\b(skip|forward|ahead|weiter|vorspulen)\b/, 'Skip ahead', () => skip(250)],
     [/\b(back|zurück)\b/, 'Skip back', () => skip(-250)],
     [/\b(hide|hidden|ausblenden|verstecken)\b/, 'Info hidden', () => setClean(true)],
@@ -4681,7 +4704,7 @@ if (real && real.origin && !COURSE_INFO.vintage) {
 }
 
 
-$('restart').addEventListener('click', () => { st.s = 0; waitAtStart(); });      // back to 0 and stand there until you set off
+$('restart').addEventListener('click', () => { st.s = 0; st.dir = 1; turnT = 1; turnLabel(); waitAtStart(); });      // (and the usual way round again)      // back to 0 and stand there until you set off
 
 // sun by the clock: kept in this browser. Switched during a ride the sun moves to its new place over a few seconds, then
 // what was worked out from it follows: the sky the road and walls reflect, and the shadows of the far ridges on the ground
@@ -4751,7 +4774,7 @@ function setSunTo(now) {
 {
   const { extras } = await import('./js/hovermenu.js');
   const SECTIONS = [
-    ['Ride', [['grpbtn', 'Ride with friends: a code or a link, no account; they start right next to you'], ['draftbtn', 'Riding with others: close behind a wheel there is less air to push (up to about 40 %), on the trainer too'], ['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['ghostbtn', 'Race against your best earlier ride here'],
+    ['Ride', [['grpbtn', 'Ride with friends: a code or a link, no account; they start right next to you'], ['draftbtn', 'Riding with others: close behind a wheel there is less air to push (up to about 40 %), on the trainer too'], ['homebtn', 'Routes, rides, workouts and settings'], ['restart', ''], ['skip', 'Jump 250 m ahead (→ key)'], ['turnbtn', 'Ride the route the other way from here (U key)'], ['ghostbtn', 'Race against your best earlier ride here'],
       ['finbtn', 'End the ride here: saved and sent to Strava; ride on and a new one starts'], ['logbtn', 'How far you have ridden'], ['stravabtn', 'Send each ride to Strava'], ['clean', 'Only the road on screen: tap anywhere (or H) to bring it back']]],
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
@@ -4762,7 +4785,7 @@ function setSunTo(now) {
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
   const CHOOSE = new Set(['wx', 'season', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
-  const PANEL = new Set(['grpbtn', 'plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'clean', 'bt', 'hrbtn']);   // these close the menu
+  const PANEL = new Set(['grpbtn', 'plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'turnbtn', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
   if ($('logbtn')) $('logbtn').textContent = 'Ride log';
   if ($('restart')) $('restart').textContent = 'Back to the start';
@@ -4849,7 +4872,7 @@ const rawCourse = () => ({ road: real.road, tiles: real.tiles, banks: real.banks
   loop: real.loop, demMin: real.demMin, demMax: real.demMax, credit: real.credit, country: real.country, name: real.name });
 // the stretch round the rider that must not change: 300 m behind to 500 m ahead, a point every 10 m
 const riderXZ = () => { const p = mkPose(); at(st.s, p); return [p.p.x, p.p.z]; };
-const guardPts = () => { const p = mkPose(), out = []; for (let d = -300; d <= 500; d += 10) { const s = st.s + d; if (!LOOPED && (s < 0 || s > LEN)) continue; at(s, p); out.push([p.p.x, p.p.z]); } return out; };
+const guardPts = () => { const p = mkPose(), out = []; for (let d = -300; d <= 500; d += 10) { const s = st.s + st.dir * d; if (!LOOPED && (s < 0 || s > LEN)) continue; at(s, p); out.push([p.p.x, p.p.z]); } return out; };
 const LIVE_KEEP = 250, LIVE_BLEND = 250;
 // returns 'applied', 'nothing', 'later' (merged, more to come when the rider is further on) or 'next start'
 // the merge runs in a worker (js/merge-worker.js); it keeps the ridden course and the newer build between asks, so each
@@ -5122,9 +5145,9 @@ function tick(now) {
   const dt = Math.min(left, 0.05);
   // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
-  at(st.s, pose);
+  atRide(st.s, pose);
   // Full gravity both ways. The only braking is for bends: down to the speed the road ahead allows (VLIM), 4 m/s² at the most.
-  const v = st.v, slope = pose.t.y, over = v - VLIM[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
+  const v = st.v, slope = pose.t.y, over = v - (st.dir < 0 ? VLIMB : VLIM)[Math.floor(st.s / LEN * N) % N], brake = over > 0 ? MASS * Math.min(BRK, over * 2.5) : 0;
   // below 0.5 m/s the push is capped (as a real rider's is), not at 2 m/s: that stalled 220 W on 15 % climbs
   const force = st.power * 0.975 / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v * (st.groupDrag ? st.groupDrag() : 1) - brake     // 97.5 % of the pedal power gets to the wheel; less air behind a wheel (Draft, js/groupride.js)
     + (st.groupPull ? MASS * st.groupPull(v) : 0);     // riding in a group that stays together: a pull toward its middle (js/groupride.js)
@@ -5136,21 +5159,29 @@ function tick(now) {
     scene_t += dt;
     if (scene_t >= SCENE_PLAN[scene_i][1]) { scene_t = 0; scene_i = (scene_i + 1) % SCENE_PLAN.length; setWeather(SCENE_PLAN[scene_i][0]); }
   }
-  st.s = (st.s + st.v * dt) % LEN; st.dist += st.v * dt;
+  st.s = (((st.s + st.dir * st.v * dt) % LEN) + LEN) % LEN; st.dist += st.v * dt;
   }
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 
   // camera: follow the lane, look down the road, lean into bends, rock with the pedals
-  at(st.s, pose); at(st.s + 9, ahead); at(st.s + 4, probe);
+  atRide(st.s, pose); atRide(st.s + st.dir * 9, ahead); atRide(st.s + st.dir * 4, probe);
   uMeadow.value.set(pose.p.x + pose.t.x * 78, pose.p.z + pose.t.z * 78);      // most of the meadow sits in front of you
   const kappa = -(pose.t.z * probe.t.x - pose.t.x * probe.t.z) / 4;
   lean += (Math.atan(st.v * st.v * kappa / 9.81) * 0.55 - lean) * Math.min(1, dt * 3);
   const effort = Math.min(1, st.power / 300);
   phase += dt * Math.PI * 2 * (st.power > 5 ? 60 + Math.min(40, st.power / 8) : 0) / 60;
   const sway = Math.sin(phase);
-  camera.position.copy(pose.p).addScaledVector(pose.r, LANE + sway * 0.004 * effort);
+  // just turned round (turnAround): over about 1.4 s the view swings round from the old way to the new and you cross to the
+  // other side of the road, a gentle U-turn on the spot; the ride itself already goes the new way
+  let laneNow = LANE;
+  if (turnT < 1) { turnT = Math.min(1, turnT + Math.min(realDt, 0.25) / 1.4); const e = turnT * turnT * (3 - 2 * turnT); laneNow = LANE * (2 * e - 1); }
+  camera.position.copy(pose.p).addScaledVector(pose.r, laneNow + sway * 0.004 * effort);
   camera.position.y += 1.52;
-  look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += 0.3;
+  look.copy(ahead.p).addScaledVector(ahead.r, laneNow); look.y += 0.3;
+  if (turnT < 1) {                                          // the look, swung round the rider from where it pointed before
+    const e = turnT * turnT * (3 - 2 * turnT), a = Math.PI * (1 - e) * turnSide, dx = look.x - camera.position.x, dz = look.z - camera.position.z;
+    look.x = camera.position.x + dx * Math.cos(a) - dz * Math.sin(a); look.z = camera.position.z + dx * Math.sin(a) + dz * Math.cos(a);
+  }
   camera.lookAt(look);
   camera.rotateZ(-lean);
   const fov = 62 + Math.min(st.v, 20) * 0.75;

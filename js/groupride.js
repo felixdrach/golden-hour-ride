@@ -189,6 +189,7 @@ export async function init(ctx) {
   let cur = null;
   function start(grp, how) {
     const fresh = how === 'fresh', name = G.riderName() || 'Rider';
+    if (st.dir < 0 && st.turnAround) st.turnAround();             // turned round alone: a group rides the route the usual way round
     const room = { mode: grp.mode || 'together', route: grp.route || null, startU: grp.startU || 0, started: grp.started || null, go: grp.go || null, host: grp.host || null, members: grp.members || [] };
     let off = grp.off || 0, offRtt = 1e9, synced = grp.off != null, fails = 0, lap = 0, lastS = st.s, okAt = Date.now(), busy = false, stopped = false, needRestore = false, track = null, newMode = null, took = false;
     let t0 = 0;                                                 // (the first frame: the wait at the start counts from there)
