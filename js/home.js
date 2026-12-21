@@ -77,13 +77,20 @@ export async function run() {
   const startS = () => { if (!GRP || !GRP.room) return ownStart(); const u = grpJoinU() ?? GRP.room.startU ?? 0, km = course().km || (GRP.room.route && GRP.room.route.km) || 0; return Math.max(0, ((u % 1) + 1) % 1 * km * 1000); };
   const prepKey = () => sel.course + '@' + Math.round(startS() / 500);
   function ensurePrep() {
+    if (course().away) { if (prep) { prep.cancel(); prep = null; } showPrep(); return; }      // (built here first: see buildAway)
     const k = prepKey(); if (prep && prep.key === k) return;
     if (prep) prep.cancel();
     const p = prepare(sel.course, startS(), showPrep); prep = { key: k, ...p }; showPrep();
   }
   // the Start button says how far it is; it starts only once the start is ready (or you choose to start anyway)
   function showPrep() {
-    const go = $('s-go'), bar = $('s-prep'); if (!go || !prep) return;
+    const go = $('s-go'), bar = $('s-prep'), b = BUILD[sel.course];
+    if (go && b) {                       // the chosen route is still being built here: how far, and the Start button waits
+      go.disabled = true; go.classList.add('wait'); go.textContent = b.err ? 'The route could not be built' : `Building the route ${Math.round(b.pct)} %`;
+      if (bar) { bar.hidden = false; bar.querySelector('i').style.width = b.pct + '%'; bar.querySelector('span').textContent = b.err ? `Could not build it: ${b.err}. Choose it again under Routes to try again.` : b.line; bar.querySelector('button').hidden = true; }
+      return;
+    }
+    if (!go || !prep) return;
     const st = prep.state, ready = st.ready;
     go.disabled = !ready; go.classList.toggle('wait', !ready);
     go.textContent = ready ? '▶ Start' : `Getting ready ${st.pct} %`;
@@ -97,6 +104,35 @@ export async function run() {
     if (ready && fillMap) fillMap();
   }
   let fillMap = null;
+  // a route planned on another device, built here: it goes on whatever page you are on (no reload at the end); the start
+  // screen shows how far it is, and Start waits for it, then for the usual getting ready
+  const BUILD = {};
+  function buildAway(c) {
+    if (BUILD[c.id] && !BUILD[c.id].err) return;
+    const b = BUILD[c.id] = { pct: 1, line: 'Getting the route…' };
+    const step = t => {
+      t = String(t); const m = t.match(/tile (\d+) of (\d+)/), a = t.match(/area (\d+) of (\d+)/);
+      const p = m ? 10 + 50 * m[1] / m[2] : a ? 60 + 30 * a[1] / a[2] : /^(Finding|Routing)/.test(t) ? 5 : /^Terrain/.test(t) ? 10 : /^Map/.test(t) ? 60 : /^Shaping/.test(t) ? 92 : /^Placing/.test(t) ? 96 : 0;
+      b.pct = Math.min(99, Math.max(b.pct, p));
+      if (!t.startsWith('  ')) b.line = t.slice(0, 90);
+      buildShow();
+    };
+    fetchRoute(c.id, step).then(async () => {
+      delete BUILD[c.id];
+      if (gone.has(c.id)) { await store.deleteCourse(c.id).catch(() => {}); return; }      // (deleted meanwhile)
+      const rec = await store.getCourse(c.id).catch(() => null);
+      c.away = false; if (rec && rec.info) { c.km = rec.info.km || c.km; c.climb = rec.info.climb || c.climb; }
+      if (sel.course === c.id) ensurePrep();
+      buildShow(true);
+    }).catch(err => { b.err = err.message || String(err); buildShow(); });
+  }
+  // how far: on the Start button, on the route's tile and its page; once built, the page you are on drawn again
+  function buildShow(done) {
+    if (done && ['start', 'routes', 'route'].includes(view)) return show(view, arg);
+    showPrep();
+    for (const el of home.querySelectorAll('[data-bpct]')) { const b = BUILD[el.dataset.bpct]; if (b) el.textContent = b.err ? 'could not be built: ' + b.err : `building here ${Math.round(b.pct)} %`; }
+  }
+  const bTxt = id => { const b = BUILD[id]; return b ? `<span data-bpct="${esc(id)}">${b.err ? 'could not be built: ' + esc(b.err) : `building here ${Math.round(b.pct)} %`}</span>` : ''; };
 
   const css = document.createElement('style');
   css.textContent = `
@@ -369,7 +405,7 @@ export async function run() {
         <div class="hmap"><div class="pic" id="s-map"></div><div class="ms">${styleSeg('s-ms')}</div></div>
         <div class="hside">
           <div class="pick"><div style="min-width:0"><div class="l">ROUTE</div><div class="v">${esc(c.name)}</div>
-            <div class="sub2">${routeLine(c)} · ${GRP && GRP.room ? 'where the group starts' : esc(from[1].replace(/^On from/, 'on from').replace(/^From the start/, 'from the start').replace(/^Carry on/, 'carry on'))}</div>
+            <div class="sub2">${BUILD[c.id] ? bTxt(c.id) + ' · ' : ''}${routeLine(c)} · ${GRP && GRP.room ? 'where the group starts' : esc(from[1].replace(/^On from/, 'on from').replace(/^From the start/, 'from the start').replace(/^Carry on/, 'carry on'))}</div>
             ${!GRP && froms.length > 1 ? `<div class="seg" id="s-from" style="margin-top:8px">${froms.filter(f => f !== from).map(([k, l]) => `<button data-f="${k}">${esc(l)}</button>`).join('')}</div>` : ''}</div>
             <button class="link" data-tab="routes">Change</button></div>
           <div class="pick"><div style="min-width:0"><div class="l">WORKOUT ${tip('No workout: a free ride, the road sets the resistance (or set a power to hold while riding). With a workout the trainer holds the power of each step for you (ERG).')}</div>
@@ -740,7 +776,7 @@ export async function run() {
     const list = COURSES.filter(c => !gone.has(c.id));
     body().innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1>Routes ${tip('A tap on a route takes it for your next ride. The ⋯ shows the map, the heights, where you stopped, and Delete.')}</h1><button class="b pri" id="r-new">＋ New route</button></div>
       <div class="tiles">${list.map(c => `<div class="glass tile${c.id === sel.course ? ' cur' : ''}" data-c="${esc(c.id)}"><div class="m"><div class="ph"></div></div><button class="more" data-d="${esc(c.id)}" title="Details">⋯</button>
-        ${c.id === sel.course ? '<span class="badge">CHOSEN</span>' : ''}<b>${esc(c.name)}</b><span>${routeLine(c)}</span>${c.away ? '<small>☁ planned on another device: built here first</small>' : ''}</div>`).join('')}</div>`;
+        ${c.id === sel.course ? '<span class="badge">CHOSEN</span>' : ''}<b>${esc(c.name)}</b><span>${routeLine(c)}</span>${c.away ? `<small>${BUILD[c.id] ? bTxt(c.id) : '☁ planned on another device: built here first'}</small>` : ''}</div>`).join('')}</div>`;
     for (const el of body().querySelectorAll('[data-c]')) {
       const c = COURSES.find(x => x.id === el.dataset.c);
       el.onclick = e => {
@@ -760,18 +796,13 @@ export async function run() {
           <div class="fact"><b>${c.km ? (+c.km).toFixed(1) : '–'} km</b><span>distance</span></div><div class="fact"><b>${c.climb ? Math.round(c.climb) : '–'} m</b><span>climbing</span></div>
           <div class="fact"><b>${c.last ? new Date(c.last).toLocaleDateString() : '–'}</b><span>last ridden here</span></div>
           <div class="fact"><b>${at != null && at > 0 ? 'km ' + (LAST.s / 1000).toFixed(1) : '–'}</b><span>where you stopped</span></div></div>
-          ${c.away ? '<p class="note">Planned on another device. It is built here once (about a minute), then you can choose it.</p>' : ''}
-          <div class="acts">${chosen ? '<button class="b pri" data-tab="start">✓ Chosen · back to Ride</button>' : `<button class="b pri" id="d-pick">${c.away ? 'Build here and choose' : 'Choose this route'}</button>`}
+          ${c.away ? `<p class="note">${BUILD[c.id] ? bTxt(c.id) + '. It goes on while you do other things.' : 'Planned on another device. It is built here once (about a minute, it goes on while you do other things), then you can ride it.'}</p>` : ''}
+          <div class="acts">${chosen && !(BUILD[c.id] && BUILD[c.id].err) ? '<button class="b pri" data-tab="start">✓ Chosen · back to Ride</button>' : `<button class="b pri" id="d-pick">${c.away ? (BUILD[c.id] ? 'Try again' : 'Build here and choose') : 'Choose this route'}</button>`}
           ${own(c) ? '<button class="b red" id="d-del">Delete</button>' : ''}</div><p class="note" id="d-msg"></p></div></div>`;
     thumb(c.id).then(t => { if (t && $('d-pic')) $('d-pic').innerHTML = routeMap(t, 560, 340, at) + '<div style="height:10px"></div>' + profSvg(t, 560, 90, at); else if ($('d-pic')) $('d-pic').innerHTML = '<p class="note">The picture appears after the first ride on this route.</p>'; });
     wireSeg('d-ms', () => drawRoute(id));
     if ($('d-pick')) $('d-pick').onclick = async () => {
-      if (c.away) {
-        $('d-pick').disabled = true; $('d-pick').textContent = 'Building…';
-        try { await fetchRoute(c.id, t => { $('d-msg').textContent = String(t).slice(0, 90); }); }
-        catch (err) { $('d-msg').textContent = 'Could not build it: ' + err.message; $('d-pick').textContent = 'Try again'; $('d-pick').disabled = false; return; }
-        sel.course = c.id; sel.from = 'start'; keep(); location.href = '?home'; return;
-      }
+      if (c.away) { sel.course = c.id; sel.from = 'start'; keep(); buildAway(c); show('start'); return; }
       sel.course = c.id; sel.from = 'last'; keep(); show('start');
     };
     if ($('d-del')) $('d-del').onclick = async () => {
