@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 175 · 29.12. 22:50';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 176 · 30.12. 00:27';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -2522,63 +2522,8 @@ if (XMAS) {
   st0.chalets = n;
 }
 
-/* ---------- pines: a trunk plus whorls of needle cards ---------- */
+/* ---------- trees: grown in js/trees.js, planted here ---------- */
 {
-  const [bc, bg] = canvas2d(256, 256);
-  bg.lineCap = 'round';
-  bg.strokeStyle = '#2a1d12'; bg.lineWidth = 5; bg.beginPath(); bg.moveTo(0, 128); bg.lineTo(240, 128); bg.stroke();
-  for (let x = 4; x < 250; x += 2.2) {
-    const reach = Math.pow(1 - x / 262, 0.55) * 112 * (0.55 + rnd() * 0.45);
-    for (const sgn of [-1, 1]) {
-      const l = 18 + rnd() * 30 | 0;
-      bg.strokeStyle = `rgb(${l * 0.75 | 0},${l + 22},${l * 0.5 | 0})`; bg.lineWidth = 1.6 + rnd() * 2.2;
-      bg.beginPath(); bg.moveTo(x, 128);
-      bg.quadraticCurveTo(x + reach * 0.25, 128 + sgn * reach * 0.6, x + reach * 0.5 + rnd() * 8, 128 + sgn * reach); bg.stroke();
-    }
-  }
-  if (XMAS) {                                          // snow lying along each bough, heavier on the upper side, green showing at the tips
-    const edge = (x, k) => Math.pow(1 - x / 262, 0.55) * 112 * k;
-    for (const [k, al] of [[0.62, 0.5], [0.46, 0.6], [0.3, 0.8]]) {
-      bg.fillStyle = `rgba(232,238,250,${al})`; bg.beginPath(); bg.moveTo(0, 128);
-      for (let x = 0; x <= 250; x += 5) bg.lineTo(x, 128 - edge(x, k) * (0.85 + rnd() * 0.3));
-      for (let x = 250; x >= 0; x -= 5) bg.lineTo(x, 128 + edge(x, k * 0.6) * (0.8 + rnd() * 0.4));
-      bg.fill();
-    }
-    for (let i = 0; i < 260; i++) { const x = rnd() * 246; bg.fillStyle = 'rgba(236,241,252,0.7)'; bg.beginPath(); bg.ellipse(x, 128 + (rnd() - 0.62) * edge(x, 1.5), 2 + rnd() * 5, 2 + rnd() * 4, 0, 0, 6.283); bg.fill(); }
-  }
-  const boughMap = new THREE.CanvasTexture(bc); boughMap.colorSpace = THREE.SRGBColorSpace; boughMap.anisotropy = 4;
-
-  const pos = [], uv = [], nrm = [], idx = [];
-  const card = (a, y, L, W, droop, vertical) => {
-    const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop), base = pos.length / 3;
-    for (const [x, w] of [[0, -0.5], [1, -0.5], [1, 0.5], [0, 0.5]]) {
-      const yy = vertical ? w * W : 0, zz = vertical ? 0 : w * W, xx = x * L + 0.05;
-      const rad = xx * cd + yy * sd, upv = -xx * sd + yy * cd;
-      pos.push(rad * ca - zz * sa, y + upv, rad * sa + zz * ca); uv.push(x, w + 0.5);
-      nrm.push(ca * 0.75, 0.66, sa * 0.75);            // soft, outward-and-up shading
-    }
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  };
-  for (let k = 0; k < 15; k++) {
-    const t = k / 14, y = 2.0 + t * 8.6, L = 2.9 * Math.pow(1 - t, 0.85) + 0.4, droop = 0.5 - t * 1.1, a0 = rnd() * 6.28;
-    for (let b = 0; b < 5; b++) {
-      const a = a0 + b * 1.2566 + (rnd() - 0.5) * 0.5, l = L * (0.8 + rnd() * 0.35);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.62, droop, false);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.5, droop, true);
-    }
-  }
-  let treeMap = boughMap;
-  // the spruce, kept for the mixed woods and gardens of a German course (the woods there are a good part spruce)
-  const pineGeo = new THREE.BufferGeometry();
-  pineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos.slice(), 3)); pineGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv.slice(), 2));
-  pineGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm.slice(), 3)); pineGeo.setIndex(idx.slice());
-  const pineMat = new THREE.MeshStandardMaterial({ map: boughMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
-  const pineTrunk = new THREE.CylinderGeometry(0.06, 0.24, 10.8, 6).translate(0, 5.4, 0);
-  const folGeo = new THREE.BufferGeometry();
-  folGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  folGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  folGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  folGeo.setIndex(idx);
   // leaves are matt and let little of the sky's sheen through. The crown is lit like a ball (the cards' normals point out
   // of it), darker inside and below (aLeaf.x, worked out when the tree is grown), and glows a little against the sun
   const sway = s => { s.uniforms.uTime = uTime; s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -2597,18 +2542,21 @@ if (XMAS) {
       if (uThin > 0.5 && fract(vLeaf.y * 7.3) < 0.5) discard;          // (bare twigs are finer than a card can show: every other card is enough)
       vec4 leaf = texture2D(map, leafUv);
       leaf.rgb /= max(leaf.a, 0.15); leaf.a *= 1. + leafMip * (uThin > 0.5 ? 0.02 : 0.06);`;
-  const leafMat = map => {
+  // green: spruce and pine keep their needles and their colour in every season, and carry snow on the outer boughs in winter
+  const NEVER = { value: 0 }, uTreeSnow = XMAS ? { value: 1 } : uSnowCover;
+  const leafMat = (map, green) => {
     const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });
     m.onBeforeCompile = s => {
-      sway(s); s.uniforms.uLeafGrey = uLeafGrey; s.uniforms.uThin = uThin;
+      sway(s); s.uniforms.uLeafGrey = green ? NEVER : uLeafGrey; s.uniforms.uThin = green ? NEVER : uThin; s.uniforms.uTreeSnow = green ? uTreeSnow : NEVER;
       s.vertexShader = 'attribute vec2 aLeaf; varying vec2 vLeaf;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLeaf = aLeaf;');
-      s.fragmentShader = 'uniform float uLeafGrey, uThin; varying vec2 vLeaf;\n' + s.fragmentShader.replace('#include <map_fragment>', LEAF + `
+      s.fragmentShader = 'uniform float uLeafGrey, uThin, uTreeSnow; varying vec2 vLeaf;\n' + s.fragmentShader.replace('#include <map_fragment>', LEAF + `
       float grey = uLeafGrey;                            // autumn and winter: the leaves' own green gives way to the tree's colour
       #ifdef USE_INSTANCING_COLOR
         grey = max(grey, step(1.5, vColor.r));            // a tree in blossom
       #endif
       diffuseColor *= vec4(mix(leaf.rgb, vec3(dot(leaf.rgb, vec3(0.3, 0.59, 0.11)) * 2.3), grey), leaf.a);
       diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 0.76) * vLeaf.x * (0.86 + 0.28 * vLeaf.y);
+      if (uTreeSnow > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.84, 0.9), uTreeSnow * 0.9 * smoothstep(0.55, 0.8, vLeaf.x * 0.62 + 0.34 * fract(sin(dot(floor(vMapUv * 22.) + floor(vLeaf.y * 53.), vec2(12.9898, 78.233))) * 43758.5453)));
       #ifdef STANDARD
       {                                                  // a card seen edge-on is a flat streak: gone before it is edge-on
         vec3 fn = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
@@ -2624,15 +2572,11 @@ if (XMAS) {
     };
     // the shadow has the same gaps, and loses its leaves with the tree
     const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.4 });
-    d.onBeforeCompile = s => { s.uniforms.uThin = uThin;
+    d.onBeforeCompile = s => { s.uniforms.uThin = green ? NEVER : uThin;
       s.vertexShader = 'attribute vec2 aLeaf; varying vec2 vLeaf;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLeaf = aLeaf;');
       s.fragmentShader = 'uniform float uThin; varying vec2 vLeaf;\n' + s.fragmentShader.replace('#include <map_fragment>', LEAF + '\n diffuseColor.a *= leaf.a;'); };
     m.userData.depth = d; return m;
   };
-  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });     // (the boughs of the valley's and the Alps' pines)
-  folMat.onBeforeCompile = s => { sway(s); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
-    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;'); };
-  const trunkGeo = new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
   // Trees are laid out tile by tile (1 km), when the tile is built near the rider, and taken down again with it. The same
   // tile always gets the same trees.
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
@@ -2705,29 +2649,37 @@ if (XMAS) {
   const fols = []; let off = 0;
   // Kinds of tree on a German course: 0 a round broadleaf (beech, lime, maple), 1 a spruce, 2 a narrow one (birch, poplar,
   // alder), 3 a broad low one (oak in the open, fruit trees). Which, by where it stands: woods are mixed with spruce,
-  // orchards are fruit trees, gardens and streets a mixture.
-  const mixed = real && !real.alpine;
-  const kindAt = (x, z, small) => {
-    if (!mixed) return 0;
-    const h = fh2(x, z), u = real.landuse(x, z);
+  // orchards are fruit trees, gardens and streets a mixture;
+  // 4 a bush, 5 a Scots pine, 6 a larch. In the Alps it goes by height too: broadleaves and orchards in the valley, spruce
+  // woods on the slopes, larch and pine up to the tree line.
+  const EVERGREEN = [1, 5];
+  const kindAt = (x, z, small, y) => {
+    const h = fh2(x, z);
+    if (!real) return XMAS || h < 0.8 ? 1 : 6;
+    const u = real.landuse(x, z), wood = real.wood(x, z);
+    if (real.alpine) {
+      const up = smooth(700, 1300, y), top = smooth(1500, 1900, y);
+      if (small && small < 0.5 && u !== 4) return h < 0.1 + 0.5 * up ? 1 : 4;
+      if (u === 4) return 3;
+      const con = wood ? 0.5 + 0.5 * up : 0.18 + 0.82 * up;                       // the part of conifers, and of those larch and pine
+      if (h >= con) return h > 1 - (1 - con) * 0.3 ? 2 : 0;
+      const k = h / con; return k < 0.16 + 0.32 * top ? 6 : k < 0.3 + 0.36 * top ? 5 : 1;
+    }
     if (small && small < 0.5 && u !== 4) return h < 0.08 ? 1 : 4;      // bushes
-    if (real.wood(x, z)) return h < 0.36 ? 1 : h < 0.44 ? 2 : 0;
+    if (wood) return h < 0.28 ? 1 : h < 0.35 ? 5 : h < 0.39 ? 6 : h < 0.47 ? 2 : 0;
     if (u === 4) return 3;
-    return h < 0.12 ? 1 : h < 0.32 ? 2 : h < 0.45 ? 3 : 0;
+    return h < 0.1 ? 1 : h < 0.13 ? 5 : h < 0.32 ? 2 : h < 0.45 ? 3 : 0;
   };
-  // the kinds as drawn: leaves and wood, whole (close by) and simpler (mid). 4 is a bush. The pines have one shape for both.
+  // the kinds as drawn: leaves and wood, whole (close by) and simpler (mid)
   const MODELS = (() => {
-    const pine = mixed ? { fol: pineGeo, mat: pineMat, wood: pineTrunk, bark: trunkMat } : { fol: folGeo, mat: folMat, wood: trunkGeo, bark: trunkMat };
-    pine.folC = pine.fol; pine.woodC = pine.wood; pine.shot = 'pine';
-    if (!mixed) return [pine, pine, pine, pine, pine];
     const lm = {}, bm = { brown: trunkMat };
     const mk = k => {
       const t = growTree(THREE, k), L = t.spec.leaf, B = t.spec.bark;
-      if (!lm[L]) { const x = new THREE.CanvasTexture(leafCanvas(L)); x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 4; lm[L] = leafMat(x); }
-      if (!bm[B]) { bm[B] = new THREE.MeshStandardMaterial({ map: barkTex(B), roughness: 0.9 }); bm[B].onBeforeCompile = sway; }
+      if (!lm[L]) { const x = new THREE.CanvasTexture(leafCanvas(L)); x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 4; lm[L] = leafMat(x, L === 'spruce' || L === 'pine'); }
+      if (!bm[B]) { bm[B] = new THREE.MeshStandardMaterial({ map: barkTex(B), roughness: 0.9, color: B === 'spruce' ? 0x7a746c : 0xffffff }); bm[B].onBeforeCompile = sway; }
       return { fol: t.leaves.mid, folC: t.leaves.close, wood: t.bark.mid, woodC: t.bark.close, mat: lm[L], bark: bm[B], leafy: true };
     };
-    return [mk('round'), pine, mk('narrow'), mk('broad'), mk('bush')];
+    return ['round', 'spruce', 'narrow', 'broad', 'bush', 'pine', 'larch'].map(mk);
   })();
   function spotsFor(t) {
     const spots = [], inT = (x, z) => x >= t.x0 && x < t.x0 + TILE && z >= t.z0 && z < t.z0 + TILE, key = tkey(t.i, t.j), path = pathB.get(key) || [];
@@ -2885,16 +2837,16 @@ if (XMAS) {
     if (!IMP) { const shot = new Map(); IMP = MODELS.map(M => shot.get(M) || (shot.set(M, bakeTree(M.folC, M.mat, M.woodC, M.bark)), shot.get(M))); }
     if (t.trees) return;
     const keep = seed; seed = (Math.imul(t.i + 991, 73856093) ^ Math.imul(t.j + 577, 19349663)) >>> 0;
-    const list0 = spotsFor(t), meshes = [], mine = [], sets = [];
-  for (const kind of [0, 1, 2, 3, 4]) {
-  const list = list0.filter(sp => kindAt(sp[0], sp[2], sp[3]) === kind); if (!list.length) continue;
+    const list0 = spotsFor(t).map(([x, y, z, small]) => [x, y, z, small, kindAt(x, z, small, y)]), meshes = [], mine = [], sets = [];
+  for (const kind of MODELS.keys()) {
+  const list = list0.filter(sp => sp[4] === kind); if (!list.length) continue;
   const Mo = MODELS[kind], cap = Math.min(64, list.length);
   const fol = new THREE.InstancedMesh(Mo.fol, Mo.mat, list.length), trunk = new THREE.InstancedMesh(Mo.wood, Mo.bark, list.length);
   const folC = new THREE.InstancedMesh(Mo.folC, Mo.mat, cap), trunkC = new THREE.InstancedMesh(Mo.woodC, Mo.bark, cap);
   list.forEach(([x, y, z, small], i) => {
     if (real) reseed(x, z, 8);
     const s = small ? small * (0.85 + rnd() * 0.3) : 0.9 + rnd() * 0.9;
-    const [kx, ky] = [[1, 1], [0.9, 1.15], [1, 1], [1, 1], [1, 0.95]][kind];
+    const [kx, ky] = [[1, 1], [1, 1.12], [1, 1], [1, 1], [1, 0.95], [1, 1.05], [1, 1.1]][kind];
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * kx * (0.85 + rnd() * 0.3), s * ky, s * kx * (0.85 + rnd() * 0.3));
     m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
@@ -2909,7 +2861,8 @@ if (XMAS) {
       }
     }
     // the leaves' own shade: beech and lime fresh, oak darker, birch and poplar yellower, spruce a deep blue-green
-    if (kind === 1) col.setRGB(0.55 + rnd() * 0.15, 0.62 + rnd() * 0.15, 0.6 + rnd() * 0.15);
+    if (kind === 1 || kind === 5) col.setRGB(0.75 + rnd() * 0.25, 0.8 + rnd() * 0.22, 0.76 + rnd() * 0.2);
+    else if (kind === 6) col.setRGB(0.85 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.7 + rnd() * 0.2);
     else if (kind === 2) col.setRGB(0.85 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.55 + rnd() * 0.2);
     else if (kind === 3) col.setRGB(0.6 + rnd() * 0.2, 0.68 + rnd() * 0.2, 0.5 + rnd() * 0.2);
     else col.setRGB(0.66 + rnd() * 0.36, 0.72 + rnd() * 0.3, 0.55 + rnd() * 0.35);
@@ -2928,7 +2881,7 @@ if (XMAS) {
   for (const m of [fol, trunk, folC, trunkC, bill]) { m.receiveShadow = true; m.boundingSphere = sph; m.count = 0; scene.add(m); meshes.push(m); }
   const set = { px: Float32Array.from(list, sp => sp[0]), pz: Float32Array.from(list, sp => sp[2]), srcM, srcC, near: [folC, trunkC], mid: [fol, trunk], far: [bill], cap, x: 1e9, z: 1e9, t: 0 };
   sets.push(set); treeSplit(set, true);
-  if (kind !== 1) { const e = { fol: { instanceColor: srcC }, base: srcC.array.slice(), off }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); treeSplit(set, true); }     // spruce stays green in autumn and winter
+  if (!EVERGREEN.includes(kind)) { const e = { fol: { instanceColor: srcC }, base: srcC.array.slice(), off, larch: kind === 6 }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); treeSplit(set, true); }     // spruce and pine stay green in autumn and winter
   off += list.length;
   }
     t.trees = { cell: { cx: t.x0 + TILE / 2, cz: t.z0 + TILE / 2, meshes, sets }, fols: mine };
@@ -2942,7 +2895,7 @@ if (XMAS) {
     for (const e of t.trees.fols) fols.splice(fols.indexOf(e), 1);
     t.trees = null;
   };
-  Object.assign(seasonal, { fols, pines: !real || real.alpine });
+  Object.assign(seasonal, { fols });
   if (EAGER) tileList.forEach(treesFor);
 }
 
@@ -4703,24 +4656,25 @@ const SEASONS = {
 };
 const SEASON_KEY = 'golden-hour-ride-season';
 function setSeason(name) {
-  const S = SEASONS[name] || SEASONS.summer, pines = seasonal.pines;
-  uGrassTint.value.setRGB(...S.grass); uSnowCover.value = S.snow; uLeafGrey.value = pines ? 0 : S.grey;     // the valley's pines keep their needles
+  const S = SEASONS[name] || SEASONS.summer;
+  uGrassTint.value.setRGB(...S.grass); uSnowCover.value = S.snow; uLeafGrey.value = S.grey;
   if (XMAS) shoulderMat.color.setRGB(...S.verge);
   if (seasonal.hedge) seasonal.hedge.material.color.setRGB(...S.hedge);
-  if (seasonal.fols) uThin.value = pines ? 0 : S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
-  seasonal.apply = e => tintTrees(e, SEASONS[season] || SEASONS.summer, seasonal.pines);     // trees built later, as the rider comes near
-  for (const e of seasonal.fols || []) tintTrees(e, S, pines);
+  if (seasonal.fols) uThin.value = S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
+  seasonal.apply = e => tintTrees(e, SEASONS[season] || SEASONS.summer);     // trees built later, as the rider comes near
+  for (const e of seasonal.fols || []) tintTrees(e, S);
   season = name in SEASONS ? name : 'summer';
   $('season').textContent = 'Season: ' + SEASONS[season].label;
   try { localStorage.setItem(SEASON_KEY, season); } catch {}
 }
-function tintTrees({ fol, base, off }, S, pines) {
+const LARCH_GOLD = [[1.3, 0.85, 0.16], [1.2, 0.72, 0.12], [1.15, 0.9, 0.25]];       // larches turn gold, all of them
+function tintTrees({ fol, base, off, larch }, S) {
     const a = fol.instanceColor.array;
     for (let i = 0; i < a.length / 3; i++) {
       const gi = i + off, h = ((gi * 2654435761) >>> 0) / 4294967296, v = 0.85 + ((gi * 40503) % 97) / 97 * 0.3;   // fixed per tree
-      if (pines) { const w = S.snow ? [0.85, 0.9, 0.97] : [1, 1, 1]; a.set([base[i * 3] * w[0], base[i * 3 + 1] * w[1], base[i * 3 + 2] * w[2]], i * 3); }
-      else if (S.palette) a.set(S.palette[Math.floor(h * S.palette.length)].map(c => c * v), i * 3);
-      else if (S.blossom && h < S.blossom) a.set(h < S.blossom / 2 ? [1.6, 1.25, 1.35] : [1.6, 1.55, 1.5], i * 3);   // pink and white blossom
+      const pal = larch && S.palette && !S.snow ? LARCH_GOLD : S.palette;
+      if (pal) a.set(pal[Math.floor(h * pal.length)].map(c => c * v), i * 3);
+      else if (S.blossom && !larch && h < S.blossom) a.set(h < S.blossom / 2 ? [1.6, 1.25, 1.35] : [1.6, 1.55, 1.5], i * 3);   // pink and white blossom
       else { const L = S.leaf || [1, 1, 1]; a.set([base[i * 3] * L[0], base[i * 3 + 1] * (S.blossom ? 1.05 : L[1]), base[i * 3 + 2] * L[2]], i * 3); }
     }
     fol.instanceColor.needsUpdate = true;
