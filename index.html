@@ -200,8 +200,9 @@ import * as BTS from './js/btshare.js';   // the trainer and strap are held by t
 const BLE = BTS.bluetooth;
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 174 · 21.12. 20:11';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 175 · 29.12. 22:50';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -286,9 +287,9 @@ THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment
 const QUALITY_KEY = 'golden-hour-ride-quality';
 let QUALITY = (() => { const q = new URLSearchParams(location.search).get('quality'); let v = null; try { v = localStorage.getItem(QUALITY_KEY); } catch {}
   v = q || v || (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'); return ['low', 'medium', 'high'].includes(v) ? v : 'high'; })();
-const QLS = { low: { treeNear: 300, meadow: 130000, terrainFar: 2600, pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false, ao: false },
-  medium: { treeNear: 450, meadow: 190000, terrainFar: 3400, pr: 1.5, mp: 2.1, msaa: 2, taps: 24, shadowEvery: 2, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true, ao: 8 },
-  high: { treeNear: 650, meadow: 260000, terrainFar: 4200, pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true, ao: 12 } };
+const QLS = { low: { treeClose: 28, treeNear: 150, meadow: 130000, terrainFar: 2600, pr: 1, mp: 1.1, msaa: 0, taps: 16, shadowEvery: 2, shadow: 2048, soft: false, grass: 2600, grassR: 160, trees: 1700, fine: 1100, far: 1300, bloom: false, ao: false },
+  medium: { treeClose: 55, treeNear: 230, meadow: 190000, terrainFar: 3400, pr: 1.5, mp: 2.1, msaa: 2, taps: 24, shadowEvery: 2, shadow: 4096, soft: true, grass: 4800, grassR: 200, trees: 2300, fine: 1600, far: 1700, bloom: true, ao: 8 },
+  high: { treeClose: 90, treeNear: 330, meadow: 260000, terrainFar: 4200, pr: 2, mp: 3.7, msaa: 4, taps: 36, shadowEvery: 1, shadow: 4096, soft: true, grass: 7000, grassR: 230, trees: 2900, fine: 2000, far: 2100, bloom: true, ao: 12 } };
 // QL is the level in use; a change in the menu writes the new level into it and each part that reads it once, when it is
 // built, re-reads it in its hook (qlHooks), so the ride goes on without a reload
 const QL = { ...QLS[QUALITY] }, qlHooks = [];
@@ -1075,12 +1076,27 @@ function speckleTex(size, base, spread, count) {
   return t;
 }
 /* ---------- seasons: spring, summer, autumn, winter (see setSeason below); these are shared by the materials ---------- */
+const GVN = `float gh(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float gvn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + vec2(1, 1)), f.x), f.y); }`;
 const uGrassTint = { value: new THREE.Color(1, 1, 1) }, uSnowCover = { value: 0 }, uLeafGrey = { value: 0 }, uThin = { value: 0 };
 const seasonal = {};
 let treesFor = () => {}, treesDrop = () => {};
 let treeImpostorsFresh = null, treeSplit = null, addHousesLive = null, reloadTreeData = () => {}, rebuildWater = () => {}, waterWorld = new THREE.Group(); const treeAt = { x: 0, z: 0 };
 const treeCells = [];             // the trees in 600 m squares, so the ones out of sight are not drawn              // the meshes and materials a season changes, filled in as they are built
 const rockMap = imgTex(imgRock, true);
+// the grassy ground's colour, the same for the land and for the verge. Close by it lies in the shade of the grass standing
+// on it: darker and greener, so the gaps between the tufts do not show as bright bare spots
+const GROUND_GC = uv => `vec3 gc = mix(texture2D(map, ${uv}).rgb, texture2D(map, (${uv}) * 0.137).rgb, 0.15);
+    gc = mix(gc, vec3(gc.g * 0.6, gc.g * 1.05, gc.g * 0.35), 0.4);                       // lean the bare ground toward the grass colour, so the meadow's edge doesn't show
+    gc *= uGrassTint;                                                                      // the season's grass
+    {                                                                                      // big soft patches across the meadows: lusher and drier ground, mown at other times
+      vec2 w = (${uv}) * 4.;
+      float p1 = gvn(w / 170.), p2 = gvn(w / 55. + 7.3), p3 = gvn(w / 19. + 3.1);
+      float pat = p1 * 0.55 + p2 * 0.3 + p3 * 0.15;
+      gc *= 0.84 + 0.3 * pat;
+      gc = mix(gc, gc * vec3(1.12, 1.02, 0.62), smoothstep(0.55, 0.8, p2 * 0.6 + p1 * 0.4) * 0.55);   // dry, yellower
+    }
+    gc *= mix(vec3(1.), vec3(0.6, 0.72, 0.55), 1. - smoothstep(70., 125., length(vViewPosition)));`;
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
 terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the steeps, snow up high; a second, larger sample hides the tiling
   s.uniforms.uRock = { value: rockMap }; s.uniforms.uSunAmt = uSunAmt; s.uniforms.uGrassTint = uGrassTint; s.uniforms.uSnowCover = uSnowCover;
@@ -1089,16 +1105,7 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
     float gh(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float gvn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + vec2(1, 1)), f.x), f.y); }
 ` + s.fragmentShader.replace('#include <map_fragment>', `
-    vec3 gc = mix(texture2D(map, vMapUv).rgb, texture2D(map, vMapUv * 0.137).rgb, 0.15);
-    gc = mix(gc, vec3(gc.g * 0.6, gc.g * 1.05, gc.g * 0.35), 0.4);                       // lean the bare ground toward the grass colour, so the meadow's edge doesn't show
-    gc *= uGrassTint;                                                                      // the season's grass
-    {                                                                                      // big soft patches across the meadows: lusher and drier ground, mown at other times
-      vec2 w = vMapUv * 4.;
-      float p1 = gvn(w / 170.), p2 = gvn(w / 55. + 7.3), p3 = gvn(w / 19. + 3.1);
-      float pat = p1 * 0.55 + p2 * 0.3 + p3 * 0.15;
-      gc *= 0.84 + 0.3 * pat;
-      gc = mix(gc, gc * vec3(1.12, 1.02, 0.62), smoothstep(0.55, 0.8, p2 * 0.6 + p1 * 0.4) * 0.55);   // dry, yellower
-    }
+    ${GROUND_GC('vMapUv')}
     vec3 r1 = texture2D(uRock, vMapUv * 0.3).rgb, r2 = texture2D(uRock, vMapUv * 0.041).rgb, r3 = texture2D(uRock, vMapUv * 0.009).rgb;
     float l2 = dot(r2, vec3(0.333)), l3 = dot(r3, vec3(0.333));
     vec3 rc = mix(r1, r2, 0.4) * (0.35 + l2 * 1.2 + l3 * 1.6);                          // light and dark bands across whole rock faces
@@ -1193,10 +1200,33 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
   return g;
 }
 const meta = i => { if (!RM) return 0; const r = Math.max(0, Math.min(RM.length - 1, Math.round(i / N * (RM.length - 1)))), m0 = RM[r], m = inRing && inRing[i] ? (m0 | 1) & ~6 : m0; return m & 8 && (!HOUSES_NEAR || HOUSES_NEAR[r]) ? m : m & ~6; };   // round a roundabout: no lines, no pavements
+// the asphalt scan has the same long cracks in every 3 m: only the clean stretch between them is used. Cracks, patches and
+// changes of age are added by the road's shader, different all along the route
+function scanPiece(g, img, x, y, w, h, mirrored) {
+  g.save(); g.translate(x + (mirrored ? w : 0), y); if (mirrored) g.scale(-1, 1);
+  g.drawImage(img, img.width * 0.175, 0, img.width * 0.43, img.height, 0, 0, w + 0.5, h); g.restore();
+}
+function crackTex() {        // cracks in 7 x 14 m of road, as a mask; none reaches the ends, so the pieces can be mixed freely
+  const W = 1024, Hh = 2048, [c, g] = canvas2d(W, Hh); g.fillStyle = '#000'; g.fillRect(0, 0, W, Hh); g.lineCap = g.lineJoin = 'round';
+  const run = (x, y, a, n, w, wild, al) => {
+    for (let k = 0; k < n; k++) {
+      const x0 = x, y0 = y; a += (rnd() - 0.5) * wild; const b = a + (rnd() - 0.5) * 1.1, st = 5 + rnd() * 7;
+      x += Math.cos(b) * st; y += Math.sin(b) * st; if (y < 30 || y > Hh - 30 || x < 0 || x > W) return;
+      const f = al * Math.min(1, (n - k) / 14) * (0.6 + 0.4 * rnd());
+      g.strokeStyle = `rgba(255,255,255,${f})`; g.lineWidth = w * (0.5 + rnd()); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x, y); g.stroke();
+      if (w > 1.2 && rnd() < 0.035) run(x, y, a + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.8), 8 + rnd() * 22 | 0, w * 0.6, wild, al * 0.8);
+    }
+  };
+  run(W * 0.52, 90, 1.57, 210, 2.6, 0.12, 0.8);                                   // along the joint of the two lanes
+  run(W * 0.16, 700, 1.6, 90, 2, 0.16, 0.7); run(W * 0.86, 240, 1.55, 60, 1.8, 0.16, 0.65);
+  for (const y of [0.24, 0.61, 0.83]) run(W * (0.02 + rnd() * 0.25), Hh * y, (rnd() - 0.5) * 0.2, 60 + rnd() * 70 | 0, 2, 0.14, 0.75);   // across
+  for (let i = 0; i < 26; i++) run(W * (0.72 + rnd() * 0.12), Hh * (0.36 + rnd() * 0.12), rnd() * 6.28, 7 + rnd() * 9 | 0, 1.6, 0.4, 0.6);       // crazed ground in a wheel track
+  const t = new THREE.CanvasTexture(c); t.anisotropy = MAX_ANISO; return t;
+}
 function asphaltTex(paint = true) {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
-  for (let x = 0; x < W; x += 439) for (let y = 0; y < Hh; y += 512) g.drawImage(imgAsphalt, x, y, 439, 512);   // 3 m scan tiles
+  for (let y = 0; y < Hh; y += 512) for (let k = 0; k * 188 < W; k++) scanPiece(g, imgAsphalt, k * 188, y, 188, 512, k & 1);   // the scan's part without cracks, 1.3 m wide, every second one mirrored
   g.fillStyle = 'rgba(8,8,12,0.06)'; g.fillRect(0, 0, W, Hh);                                                     // damp
   // a road kept in repair: the scan's own cracks and patches washed out under an even surface, its fine grain kept
   g.fillStyle = 'rgba(92,90,86,0.5)'; g.fillRect(0, 0, W, Hh);
@@ -1205,17 +1235,6 @@ function asphaltTex(paint = true) {
     const gr = g.createLinearGradient((x - 0.06) * W, 0, (x + 0.06) * W, 0);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.17)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect((x - 0.06) * W, 0, 0.12 * W, Hh);
-  }
-  for (let i = 0; i < 1; i++) {                        // a repair patch
-    const w = 120 + rnd() * 200, h = 200 + rnd() * 400;
-    g.fillStyle = 'rgba(18,18,20,0.13)'; g.fillRect(rnd() * (W - w), rnd() * (Hh - h), w, h);
-  }
-  g.lineCap = 'round';
-  for (let i = 0; i < 3; i++) {                        // a few cracks, only along a third of the texture: older stretches between newer ones
-    let x = rnd() * W, y = rnd() * Hh * 0.35, a = rnd() * 6.28;
-    g.strokeStyle = 'rgba(10,10,12,0.75)'; g.lineWidth = 1 + rnd() * 2; g.beginPath(); g.moveTo(x, y);
-    for (let k = 0, n = 20 + rnd() * 50; k < n; k++) { a += (rnd() - 0.5) * 1.1; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
-    g.stroke();
   }
   if (paint) {
     g.fillStyle = 'rgba(224,220,206,0.92)';              // paint
@@ -1347,7 +1366,10 @@ if (BK) {
 }
 yield;
 const asphaltMap = once('asphaltMap', () => asphaltTex());
-const asphaltNormal = once('asphaltNormal', () => { const t = imgTex(imgAsphaltN); t.repeat.set(7 / 3, 4); return t; });   // (used gently: the scan's deep cracks are not this road's)
+const asphaltNormal = once('asphaltNormal', () => { const [c, g] = canvas2d(1024, 1024);        // (the same clean stretch, and mirrored: there its left and right swap)
+  scanPiece(g, imgAsphaltN, 0, 0, 512, 1024, false); scanPiece(g, imgAsphaltN, 512, 0, 512, 1024, true);
+  g.globalCompositeOperation = 'difference'; g.fillStyle = '#f00'; g.fillRect(512, 0, 512, 1024);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = MAX_ANISO; t.repeat.set(7 / 2.57, 4); return t; });   // (used gently: the scan's deep cracks are not this road's)
 // where a side road leaves the route: [i * 2] on the left, [i * 2 + 1] on the right. The edge line stops across its mouth,
 // and the verge folds away, so the side road meets the asphalt directly.
 mouth = new Uint8Array(N * 2);
@@ -1381,16 +1403,23 @@ const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
   const m = new Float32Array((N + 1) * 4);
   for (let i = 0; i <= N; i++) { const j = i % N; m.set([mouth[j * 2], mouth[j * 2 + 1], mouth[j * 2], mouth[j * 2 + 1]], i * 4); }
   roadGeo.setAttribute('aMouth', new THREE.BufferAttribute(m, 2));
+  // where the asphalt ends in a verge (no kerb, bridge or junction): the road's width there, else 0. Its edge is ragged
+  const e = new Float32Array((N + 1) * 4);
+  for (let i = 0; i <= N; i++) { const j = i % N, w = halfW(j) * 2, f = k => onBridge[j] || mouth[j * 2 + k] || meta(j) & (k ? 4 : 2) ? 0 : w; e.set([f(0), f(1), f(0), f(1)], i * 4); }
+  roadGeo.setAttribute('aVerge', new THREE.BufferAttribute(e, 2));
 }
 const asphaltPlain = once('asphaltPlain', () => asphaltTex(false)), asphaltCentre = once('asphaltCentre', () => asphaltTex('centre')), asphaltEdges = once('asphaltEdges', () => asphaltTex('edges'));
+const crackMap = once('crackMap', crackTex), gravelTex = once('gravelTex', () => imgTex(imgGravel, true));
 road = new THREE.Mesh(roadGeo, once('roadMat', () =>
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 })));
 road.receiveShadow = true;
 scene.add(road);
 road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
+  s.uniforms.uCrack = { value: crackMap }; s.uniforms.uGravel = { value: gravelTex }; s.uniforms.uSnowCover = uSnowCover;
   s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uPlain = { value: asphaltPlain }; s.uniforms.uCentre = { value: asphaltCentre }; s.uniforms.uEdges = { value: asphaltEdges };
-  s.vertexShader = 'attribute vec2 aMouth; attribute float aPlain; attribute float aEdges; varying float vPlain; varying float vEdges; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vEdges = aEdges; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth;');
-  s.fragmentShader = `uniform float uTime, uRain; uniform sampler2D uPlain, uCentre, uEdges; varying float vPlain; varying float vEdges; varying vec3 vWp; varying vec2 vMouth;
+  s.vertexShader = 'attribute vec2 aVerge; varying vec2 vVerge; attribute vec2 aMouth; attribute float aPlain; attribute float aEdges; varying float vPlain; varying float vEdges; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vEdges = aEdges; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth; vVerge = aVerge;');
+  s.fragmentShader = `uniform float uSnowCover; uniform sampler2D uCrack, uGravel; varying vec2 vVerge; ${GVN}
+    uniform float uTime, uRain; uniform sampler2D uPlain, uCentre, uEdges; varying float vPlain; varying float vEdges; varying vec3 vWp; varying vec2 vMouth;
     vec2 rip(vec2 p, float t){
       vec2 i = floor(p), f = fract(p) - 0.5;
       float h1 = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h1 * 57.31 + 0.37);
@@ -1402,7 +1431,38 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     vec2 mUv = vMapUv;                       // across a junction's mouth, take plain asphalt from beside the edge line instead
     if (vMouth.x > 0.5 && mUv.x < 0.075) mUv.x += 0.11;
     if (vMouth.y > 0.5 && mUv.x > 0.925) mUv.x -= 0.11;
-    diffuseColor *= mix(mix(mix(texture2D(map, mUv), texture2D(uEdges, mUv), clamp(vEdges, 0., 1.)), texture2D(uCentre, mUv), clamp(vPlain, 0., 1.)), texture2D(uPlain, mUv), clamp(vPlain - 1., 0., 1.));`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    diffuseColor *= mix(mix(mix(texture2D(map, mUv), texture2D(uEdges, mUv), clamp(vEdges, 0., 1.)), texture2D(uCentre, mUv), clamp(vPlain, 0., 1.)), texture2D(uPlain, mUv), clamp(vPlain - 1., 0., 1.));
+    float crumb = 0.;
+    ${XMAS ? '' : `{
+      float sm = vMapUv.y * 12., lat = vMapUv.x;                                 // metres along the route, 0 to 1 across
+      float old = smoothstep(0.42, 0.68, gvn(vec2(sm / 170., 3.7)) * 0.7 + gvn(vec2(sm / 47., 9.1)) * 0.3);        // newer and older stretches
+      vec3 rd = diffuseColor.rgb * (0.93 + 0.1 * gvn(vec2(sm / 60., 1.3)) + 0.08 * gvn(vec2(sm / 5., lat * 3.)));
+      rd = mix(rd, rd * vec3(1.05, 1.03, 0.98), old);
+      float q = floor(sm / 23.), h1 = gh(vec2(q, 5.)), h2 = gh(vec2(q, 11.)), h3 = gh(vec2(q, 17.));               // a mended patch now and then
+      if (h1 < 0.1 + 0.3 * old) {
+        vec2 hs = vec2(0.09 + 0.13 * h2, 0.9 + 3.6 * h3), at = vec2(h2 < 0.5 ? 0.27 : 0.73, 5. + 13. * h3), d = abs(vec2(lat, sm - q * 23.) - at) - hs;
+        float out1 = max(d.x * 7., d.y), aa = fwidth(sm) + 0.01;
+        rd *= mix(1., 0.8, 1. - smoothstep(-aa, aa, out1)); rd *= mix(1., 0.72, (1. - smoothstep(0.025, 0.045 + aa, abs(out1))) * min(1., 0.05 / aa));
+      }
+      float cq = floor(sm / 14.), c1 = gh(vec2(cq, 23.)), c2 = gh(vec2(cq, 29.));                                    // cracks: which piece, which way round
+      vec2 cu = vec2(lat, fract(sm / 14.)), gx = vec2(dFdx(lat), dFdx(sm) / 14.), gy = vec2(dFdy(lat), dFdy(sm) / 14.);
+      if (c1 < 0.5) { cu.x = 1. - cu.x; gx.x = -gx.x; gy.x = -gy.x; } if (c2 < 0.5) { cu.y = 1. - cu.y; gx.y = -gx.y; gy.y = -gy.y; }
+      float ck = textureGrad(uCrack, cu, gx, gy).r * step(gh(vec2(cq, 31.)), 0.12 + 0.75 * old);
+      rd *= 1. - 0.72 * ck;
+      // the edge: broken off a little here and there, with grit, earth and grass over it
+      float e = min(vVerge.x > 3.5 ? lat * vVerge.x : 9., vVerge.y > 3.5 ? (1. - lat) * vVerge.y : 9.);
+      if (e < 0.6) {
+        float n = gvn(vWp.xz * 0.9) * 0.5 + gvn(vWp.xz * 4.3) * 0.3 + gvn(vWp.xz * 17.) * 0.2, lim = 0.02 + 0.42 * max(0., n - 0.28);
+        crumb = 1. - smoothstep(lim - 0.02, lim + 0.015, e);
+        rd *= 1. - 0.3 * (1. - smoothstep(0., 0.07, abs(e - lim - 0.03)));
+        float dust = (1. - smoothstep(lim, lim + 0.3, e)) * gvn(vWp.xz * 7.) * 0.5;
+        vec3 gr = texture2D(uGravel, vWp.xz * 0.55).rgb * vec3(0.62, 0.6, 0.56);
+        rd = mix(rd, gr, max(crumb, dust)); rd = mix(rd, vec3(0.8, 0.82, 0.86), uSnowCover * max(crumb, dust));
+      }
+      diffuseColor.rgb = rd;
+    }`}`).replace('#include <roughnessmap_fragment>', `
+    // the damp map's glassy pools belong to the rain: on a dry road they are hardly there
+    float roughnessFactor = mix(roughness * mix(0.8, texture2D(roughnessMap, vRoughnessMapUv).g, 0.12 + 0.88 * smoothstep(0., 0.2, uRain)), 1., crumb);`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     if (uRain > 0.01) {
       vec2 rp = rip(vWp.xz * 3.2, uTime) + rip(vWp.xz * 2.1 + 13.7, uTime * 0.9 + 3.);
       normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
@@ -1410,11 +1470,34 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
 };
 
 yield;
-shoulderMat = once('shoulderMat', () => new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 }));
+// grit at the asphalt, then grass that takes on the colour of the ground it runs into (color: that ground's own)
+shoulderMat = once('shoulderMat', () => {
+  if (XMAS) return new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
+  const m = new THREE.MeshStandardMaterial({ map: imgTex(imgGrass, true), roughness: 1, vertexColors: true });
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, { uGravel: { value: gravelTex }, uGrassTint, uSnowCover });
+    s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    s.fragmentShader = `uniform sampler2D uGravel; uniform vec3 uGrassTint; uniform float uSnowCover; varying vec3 vWp; ${GVN}\n` + s.fragmentShader.replace('#include <map_fragment>', `
+    vec2 w = vWp.xz; float d = vMapUv.x * 3.3;                                    // metres from the asphalt
+    float n = gvn(w * 0.7) * 0.45 + gvn(w * 3.1) * 0.35 + gvn(w * 13.) * 0.2;
+    float grit = 1. - smoothstep(-0.12, 0.12, d - 0.12 - 1.1 * max(0., n - 0.3));
+    ${GROUND_GC('w / 4.')}
+    vec3 gg = texture2D(uGravel, w * 0.55).rgb * vec3(0.62, 0.6, 0.56);
+    gc = mix(mix(gc, vec3(0.8, 0.82, 0.86), uSnowCover * 0.95), mix(gg, vec3(0.8, 0.82, 0.86), uSnowCover * 0.6), grit);
+    diffuseColor.rgb *= gc;`).replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vColor, vec3(1.), max(grit, uSnowCover));');
+  };
+  return m;
+});
+const vergeColour = (g, outer) => {               // each point the colour of the ground beside the road there
+  const c = new Float32Array((N + 1) * 6);
+  for (let i = 0; i <= N; i++) { const j = i % N, o = (halfW(j) + 3.6) * (outer ? 1 : -1), a = tileAttr(P[j].x + R[j].x * o, P[j].z + R[j].z * o), q = a ? a.t.col : [0.8, 0.95, 0.7], k = a ? a.k * 3 : 0; c.set([q[k], q[k + 1], q[k + 2], q[k], q[k + 1], q[k + 2]], i * 6); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+};
 for (const [g, outer] of [[strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), 0], [strip(3.5, 0.005, 6.8, -0.72, 0, 1, LEN / 5), 1]]) {
   const pos = g.attributes.position.array;
   for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || meta(i % N) & (outer ? 4 : 2)) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];   // fold the verge away over a bridge, and across a junction
   g.computeVertexNormals();
+  vergeColour(g, outer);
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
@@ -1437,13 +1520,13 @@ yield;
   for (const outer of [0, 1]) {
     const s = outer ? 1 : -1, any = (() => { for (let i = 0; i < N; i++) if (meta(i) & (outer ? 4 : 2)) return true; return false; })();
     if (!any) continue;
-    const mk = (a, ya, b, yb) => outer ? strip(s * a, ya, s * b, yb, 0, 1, LEN / 5) : strip(s * b, yb, s * a, ya, 0, 1, LEN / 5);
-    const parts = [[() => mk(3.5, 0, 3.5, 0.12), kerbMat], [() => mk(3.5, 0.12, 3.8, 0.12), kerbMat], [() => mk(3.8, 0.12, 5.4, 0.12), paveMat], [() => mk(5.4, 0.12, 6.8, -0.72), shoulderMat]];
+    const mk = (a, ya, b, yb, u = 0) => outer ? strip(s * a, ya, s * b, yb, 0, 1, LEN / 5) : strip(s * b, yb, s * a, ya, u, 1 - u, LEN / 5);
+    const parts = [[() => mk(3.5, 0, 3.5, 0.12), kerbMat], [() => mk(3.5, 0.12, 3.8, 0.12), kerbMat], [() => mk(3.8, 0.12, 5.4, 0.12), paveMat], [() => mk(5.4, 0.12, 6.8, -0.72, 1), shoulderMat]];
     for (const [gf, m] of parts) {
       const g = gf();
       const pos = g.attributes.position.array;
       for (let i = 0; i <= N; i++) if (onBridge[i % N] || mouth[(i % N) * 2 + outer] || !(meta(i % N) & (outer ? 4 : 2))) for (let c = 0; c < 3; c++) pos[i * 6 + outer * 3 + c] = pos[i * 6 + (1 - outer) * 3 + c];
-      g.computeVertexNormals();
+      g.computeVertexNormals(); if (m === shoulderMat) vergeColour(g, outer);
       const me = new THREE.Mesh(g, m); me.receiveShadow = true; scene.add(me);
       yield;
     }
@@ -2491,71 +2574,65 @@ if (XMAS) {
   pineGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm.slice(), 3)); pineGeo.setIndex(idx.slice());
   const pineMat = new THREE.MeshStandardMaterial({ map: boughMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
   const pineTrunk = new THREE.CylinderGeometry(0.06, 0.24, 10.8, 6).translate(0, 5.4, 0);
-  if (real && !real.alpine) {      // broadleaf (German and English courses): a rounded crown made of leaf cards, in place of the pine boughs
-    pos.length = uv.length = nrm.length = idx.length = 0;
-    const [lc, lg] = canvas2d(256, 256);
-    for (let i = 0; i < 760; i++) {
-      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 116, l = 20 + rnd() * 42 | 0;
-      lg.fillStyle = `rgb(${l * 0.8 | 0},${l + 30},${l * 0.42 | 0})`;
-      lg.beginPath(); lg.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.88, 5 + rnd() * 7, 3 + rnd() * 4, rnd() * 3.14, 0, 6.283); lg.fill();
-    }
-    treeMap = new THREE.CanvasTexture(lc); treeMap.colorSpace = THREE.SRGBColorSpace; treeMap.anisotropy = 4;
-    const C = new V3(0, 7, 0), quad = corners => {
-      const base = pos.length / 3;
-      corners.forEach(([x, y, z], k) => {
-        pos.push(x, y, z); uv.push(k === 0 || k === 3 ? 0 : 1, k < 2 ? 0 : 1);
-        const n = new V3(x, y + 1.5, z).sub(C).normalize(); nrm.push(n.x, n.y, n.z);       // shade it like a ball, not a set of cards
-      });
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    };
-    for (const a of [0, 1.047, 2.094]) { const cx = Math.cos(a) * 4.2, cz = Math.sin(a) * 4.2; quad([[-cx, 3.2, -cz], [cx, 3.2, cz], [cx, 10.8, cz], [-cx, 10.8, -cz]]); }
-    for (const y of [5.6, 8.2]) quad([[-3.7, y, -3.7], [3.7, y, -3.7], [3.7, y, 3.7], [-3.7, y, 3.7]]);
-  }
   const folGeo = new THREE.BufferGeometry();
   folGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   folGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   folGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   folGeo.setIndex(idx);
-  // leaves are matt and let little of the sky's sheen through: with the crown shaded like a ball, a stronger sheen turned
-  // the top of every crown and its level cards a pale grey
-  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });
-  folMat.onBeforeCompile = s => {
-    s.uniforms.uTime = uTime; s.uniforms.uLeafGrey = uLeafGrey; s.uniforms.uThin = uThin;
-    s.fragmentShader = 'uniform float uLeafGrey, uThin;\n' + s.fragmentShader.replace('#include <map_fragment>', `
-      // leaves fall: in autumn a few patches of each crown go, in winter most of it, leaving the twigs
-      if (uThin > 0. && fract(sin(dot(floor(vMapUv * vec2(22., 30.)), vec2(12.9898, 78.233))) * 43758.5453) < uThin) discard;
-      vec4 leaf = texture2D(map, vMapUv);                // autumn and winter: the leaves' own green gives way to the tree's colour
-      float grey = uLeafGrey;
+  // leaves are matt and let little of the sky's sheen through. The crown is lit like a ball (the cards' normals point out
+  // of it), darker inside and below (aLeaf.x, worked out when the tree is grown), and glows a little against the sun
+  const sway = s => { s.uniforms.uTime = uTime; s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec4 wp = instanceMatrix * vec4(0., 0., 0., 1.);
+        transformed.x += sin(uTime * 1.1 + wp.x * 0.13 + wp.z * 0.09) * 0.0018 * position.y * position.y;
+        transformed.z += sin(uTime * 0.9 + wp.z * 0.11) * 0.0013 * position.y * position.y;
+      #endif`); };
+  // leaves fall: in autumn a few patches of each crown go, in winter the bare twigs are left (the right half of the
+  // picture). Further off the small gaps between the leaves blur to half-clear pixels: they are made up for, or the crown
+  // would thin out with distance
+  const LEAF = `
+      vec2 leafUv = vec2(vMapUv.x * 0.5 + (uThin > 0.5 ? 0.5 : 0.), vMapUv.y);
+      float leafMip = max(0., 0.5 * log2(max(dot(dFdx(vMapUv), dFdx(vMapUv)), dot(dFdy(vMapUv), dFdy(vMapUv))) * 262144.));
+      if (uThin > 0. && uThin < 0.5 && fract(sin(dot(floor(vMapUv * 12.) + floor(vLeaf.y * 97.), vec2(12.9898, 78.233))) * 43758.5453) < uThin) discard;
+      if (uThin > 0.5 && fract(vLeaf.y * 7.3) < 0.5) discard;          // (bare twigs are finer than a card can show: every other card is enough)
+      vec4 leaf = texture2D(map, leafUv);
+      leaf.rgb /= max(leaf.a, 0.15); leaf.a *= 1. + leafMip * (uThin > 0.5 ? 0.02 : 0.06);`;
+  const leafMat = map => {
+    const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });
+    m.onBeforeCompile = s => {
+      sway(s); s.uniforms.uLeafGrey = uLeafGrey; s.uniforms.uThin = uThin;
+      s.vertexShader = 'attribute vec2 aLeaf; varying vec2 vLeaf;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLeaf = aLeaf;');
+      s.fragmentShader = 'uniform float uLeafGrey, uThin; varying vec2 vLeaf;\n' + s.fragmentShader.replace('#include <map_fragment>', LEAF + `
+      float grey = uLeafGrey;                            // autumn and winter: the leaves' own green gives way to the tree's colour
       #ifdef USE_INSTANCING_COLOR
         grey = max(grey, step(1.5, vColor.r));            // a tree in blossom
       #endif
       diffuseColor *= vec4(mix(leaf.rgb, vec3(dot(leaf.rgb, vec3(0.3, 0.59, 0.11)) * 2.3), grey), leaf.a);
-      // a card seen edge-on shows as a flat pale plate (the level ones in a crown, from the road below): it thins out
-      // and is gone before it is edge-on
-      #ifdef STANDARD                                    // (not in the shadow's depth pass, which shares this code)
-      {
+      diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 0.76) * vLeaf.x * (0.86 + 0.28 * vLeaf.y);
+      #ifdef STANDARD
+      {                                                  // a card seen edge-on is a flat streak: gone before it is edge-on
         vec3 fn = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-        float facing = abs(dot(fn, normalize(vViewPosition)));
-        diffuseColor.a *= step(0.24, facing);
-        float level = abs((vec4(fn, 0.) * viewMatrix).y);       // a level card lies inside the crown, under the leaves above it
-        diffuseColor.rgb *= mix(1., 0.55, smoothstep(0.6, 0.9, level));
-        float ll = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-        diffuseColor.rgb = max(mix(vec3(ll), diffuseColor.rgb, 1.15), 0.);
+        diffuseColor.a *= smoothstep(0.06, 0.22, abs(dot(fn, normalize(vViewPosition))));
       }
+      #endif`)
+        .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;
+      #if NUM_DIR_LIGHTS > 0                             // the sun through the leaves
+        reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.15, 1.2, 0.5) * RECIPROCAL_PI * 0.45 * max(0., -dot(normal, directLight.direction)) * vLeaf.x;
       #endif`);
-    s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      #ifdef USE_INSTANCING
-        vec4 wp = instanceMatrix * vec4(0., 0., 0., 1.);
-        transformed.x += sin(uTime * 1.1 + wp.x * 0.13 + wp.z * 0.09) * 0.022 * position.y;
-        transformed.z += sin(uTime * 0.9 + wp.z * 0.11) * 0.016 * position.y;
-      #endif`);
-    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
-      THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
-      // no shine: with the crown shaded like a ball, the sun's glint at its edges (where it is seen side-on) turned the
-      // top of every crown a pale grey
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;');
+    };
+    // the shadow has the same gaps, and loses its leaves with the tree
+    const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.4 });
+    d.onBeforeCompile = s => { s.uniforms.uThin = uThin;
+      s.vertexShader = 'attribute vec2 aLeaf; varying vec2 vLeaf;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLeaf = aLeaf;');
+      s.fragmentShader = 'uniform float uThin; varying vec2 vLeaf;\n' + s.fragmentShader.replace('#include <map_fragment>', LEAF + '\n diffuseColor.a *= leaf.a;'); };
+    m.userData.depth = d; return m;
   };
-  const trunkGeo = real ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
+  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.7 });     // (the boughs of the valley's and the Alps' pines)
+  folMat.onBeforeCompile = s => { sway(s); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;'); };
+  const trunkGeo = new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
   // Trees are laid out tile by tile (1 km), when the tile is built near the rider, and taken down again with it. The same
   // tile always gets the same trees.
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
@@ -2621,7 +2698,8 @@ if (XMAS) {
   }
   };
   buildWater(waterWorld); scene.add(waterWorld); rebuildWater = buildWater;
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
+  const barkTex = k => { const t = new THREE.CanvasTexture(barkCanvas(k)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const trunkMat = new THREE.MeshStandardMaterial({ map: barkTex('brown'), color: 0xb0a698, roughness: 1 }); trunkMat.onBeforeCompile = sway;
   const fh2 = (x, z) => { const v = Math.sin(Math.floor(x) * 12.9898 + Math.floor(z) * 78.233) * 43758.5453; return v - Math.floor(v); };     // the same tree for the same spot, every time
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const fols = []; let off = 0;
@@ -2632,12 +2710,25 @@ if (XMAS) {
   const kindAt = (x, z, small) => {
     if (!mixed) return 0;
     const h = fh2(x, z), u = real.landuse(x, z);
+    if (small && small < 0.5 && u !== 4) return h < 0.08 ? 1 : 4;      // bushes
     if (real.wood(x, z)) return h < 0.36 ? 1 : h < 0.44 ? 2 : 0;
     if (u === 4) return 3;
-    if (small && small < 0.5) return h < 0.15 ? 1 : 0;            // bushes and young trees
     return h < 0.12 ? 1 : h < 0.32 ? 2 : h < 0.45 ? 3 : 0;
   };
-  const birchMat = new THREE.MeshStandardMaterial({ color: 0xcfc9bd, roughness: 0.9 });
+  // the kinds as drawn: leaves and wood, whole (close by) and simpler (mid). 4 is a bush. The pines have one shape for both.
+  const MODELS = (() => {
+    const pine = mixed ? { fol: pineGeo, mat: pineMat, wood: pineTrunk, bark: trunkMat } : { fol: folGeo, mat: folMat, wood: trunkGeo, bark: trunkMat };
+    pine.folC = pine.fol; pine.woodC = pine.wood; pine.shot = 'pine';
+    if (!mixed) return [pine, pine, pine, pine, pine];
+    const lm = {}, bm = { brown: trunkMat };
+    const mk = k => {
+      const t = growTree(THREE, k), L = t.spec.leaf, B = t.spec.bark;
+      if (!lm[L]) { const x = new THREE.CanvasTexture(leafCanvas(L)); x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 4; lm[L] = leafMat(x); }
+      if (!bm[B]) { bm[B] = new THREE.MeshStandardMaterial({ map: barkTex(B), roughness: 0.9 }); bm[B].onBeforeCompile = sway; }
+      return { fol: t.leaves.mid, folC: t.leaves.close, wood: t.bark.mid, woodC: t.bark.close, mat: lm[L], bark: bm[B], leafy: true };
+    };
+    return [mk('round'), pine, mk('narrow'), mk('broad'), mk('bush')];
+  })();
   function spotsFor(t) {
     const spots = [], inT = (x, z) => x >= t.x0 && x < t.x0 + TILE && z >= t.z0 && z < t.z0 + TILE, key = tkey(t.i, t.j), path = pathB.get(key) || [];
     if (real) {
@@ -2724,23 +2815,30 @@ if (XMAS) {
   const bakeTree = (geo, mat, tGeo, tMat) => {
     const box = new THREE.Box3().setFromBufferAttribute(geo.attributes.position).union(new THREE.Box3().setFromBufferAttribute(tGeo.attributes.position));
     const w = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 2, h = box.max.y - Math.max(0, box.min.y);
-    const rt = new THREE.WebGLRenderTarget(256, 512, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const rt = new THREE.WebGLRenderTarget(512, 512, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     const card = new THREE.PlaneGeometry(w, h).translate(0, h / 2 + Math.max(0, box.min.y), 0);
     const bill = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.35, roughness: 0.95, side: THREE.DoubleSide });
     bill.color = mat.color;                                                     // the season's tint of the leaves, shared
     bill.onBeforeCompile = sh => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
+        .replace('#include <normal_vertex>', 'vNormal = normalize(vec3((uv.x - 0.5) * 2.2, (uv.y - 0.42) * 1.8, 0.55));')     // (lit like a ball, as the crowns are)
         .replace('#include <project_vertex>', `
           vec4 ip = instanceMatrix * vec4(0., 0., 0., 1.);
           vec4 mvPosition = modelViewMatrix * ip;
           mvPosition.xy += vec2(transformed.x * length(instanceMatrix[0].xyz), transformed.y * length(instanceMatrix[1].xyz));
           gl_Position = projectionMatrix * mvPosition;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+          vec4 leaf = texture2D(map, vMapUv); leaf.rgb /= max(leaf.a, 0.15);
+          leaf.a *= 1. + 0.08 * max(0., 0.5 * log2(max(dot(dFdx(vMapUv), dFdx(vMapUv)), dot(dFdy(vMapUv), dFdy(vMapUv))) * 262144.));
+          diffuseColor *= leaf;`)
+        .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular *= 0.1; reflectedLight.indirectSpecular *= 0.3;');
     };
     const take = () => {
       const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-w / 2, w / 2, h + Math.max(0, box.min.y), Math.max(0, box.min.y), -50, 50);
-      const fm = new THREE.MeshBasicMaterial({ map: mat.map, alphaTest: mat.alphaTest, side: THREE.DoubleSide }), tm = new THREE.MeshBasicMaterial({ color: tMat.color });
-      if (mat.onBeforeCompile && mat === folMat) { fm.onBeforeCompile = mat.onBeforeCompile; fm.customProgramCacheKey = () => 'bake-leaves'; }   // the season's thinning and grey, as on the real leaves
+      const fm = new THREE.MeshBasicMaterial({ map: mat.map, alphaTest: mat.alphaTest, side: THREE.DoubleSide }), tm = new THREE.MeshBasicMaterial({ color: tMat.color, map: tMat.map });
+      if (mat.userData.depth) { fm.onBeforeCompile = mat.onBeforeCompile; fm.customProgramCacheKey = () => 'bake-leaves'; }   // the season's thinning and grey, as on the real leaves
       sc.add(new THREE.Mesh(geo, fm), new THREE.Mesh(tGeo, tm));
       const keep = [renderer.getRenderTarget(), renderer.getClearColor(new THREE.Color()), renderer.getClearAlpha(), renderer.shadowMap.autoUpdate];
       renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.shadowMap.autoUpdate = false;
@@ -2758,30 +2856,45 @@ if (XMAS) {
     const x = treeAt.x, z = treeAt.z;
     if (!force && Math.hypot(x - S.x, z - S.z) < 25 && uTime.value - S.t < 3) return;
     S.x = x; S.z = z; S.t = uTime.value;
-    const R2 = QL.treeNear * QL.treeNear, n = S.px.length, M = S.srcM, C = S.srcC.array;
-    const fm = S.fol.instanceMatrix.array, tm = S.trunk.instanceMatrix.array, bm = S.bill.instanceMatrix.array, fc = S.fol.instanceColor.array, bc = S.bill.instanceColor.array;
-    let a = 0, b = 0;
+    const R1 = QL.treeClose * QL.treeClose, R2 = QL.treeNear * QL.treeNear, n = S.px.length, M = S.srcM, C = S.srcC.array;
+    const put = [S.near, S.mid, S.far], cnt = [0, 0, 0];
     for (let i = 0; i < n; i++) {
-      const src = M.subarray(i * 16, i * 16 + 16), c = C.subarray(i * 3, i * 3 + 3);
-      if ((S.px[i] - x) ** 2 + (S.pz[i] - z) ** 2 < R2) { fm.set(src, a * 16); tm.set(src, a * 16); fc.set(c, a * 3); a++; }
-      else { bm.set(src, b * 16); bc.set(c, b * 3); b++; }
+      const d = (S.px[i] - x) ** 2 + (S.pz[i] - z) ** 2, L = d < R1 ? 0 : d < R2 ? 1 : 2, k = cnt[L]++;
+      if (L === 0 && k >= S.cap) grow(S, n);
+      const [fol, wood] = put[L], src = M.subarray(i * 16, i * 16 + 16);
+      fol.instanceMatrix.array.set(src, k * 16); fol.instanceColor.array.set(C.subarray(i * 3, i * 3 + 3), k * 3);
+      if (wood) wood.instanceMatrix.array.set(src, k * 16);
     }
-    S.fol.count = S.trunk.count = a; S.bill.count = b;
-    for (const at of [S.fol.instanceMatrix, S.trunk.instanceMatrix, S.bill.instanceMatrix, S.fol.instanceColor, S.bill.instanceColor]) at.needsUpdate = true;
+    put.forEach(([fol, wood], L) => {
+      const was = fol.count; fol.count = cnt[L]; if (wood) wood.count = cnt[L];
+      if (!cnt[L] && !was) return;
+      fol.instanceMatrix.needsUpdate = fol.instanceColor.needsUpdate = true; if (wood) wood.instanceMatrix.needsUpdate = true;
+    });
+  };
+  qlHooks.push(() => { for (const c of treeCells) for (const S of c.sets) S.t = -1e9; });       // a new detail level: sorted anew at once
+  // room for the whole trees close by: a little at first (there are never many in one tile), more when it is needed
+  const grow = (S, n) => {
+    const to = Math.min(n, Math.max(64, S.cap * 2)); S.cap = to;
+    for (const m of S.near) {
+      const old = m.instanceMatrix.array; m.dispose();
+      m.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(to * 16), 16); m.instanceMatrix.array.set(old);
+      if (m.instanceColor) { const c = m.instanceColor.array; m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(to * 3), 3); m.instanceColor.array.set(c); }
+    }
   };
   treesFor = t => {
-    if (!IMP) IMP = [bakeTree(folGeo, folMat, trunkGeo, trunkMat), bakeTree(pineGeo, pineMat, pineTrunk, trunkMat)];
+    if (!IMP) { const shot = new Map(); IMP = MODELS.map(M => shot.get(M) || (shot.set(M, bakeTree(M.folC, M.mat, M.woodC, M.bark)), shot.get(M))); }
     if (t.trees) return;
     const keep = seed; seed = (Math.imul(t.i + 991, 73856093) ^ Math.imul(t.j + 577, 19349663)) >>> 0;
     const list0 = spotsFor(t), meshes = [], mine = [], sets = [];
-  for (const kind of [0, 1, 2, 3]) {
+  for (const kind of [0, 1, 2, 3, 4]) {
   const list = list0.filter(sp => kindAt(sp[0], sp[2], sp[3]) === kind); if (!list.length) continue;
-  const birch = kind === 2 && fh2(list[0][0] + 7, list[0][2]) < 0.5;
-  const fol = new THREE.InstancedMesh(kind === 1 ? pineGeo : folGeo, kind === 1 ? pineMat : folMat, list.length), trunk = new THREE.InstancedMesh(kind === 1 ? pineTrunk : trunkGeo, birch ? birchMat : trunkMat, list.length);
+  const Mo = MODELS[kind], cap = Math.min(64, list.length);
+  const fol = new THREE.InstancedMesh(Mo.fol, Mo.mat, list.length), trunk = new THREE.InstancedMesh(Mo.wood, Mo.bark, list.length);
+  const folC = new THREE.InstancedMesh(Mo.folC, Mo.mat, cap), trunkC = new THREE.InstancedMesh(Mo.woodC, Mo.bark, cap);
   list.forEach(([x, y, z, small], i) => {
     if (real) reseed(x, z, 8);
     const s = small ? small * (0.85 + rnd() * 0.3) : 0.9 + rnd() * 0.9;
-    const [kx, ky] = [[1, 1], [kind === 1 ? 0.9 : 1, kind === 1 ? 1.15 : 1], [0.55, 1.3], [1.3, 0.72]][kind];
+    const [kx, ky] = [[1, 1], [0.9, 1.15], [1, 1], [1, 1], [1, 0.95]][kind];
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * kx * (0.85 + rnd() * 0.3), s * ky, s * kx * (0.85 + rnd() * 0.3));
     m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
@@ -2806,12 +2919,14 @@ if (XMAS) {
   // as cards (treeSplit sorts them now and then as the rider moves on)
   const srcM = fol.instanceMatrix.array.slice(), srcC = fol.instanceColor;
   fol.computeBoundingSphere(); const sph = fol.boundingSphere.clone();
-  const imp = IMP[kind === 1 ? 1 : 0], bill = new THREE.InstancedMesh(imp.card, imp.bill, list.length);
+  const imp = IMP[kind], bill = new THREE.InstancedMesh(imp.card, imp.bill, list.length);
   bill.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
   fol.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
-  for (const m of [fol, trunk]) m.castShadow = true;
-  for (const m of [fol, trunk, bill]) { m.receiveShadow = true; m.boundingSphere = sph; m.count = 0; scene.add(m); meshes.push(m); }
-  const set = { px: Float32Array.from(list, sp => sp[0]), pz: Float32Array.from(list, sp => sp[2]), srcM, srcC, fol, trunk, bill, x: 1e9, z: 1e9, t: 0 };
+  folC.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+  for (const m of [fol, trunk, folC, trunkC]) m.castShadow = true;
+  if (Mo.mat.userData.depth) for (const m of [fol, folC]) m.customDepthMaterial = Mo.mat.userData.depth;
+  for (const m of [fol, trunk, folC, trunkC, bill]) { m.receiveShadow = true; m.boundingSphere = sph; m.count = 0; scene.add(m); meshes.push(m); }
+  const set = { px: Float32Array.from(list, sp => sp[0]), pz: Float32Array.from(list, sp => sp[2]), srcM, srcC, near: [folC, trunkC], mid: [fol, trunk], far: [bill], cap, x: 1e9, z: 1e9, t: 0 };
   sets.push(set); treeSplit(set, true);
   if (kind !== 1) { const e = { fol: { instanceColor: srcC }, base: srcC.array.slice(), off }; fols.push(e); mine.push(e); if (seasonal.apply) seasonal.apply(e); treeSplit(set, true); }     // spruce stays green in autumn and winter
   off += list.length;
@@ -2827,7 +2942,7 @@ if (XMAS) {
     for (const e of t.trees.fols) fols.splice(fols.indexOf(e), 1);
     t.trees = null;
   };
-  Object.assign(seasonal, { fols, folMat, pines: !real || real.alpine });
+  Object.assign(seasonal, { fols, pines: !real || real.alpine });
   if (EAGER) tileList.forEach(treesFor);
 }
 
@@ -3840,9 +3955,10 @@ function stepWeather(dt) {
   scene.fog.density = wx.fog; scene.fog.color.fromArray(wx.fogCol);
   const u = dome.material.uniforms; u.uA.value = wx.dome; u.uH.value.fromArray(wx.domeH); u.uZ.value.fromArray(wx.domeZ); u.uPaint.value = wx.paint;
   dome.position.copy(camera.position);
-  uCloud.value = wx.cloud; uMote.value = wx.mote; uLid.value = wxName === 'day' ? 0 : wx.dome;      // under a clear day's sky the clouds reach down to the hills uSunAmt.value = Math.min(1, wx.sun / 10); uWinLit.value = wx.lit;
+  uCloud.value = wx.cloud; uMote.value = wx.mote; uLid.value = wxName === 'day' ? 0 : wx.dome;      // under a clear day's sky the clouds reach down to the hills
+  uSunAmt.value = Math.min(1, wx.sun / 10); uWinLit.value = wx.lit;
   uCloudLit.value.fromArray(wx.cLit); uCloudDark.value.fromArray(wx.cDark); uCloudHaze.value.fromArray(wx.fogCol);
-  terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
+  terrainMat.color.setScalar(wx.ground); if (shoulderMat && !XMAS) shoulderMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
   road.material.roughness = wx.rough; road.material.color.setRGB(wx.tint * 1.34, wx.tint * 1.28, wx.tint * 1.15);
@@ -3935,7 +4051,8 @@ const aoPass = (() => {
     fragmentShader: `
       uniform sampler2D tDepth; uniform float uNear, uFar, uR, uStr, uN; uniform vec2 uPS, uTexel; varying vec2 vUv;
       ${lin}
-      vec3 vpos(vec2 uv) { float z = linZ(texture2D(tDepth, uv).x); return vec3((uv * 2. - 1.) / uPS * z, -z); }
+      vec3 vpos(vec2 uv) { uv = (floor(uv / uTexel + 0.01) + 0.5) * uTexel;      // (the very point whose depth is read: half a pixel off drew stripes across the flat road)
+        float z = linZ(texture2D(tDepth, uv).x); return vec3((uv * 2. - 1.) / uPS * z, -z); }
       void main() {
         float d = texture2D(tDepth, vUv).x;
         vec3 P = vpos(vUv); float z = -P.z;
@@ -4588,7 +4705,7 @@ const SEASON_KEY = 'golden-hour-ride-season';
 function setSeason(name) {
   const S = SEASONS[name] || SEASONS.summer, pines = seasonal.pines;
   uGrassTint.value.setRGB(...S.grass); uSnowCover.value = S.snow; uLeafGrey.value = pines ? 0 : S.grey;     // the valley's pines keep their needles
-  shoulderMat.color.setRGB(...S.verge);
+  if (XMAS) shoulderMat.color.setRGB(...S.verge);
   if (seasonal.hedge) seasonal.hedge.material.color.setRGB(...S.hedge);
   if (seasonal.fols) uThin.value = pines ? 0 : S.thin || 0;                // fewer leaves in autumn, bare twigs in winter
   seasonal.apply = e => tintTrees(e, SEASONS[season] || SEASONS.summer, seasonal.pines);     // trees built later, as the rider comes near

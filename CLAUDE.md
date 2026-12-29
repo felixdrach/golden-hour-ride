@@ -43,6 +43,8 @@ er ist der einzige Tester.
   Start erst, wenn fertig, „Start anyway“ nach 60 s. Eine Route baut nie zweimal gleichzeitig (Web Locks `ghr-refine-<id>`).
 - `js/livehouses.js` — Häuser in 500-m-UTM-Quadraten, im Browser gespeichert (IndexedDB `tiles`, Schlüssel `h_…`).
 - `js/refine-worker.js` + `js/builder.js` — baut Routen (quick → part → survey), Overpass-Abfragen.
+- `js/trees.js` — Laubbäume (Stamm, Äste, Blattkarten; Arten in `KINDS`), nah ganz, mittel einfacher, fern als Bild
+  (`treeClose`/`treeNear` je Detail-Stufe in `QLS`). Risse, Flicken und ausgefranste Kante der Straße stehen im Shader von `roadMat`.
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).
 - `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen); „From Strava…“ baut gefahrene Touren (GPS-Spur,
