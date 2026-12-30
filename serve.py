@@ -6,7 +6,7 @@ services a web page can't read directly (hessenschau.de's news feed, BBC News, a
 
 Only the hosts listed in ALLOWED can be reached through /proxy?url=..., and only over https.
 """
-import base64, hashlib, hmac, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +44,8 @@ def sql(query, params=()):
                   'create table if not exists routes (uid bigint not null, id text not null, meta jsonb not null, track jsonb, at bigint not null, gone boolean default false, primary key (uid, id))',
                   # friends: one row a pair (a < b); status 'ask' (asker asked, the other has not said yes yet) or 'ok'
                   'create table if not exists friends (a bigint not null, b bigint not null, status text not null, asker bigint, at bigint not null, primary key (a, b))',
-                  'create table if not exists met (a bigint not null, b bigint not null, at bigint not null, primary key (a, b))'):     # rode in a group together
+                  'create table if not exists met (a bigint not null, b bigint not null, at bigint not null, primary key (a, b))',     # rode in a group together
+                  'create table if not exists brain2 (uid bigint not null, what text not null, sig text not null, at bigint not null, primary key (uid, what))'):     # what brain2 has taken last
             sql(q)
     body = json.dumps({'query': query, 'params': [p if p is None or isinstance(p, (int, float, str, bool)) else json.dumps(p) for p in params]}).encode()
     err = None
@@ -66,6 +67,63 @@ def J(v):                      # the HTTP endpoint gives json columns back as te
 
 
 def signed(uid): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, str(uid).encode(), 'sha256').digest()[:18]).decode()
+
+
+# Felix' brain2 gets his FTP values with the day each holds from (js/ftplog.js), the whole list, whenever it has changed and once
+# at the start. Address, key and whose values these are (his Strava athlete number, /api/me shows it; everybody else's stay
+# here) come from the environment, never from the code: without all three nothing is sent. What brain2 has taken last is kept in the
+# database, so a list it could not take yet (not built there yet, asleep) goes again when the app is opened later.
+B2_URL, B2_KEY, B2_UID = os.environ.get('BRAIN2_URL', '').strip().rstrip('/'), os.environ.get('BRAIN2_KEY', '').strip(), os.environ.get('BRAIN2_UID', '').strip()
+B2_WAIT = float(os.environ.get('BRAIN2_WAIT') or 20)        # s: after a change, so tapping through values goes as one
+B2_REST = float(os.environ.get('BRAIN2_REST') or 600)       # s: at most one try in that time while brain2 does not answer
+_b2 = {'timer': None, 'failed': 0.0}
+_b2lock, _b2send = threading.Lock(), threading.Lock()
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):            # the key goes to the address given, nowhere else
+    def redirect_request(self, *a): return None
+
+
+def ftp_values(data):
+    # the list out of the saved settings, as brain2 wants it; a value without a day (it was there before the list) holds from the start
+    try: l = json.loads((data or {}).get('golden-hour-ride-ftplog') or '[]')
+    except (ValueError, TypeError, AttributeError): return []
+    out = {}
+    for e in l if isinstance(l, list) else []:
+        if not isinstance(e, dict): continue
+        w, d = e.get('ftp'), e.get('from')
+        if d == '': d = '2000-01-01'
+        if isinstance(w, (int, float)) and 80 <= w <= 500 and isinstance(d, str) and re.fullmatch(r'\d{4}-\d\d-\d\d', d): out[d] = round(w)
+    return [{'ftp': out[d], 'valid_from': d} for d in sorted(out)]
+
+
+def brain2_ftp():
+    with _b2send:
+        try:
+            uid = int(B2_UID); st = sql('select data, at from settings where uid = $1', (uid,))
+            vals = ftp_values(J(st[0]['data'])) if st else []
+            if not vals: return
+            sig = hashlib.sha256(json.dumps([B2_URL, vals]).encode()).hexdigest()[:32]
+            had = sql('select sig from brain2 where uid = $1 and what = $2', (uid, 'ftp'))
+            if had and had[0]['sig'] == sig: return
+            if time.time() - _b2['failed'] < B2_REST: return
+            at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(st[0]['at']) / 1000))
+            req = urllib.request.Request(B2_URL + '/api/ftp', json.dumps({'updated_at': at, 'values': vals}).encode(),
+                                         {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + B2_KEY, 'User-Agent': 'golden-hour-ride'})
+            _b2['failed'] = time.time()
+            with urllib.request.build_opener(_Stay).open(req, timeout=20) as r: r.read(1000)
+            _b2['failed'] = 0.0
+            sql('insert into brain2 (uid, what, sig, at) values ($1, $2, $3, $4) on conflict (uid, what) do update set sig = excluded.sig, at = excluded.at', (uid, 'ftp', sig, int(time.time() * 1000)))
+            print('brain2: took the FTP list,', len(vals), 'values', flush=True)
+        except urllib.error.HTTPError as e: print('brain2: FTP list not taken yet,', e.code, flush=True)
+        except Exception as e: print('brain2: FTP list not sent yet,', type(e).__name__, flush=True)
+
+
+def brain2_soon(uid):
+    if not (B2_KEY and B2_UID == str(uid) and re.match(r'https://|http://localhost[:/]', B2_URL)): return
+    with _b2lock:
+        if _b2['timer']: _b2['timer'].cancel()
+        _b2['timer'] = t = threading.Timer(B2_WAIT, brain2_ftp); t.daemon = True; t.start()
 
 
 def safe_back(back):
@@ -389,6 +447,7 @@ class Handler(SimpleHTTPRequestHandler):
                 routes = sql('select id, meta, at, gone from routes where uid = $1', (uid,))
                 name = sql('select name, strava from users where id = $1', (uid,))
                 sv = J(name[0]['strava']) if name else None
+                brain2_soon(uid)
                 return self._json(200, {'id': uid, 'name': name[0]['name'] if name else '', 'strava': sv if isinstance(sv, dict) else None, 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
                                         'rides': [J(r['data']) for r in rides], 'routes': [{'id': r['id'], 'meta': J(r['meta']), 'at': int(r['at']), 'gone': r['gone'] in (True, 't', 'true')} for r in routes]})
             if len(body) > 1_500_000: return self._json(413, {'error': 'too big'})
@@ -396,6 +455,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path == '/api/settings' and method == 'POST':
                 at = int(j.get('at') or time.time() * 1000)
                 sql('insert into settings (uid, data, at) values ($1, $2::jsonb, $3) on conflict (uid) do update set data = excluded.data, at = excluded.at where settings.at <= excluded.at', (uid, j.get('data') or {}, at))
+                brain2_soon(uid)
                 return self._json(200, {'ok': True})
             if path == '/api/ride' and method == 'POST':
                 if not j.get('id'): return self._json(400, {'error': 'no id'})
