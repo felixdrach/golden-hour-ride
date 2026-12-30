@@ -3,7 +3,7 @@
 // it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
-import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide, rateRide, pushSettings } from './cloud.js';
+import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide, rateRide, pushSettings, getForm, lastForm } from './cloud.js';
 import { ftpLog, setFtp, putFtp, dropFtp, day as isoDay, FTP_LO, FTP_HI } from './ftplog.js';
 import * as AN from './analysis.js';
 import { feelRow, feelTxt, feelCol, FEEL_MIN } from './feel.js';
@@ -224,6 +224,7 @@ export async function run() {
   #home td.m { opacity: .7; max-width: 240px; overflow: hidden; text-overflow: ellipsis; } #home td.sv { color: #fc4c02; font-weight: 700; }
   #home .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
   #home .row:first-of-type { border-top: 0; }
+  #home .fdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: #9aa3ad; } #home .fdot.hard { background: #53d17a; } #home .fdot.easy { background: #ffd166; } #home .fdot.rest { background: #5aa9ff; }
   #home .fh { padding: 0 0 6px 12px; } #home .fh .row { flex-wrap: nowrap; } #home .fh .row > :first-child { min-width: 62px; font-weight: 500; }
   #home .fh-d { flex: 1; font-size: 13px; opacity: .9; } #home .fh small { opacity: .6; margin-left: 6px; }
   #home .fh input { font: inherit; font-size: 16px; color: #fff; color-scheme: dark; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 5px 7px; } #home #fh-w { width: 58px; box-sizing: border-box; }
@@ -410,6 +411,7 @@ export async function run() {
     const from = froms.find(f => f[0] === sel.from) || froms[froms.length - 1];
     body().innerHTML = `<div><h1>Your next ride</h1></div>
       <div class="glass slim" id="s-feel" hidden></div>
+      ${cloud.ok && cloud.form ? '<div class="glass slim" id="s-form"></div>' : ''}
       <div class="glass hero">
         <div class="hmap"><div class="pic" id="s-map"></div><div class="ms">${styleSeg('s-ms')}</div></div>
         <div class="hside">
@@ -444,7 +446,17 @@ export async function run() {
     if ($('lr-x')) $('lr-x').onclick = () => { ls(K('lastride'), null); drawStart(); };
     if ($('lr-sv')) $('lr-sv').onclick = signIn;
     wireStartBar();
-    tSig = ''; drawStrip(); askFeel();
+    tSig = ''; drawStrip(); askFeel(); drawForm();
+  }
+  // how fresh you are today, from all your sport (brain2): a line to choose the ride by. Its place is there from the start, so
+  // nothing moves under your finger when it comes
+  function drawForm() {
+    const put = (f, wait) => { const box = $('s-form'); if (!box) return; const ok = f && f.date === isoDay();
+      const n = ok ? [['Fitness', f.fitness], ['fatigue', f.fatigue], ['freshness', f.freshness]].filter(x => x[1] != null).map(x => x[0] + ' ' + String(x[1]).replace('-', '−')).join(', ') : '';
+      box.innerHTML = `<span><span class="k">TODAY</span>${ok ? `<i class="fdot ${f.advice}"></i>${esc(f.text)}${f.low ? ' <span class="note">· still a rough guess</span>' : ''}` : `<span class="note">${wait ? 'Looking up your form…' : 'No word on your form right now'}</span>`}</span>
+        ${tip((n ? n + '. ' : '') + 'From all your sport, worked out in brain2: how much you have trained lately, not a medical reading.', true)}`; };
+    if (!$('s-form')) return;
+    put(lastForm(), true); getForm().then(f => put(f || lastForm(), false));
   }
   // the ride just over (finished, or left and too long ago to carry on): one question, one tap; ✕ and it does not come back
   async function askFeel() {

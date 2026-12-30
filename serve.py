@@ -70,14 +70,14 @@ def signed(uid): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, str(
 
 
 # Felix' brain2 gets his FTP values with the day each holds from (js/ftplog.js), the whole list, whenever it has changed and once
-# at the start. Address, key and whose values these are (his Strava athlete number, /api/me shows it; everybody else's stay
+# at the start, and how each ride felt; it gives back a line on his form for the start screen (all his sport is in there). Address, key and whose values these are (his Strava athlete number, /api/me shows it; everybody else's stay
 # here) come from the environment, never from the code: without all three nothing is sent. What brain2 has taken last is kept in the
-# database, so a list it could not take yet (not built there yet, asleep) goes again when the app is opened later.
+# database, so what it could not take yet (asleep, not reachable) goes again when the app is opened later.
 B2_URL, B2_KEY, B2_UID = os.environ.get('BRAIN2_URL', '').strip().rstrip('/'), os.environ.get('BRAIN2_KEY', '').strip(), os.environ.get('BRAIN2_UID', '').strip()
 B2_WAIT = float(os.environ.get('BRAIN2_WAIT') or 20)        # s: after a change, so tapping through values goes as one
 B2_REST = float(os.environ.get('BRAIN2_REST') or 600)       # s: at most one try in that time while brain2 does not answer
-_b2 = {'timer': None, 'failed': 0.0}
-_b2lock, _b2send = threading.Lock(), threading.Lock()
+_b2 = {'timer': None, 'failed': 0.0, 'form': None}
+_b2lock, _b2send, _b2form = threading.Lock(), threading.Lock(), threading.Lock()
 
 
 class _Stay(urllib.request.HTTPRedirectHandler):            # the key goes to the address given, nowhere else
@@ -97,33 +97,84 @@ def ftp_values(data):
     return [{'ftp': out[d], 'valid_from': d} for d in sorted(out)]
 
 
-def brain2_ftp():
+def b2_call(path, obj=None):
+    req = urllib.request.Request(B2_URL + path, json.dumps(obj).encode() if obj is not None else None,
+                                 {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + B2_KEY, 'User-Agent': 'golden-hour-ride'})
+    with urllib.request.build_opener(_Stay).open(req, timeout=70) as r: return r.read(20000)      # (asleep on Render: up to a minute to wake)
+
+
+def b2_taken(uid, what, sig):
+    sql('insert into brain2 (uid, what, sig, at) values ($1, $2, $3, $4) on conflict (uid, what) do update set sig = excluded.sig, at = excluded.at', (uid, what, sig, int(time.time() * 1000)))
+
+
+def b2_iso(ms): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(ms) / 1000))
+
+
+def brain2_ftp(uid):
+    st = sql('select data, at from settings where uid = $1', (uid,)); vals = ftp_values(J(st[0]['data'])) if st else []
+    if not vals: return
+    sig = hashlib.sha256(json.dumps([B2_URL, vals]).encode()).hexdigest()[:32]
+    had = sql('select sig from brain2 where uid = $1 and what = $2', (uid, 'ftp'))
+    if had and had[0]['sig'] == sig: return
+    b2_call('/api/ftp', {'updated_at': b2_iso(st[0]['at']), 'values': vals})
+    b2_taken(uid, 'ftp', sig); _b2['form'] = None
+    print('brain2: took the FTP list,', len(vals), 'values', flush=True)
+
+
+def brain2_feel(uid):
+    # how each ride felt (js/feel.js), also an answer changed or taken back; the ride's id is when it began
+    n = 0
+    for x in sql("select r.id, r.data->'feel' as feel, r.data->>'feelAt' as at, r.data->>'sva' as sva, b.sig from rides r left join brain2 b on b.uid = r.uid and b.what = 'feel:' || r.id "
+                 "where r.uid = $1 and r.data->>'feelAt' is not null order by r.id desc limit 300", (uid,)):
+        try: feel, at = J(x['feel']), int(float(x['at']))
+        except (ValueError, TypeError): continue
+        sig = hashlib.sha256(json.dumps([B2_URL, feel, at]).encode()).hexdigest()[:32]
+        if x['sig'] == sig or at <= 0 or feel not in (None, 1, 2, 3, 4, 5) or not re.match(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d', x['id']): continue
+        o = {'ride_id': x['id'], 'start': x['id'][:19] + 'Z', 'feel': feel, 'feel_at': b2_iso(at)}
+        if str(x['sva'] or '').isdigit() and int(x['sva']): o['strava_activity_id'] = int(x['sva'])
+        try: b2_call('/api/feel', o)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 409, 422): raise
+            print('brain2: did not want one answer,', e.code, flush=True); continue        # (this one only; the others still go)
+        b2_taken(uid, 'feel:' + x['id'], sig); n += 1
+        if n >= 30: break
+    if n: _b2['form'] = None; print('brain2: took', n, 'answers', flush=True)
+
+
+def brain2_send():
     with _b2send:
-        try:
-            uid = int(B2_UID); st = sql('select data, at from settings where uid = $1', (uid,))
-            vals = ftp_values(J(st[0]['data'])) if st else []
-            if not vals: return
-            sig = hashlib.sha256(json.dumps([B2_URL, vals]).encode()).hexdigest()[:32]
-            had = sql('select sig from brain2 where uid = $1 and what = $2', (uid, 'ftp'))
-            if had and had[0]['sig'] == sig: return
-            if time.time() - _b2['failed'] < B2_REST: return
-            at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(st[0]['at']) / 1000))
-            req = urllib.request.Request(B2_URL + '/api/ftp', json.dumps({'updated_at': at, 'values': vals}).encode(),
-                                         {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + B2_KEY, 'User-Agent': 'golden-hour-ride'})
-            _b2['failed'] = time.time()
-            with urllib.request.build_opener(_Stay).open(req, timeout=20) as r: r.read(1000)
-            _b2['failed'] = 0.0
-            sql('insert into brain2 (uid, what, sig, at) values ($1, $2, $3, $4) on conflict (uid, what) do update set sig = excluded.sig, at = excluded.at', (uid, 'ftp', sig, int(time.time() * 1000)))
-            print('brain2: took the FTP list,', len(vals), 'values', flush=True)
-        except urllib.error.HTTPError as e: print('brain2: FTP list not taken yet,', e.code, flush=True)
-        except Exception as e: print('brain2: FTP list not sent yet,', type(e).__name__, flush=True)
+        if time.time() - _b2['failed'] < B2_REST: return
+        for what, f in (('FTP list', brain2_ftp), ('answers', brain2_feel)):
+            try: f(int(B2_UID))
+            except Exception as e: _b2['failed'] = time.time(); print('brain2:', what, 'not taken yet,', getattr(e, 'code', None) or type(e).__name__, flush=True)
+
+
+def brain2_on(uid): return bool(B2_KEY and B2_UID == str(uid) and re.match(r'https://|http://localhost[:/]', B2_URL))
 
 
 def brain2_soon(uid):
-    if not (B2_KEY and B2_UID == str(uid) and re.match(r'https://|http://localhost[:/]', B2_URL)): return
+    if not brain2_on(uid): return
     with _b2lock:
         if _b2['timer']: _b2['timer'].cancel()
-        _b2['timer'] = t = threading.Timer(B2_WAIT, brain2_ftp); t.daemon = True; t.start()
+        _b2['timer'] = t = threading.Timer(B2_WAIT, brain2_send); t.daemon = True; t.start()
+
+
+def brain2_form():
+    # the day's word on training from brain2, for the start screen: only these fields, kept for ten minutes (a failure for one)
+    with _b2form:
+        f = _b2['form']
+        if f and time.time() < f[0]: return f[1]
+        out = None
+        try:
+            j = json.loads(b2_call('/api/form'))
+            if isinstance(j, dict) and isinstance(j.get('text_en'), str) and j['text_en'].strip() and re.fullmatch(r'\d{4}-\d\d-\d\d', str(j.get('date'))):
+                num = lambda k: round(j[k]) if isinstance(j.get(k), (int, float)) and not isinstance(j[k], bool) and abs(j[k]) < 1e4 else None
+                out = {'date': j['date'], 'text': j['text_en'].strip()[:80], 'advice': j.get('advice') if j.get('advice') in ('hard', 'easy', 'rest') else 'unknown',
+                       'low': j.get('confidence') == 'low', 'fitness': num('fitness'), 'fatigue': num('fatigue'), 'freshness': num('freshness')}
+            else: print('brain2: form without text or date', flush=True)
+        except Exception as e: print('brain2: no form,', getattr(e, 'code', None) or type(e).__name__, flush=True)
+        _b2['form'] = (time.time() + (600 if out else 60), out)
+        return out
 
 
 def safe_back(back):
@@ -441,6 +492,7 @@ class Handler(SimpleHTTPRequestHandler):
                 try: j = json.loads(body or b'{}')
                 except ValueError: j = {}
                 return self._json(*friends_op(uid, j if isinstance(j, dict) else {}))
+            if path == '/api/form': return self._json(200, {'form': brain2_form()}) if brain2_on(uid) else self._json(404, {'error': 'not set up'})
             if path == '/api/sync':                              # everything a device needs to know at the start
                 st = sql('select data, at from settings where uid = $1', (uid,))
                 rides = sql('select data from rides where uid = $1 order by id desc limit 300', (uid,))
@@ -448,7 +500,7 @@ class Handler(SimpleHTTPRequestHandler):
                 name = sql('select name, strava from users where id = $1', (uid,))
                 sv = J(name[0]['strava']) if name else None
                 brain2_soon(uid)
-                return self._json(200, {'id': uid, 'name': name[0]['name'] if name else '', 'strava': sv if isinstance(sv, dict) else None, 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
+                return self._json(200, {'id': uid, 'form': brain2_on(uid), 'name': name[0]['name'] if name else '', 'strava': sv if isinstance(sv, dict) else None, 'settings': {'data': J(st[0]['data']), 'at': int(st[0]['at'])} if st else None,
                                         'rides': [J(r['data']) for r in rides], 'routes': [{'id': r['id'], 'meta': J(r['meta']), 'at': int(r['at']), 'gone': r['gone'] in (True, 't', 'true')} for r in routes]})
             if len(body) > 1_500_000: return self._json(413, {'error': 'too big'})
             j = json.loads(body or b'{}')
@@ -466,6 +518,7 @@ class Handler(SimpleHTTPRequestHandler):
                 sql("insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set at = excluded.at, data = case "
                     "when coalesce((rides.data->>'feelAt')::numeric, 0) > coalesce((excluded.data->>'feelAt')::numeric, 0) "
                     "then excluded.data || jsonb_build_object('feel', rides.data->'feel', 'feelAt', rides.data->'feelAt') else excluded.data end", (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
+                if j.get('feelAt'): brain2_soon(uid)
                 return self._json(200, {'ok': True})
             if path == '/api/trace' and method == 'POST':
                 if not j.get('id') or not isinstance(j.get('samples'), dict): return self._json(400, {'error': 'no ride'})

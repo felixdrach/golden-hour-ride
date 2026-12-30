@@ -36,7 +36,7 @@ export async function pull(ms = 3000) {
   if (r && r.status === 401 && await login()) r = await get('/api/sync', ms).catch(() => null);
   if (!r || !r.ok) return false;
   const j = await r.json().catch(() => null); if (!j) return false;
-  Object.assign(cloud, { ok: true, user: { id: j.id, name: j.name }, rides: j.rides || [], routes: (j.routes || []).filter(x => !x.gone) });
+  Object.assign(cloud, { ok: true, user: { id: j.id, name: j.name }, form: !!j.form, rides: j.rides || [], routes: (j.routes || []).filter(x => !x.gone) });
   cloud.gone = new Set((j.routes || []).filter(x => x.gone).map(x => x.id));
   // signed in with Strava once (on any device): this browser gets the sign-in back, a fresh access token follows on first use
   try { if (j.strava && j.strava.refresh && !localStorage.getItem('golden-hour-ride-strava'))
@@ -70,7 +70,18 @@ export function rideSum(r) {
   }
   const lr = leftShare(r);
   return { ...(lr != null ? { lr } : {}), ph: powerSeconds(r), hp: freshPulse(r), ...(r.workout ? { wo: r.workout.id } : {}), ...(r.feelAt ? { feel: r.feel || null, feelAt: r.feelAt } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
-    demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
+    ...(r.strava && r.strava.activity ? { sva: r.strava.activity } : {}), demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
+}
+
+// today's word on your form from brain2 (serve.py asks it; only where that is set up): null when there is none. Kept for ten minutes
+let formAt = 0, formNow = null;
+export const lastForm = () => formNow;
+export async function getForm() {
+  if (!cloud.ok || !cloud.form) return null;
+  if (formNow && Date.now() - formAt < 600e3) return formNow;
+  const r = await get('/api/form', 80000).catch(() => null), j = r && r.ok ? await r.json().catch(() => null) : null;
+  if (j && j.form) { formNow = j.form; formAt = Date.now(); return formNow; }
+  return null;
 }
 
 export async function pushRides() {
