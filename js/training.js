@@ -2,6 +2,7 @@
 // map) and kept in this browser, ready to download as a .fit file for Strava or Garmin Connect. Also: a heart rate
 // or cadence sensor over Bluetooth, structured workouts (the trainer holds the target power in ERG mode), and a
 // ghost of your best earlier ride on the same course.
+import { setFtp } from './ftplog.js';
 import { feelRow, FEEL_MIN } from './feel.js';
 import * as THREE from 'three';
 import { EVEN_KEY, hintRule, evenHint } from './evenlegs.js';
@@ -573,7 +574,7 @@ export async function init(ctx) {
   ctl.append(ftpLabel);
   const ftpIn = ftpLabel.querySelector('input'); ftpIn.value = FTP;
   ftpIn.addEventListener('keydown', e => e.stopPropagation());
-  ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; localStorage.setItem(FTP_KEY, v); } ftpIn.value = FTP; draw(); });
+  ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; setFtp(v); } ftpIn.value = FTP; draw(); });
   // in a workout the power slider gives way to − and + : the whole workout harder or easier, 2 % a tap, from now on
   const bias = document.createElement('div'); bias.id = 'wobias';
   bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button><button class="skip" title="Skip to the next step (the warm-up to the first block)">⏭</button>';

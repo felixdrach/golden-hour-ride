@@ -59,6 +59,8 @@ er ist der einzige Tester.
   (`hintRule`), und der Links-Anteil je Fahrt für die Reihe der letzten Fahrten. Test: `/mnt/project-files/lr/tests/even.py` (ride|none|home).
 - `js/analysis.js` — Auswertungen: Puls bei gleicher Leistung (`freshPulse`/`pulseTrend`) und Zeit je Intensität und Woche oben in History,
   Puls je Block und „The same workout before“ in der Fahrt-Ansicht. Rechnet aus den Fahrt-Zusammenfassungen (`rideSum`: `ph` Sekunden je 5 W, `hp` Watt/Puls beim Einfahren).
+- `js/ftplog.js` — FTP mit Gültig-ab-Datum (Settings → FTP → History), auf allen Geräten gleich; `golden-hour-ride-ftp` bleibt der Wert von heute.
+  FTP nie direkt in localStorage schreiben, immer `setFtp`. Test: `/mnt/project-files/analysen/tests/ftplog.py`.
 - `js/feel.js` — „How did it feel?“ (1–5) nach der Fahrt: Karte „Ride finished“, Startfenster, Fahrt-Ansicht; die neuere Antwort gilt über Geräte hinweg (`feelAt`).
   Gespeicherte Fahrten nur mit `patchRide` ändern (nicht ganz überschreiben). Tests: `/mnt/project-files/analysen/tests` (`an.py`, `fin.py`).
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).

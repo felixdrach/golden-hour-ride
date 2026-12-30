@@ -7,7 +7,7 @@ import { climbed } from './climb.js';
 import { leftShare } from './evenlegs.js';
 import { powerSeconds, freshPulse } from './analysis.js';
 
-const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs']
+const KEYS = ['ftp', 'ftplog', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
 const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides2';   // (2: since the seconds of each ride go up too)
 export const cloud = { ok: false, user: null, rides: [], routes: [] };
@@ -51,7 +51,7 @@ export async function pull(ms = 3000) {
   return true;
 }
 
-function pushSettings(beacon) {
+export function pushSettings(beacon) {
   if (!cloud.ok) return;
   const data = snap(), cur = JSON.stringify(data);
   if (cur === localStorage.getItem(SNAP)) return;

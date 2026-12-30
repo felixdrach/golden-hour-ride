@@ -3,7 +3,8 @@
 // it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
-import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide, rateRide } from './cloud.js';
+import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide, rateRide, pushSettings } from './cloud.js';
+import { ftpLog, setFtp, putFtp, dropFtp, day as isoDay, FTP_LO, FTP_HI } from './ftplog.js';
 import * as AN from './analysis.js';
 import { feelRow, feelTxt, feelCol, FEEL_MIN } from './feel.js';
 import { WORKOUTS, expand, allRides, uploadPending, uploadOne, uploadAgain, deleteRide, pedalled, warmSteps, WARM_TEXT } from './training.js';
@@ -223,6 +224,10 @@ export async function run() {
   #home td.m { opacity: .7; max-width: 240px; overflow: hidden; text-overflow: ellipsis; } #home td.sv { color: #fc4c02; font-weight: 700; }
   #home .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
   #home .row:first-of-type { border-top: 0; }
+  #home .fh { padding: 0 0 6px 12px; } #home .fh .row { flex-wrap: nowrap; } #home .fh .row > :first-child { min-width: 62px; font-weight: 500; }
+  #home .fh-d { flex: 1; font-size: 13px; opacity: .9; } #home .fh small { opacity: .6; margin-left: 6px; }
+  #home .fh input { font: inherit; font-size: 16px; color: #fff; color-scheme: dark; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 5px 7px; } #home #fh-w { width: 58px; box-sizing: border-box; }
+  #home .fh button, #home #fh-o { all: unset; cursor: pointer; font-size: 13px; padding: 7px 11px; border-radius: 9px; background: rgba(255,255,255,.08); } #home .fh button:focus-visible, #home #fh-o:focus-visible { outline: 2px solid #ffcf8f; }
   #home .num { display: flex; gap: 6px; align-items: center; } #home .num b { min-width: 64px; text-align: center; font-weight: 500; }
   #home .num button { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,.08); text-align: center; line-height: 34px; font-size: 17px; }
   #home input[type=range] { accent-color: #ffcf8f; width: 180px; }
@@ -946,6 +951,14 @@ export async function run() {
 
   /* ---------- SETTINGS: you, the picture and sound, your account ---------- */
   let strava = null; try { strava = JSON.parse(ls(K('strava')) || 'null'); } catch {}
+  // settings changed here go to your other devices soon after, not only once a ride has started
+  let setT = null; const sendSet = () => { clearTimeout(setT); setT = setTimeout(() => pushSettings(), 1500); };
+  addEventListener('pagehide', () => pushSettings(true));
+  let ftpOpen = false, ftpMsg = '';
+  const ftpRows = () => { const l = ftpLog(), t = isoDay();
+    return `<div class="fh">${l.map(e => `<div class="row"><b>${e.ftp} W</b><span class="fh-d">from <input type="date" data-fd="${e.from}" value="${e.from}" min="2000-01-01" max="${t}" aria-label="${e.ftp} W from">${e.from ? '' : '<small>no date yet</small>'}</span>${l.length > 1 ? `<button data-fx="${e.from}" aria-label="Remove ${e.ftp} W">✕</button>` : '<i></i>'}</div>`).reverse().join('') || '<p class="note">No FTP set yet.</p>'}
+      <div class="row"><span><input type="number" id="fh-w" min="${FTP_LO}" max="${FTP_HI}" inputmode="numeric" placeholder="W" aria-label="FTP in watts"></span><span class="fh-d">from <input type="date" id="fh-d" min="2000-01-01" max="${t}" aria-label="From"></span><button id="fh-add">Add</button></div>
+      ${ftpMsg ? `<p class="note" role="status">${ftpMsg}</p>` : ''}</div>`; };
   function drawSet() {
     const F = [['FTP', 'ftp', 250, 5, 80, 500, 'W'], ['Max heart rate', 'hrmax', 185, 1, 120, 230, 'bpm'], ['Weight (you and the bike)', 'mass', 80, 1, 40, 200, 'kg']];
     const coarse = matchMedia('(pointer: coarse)').matches;
@@ -954,7 +967,7 @@ export async function run() {
       ['Season', 'season', 'summer', [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']]]];
     let snd = {}; try { snd = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {}
     body().innerHTML = `<div><h1>Settings <span class="note" style="font-size:12px">${esc(window.RIDE_BUILD || '')}</span></h1></div>
-      <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row"><span class="dev">${l}${i === 0 ? ' ' + tip("Don't know your FTP? Workouts → Ramp test.") : ''}</span><div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('')}
+      <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row"><span class="dev">${l}${i === 0 ? ' ' + tip("Don't know your FTP? Workouts → Ramp test.") : ''}</span><div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>${i === 0 ? `<div class="row fh-t"><span class="note">Each FTP with the day it holds from</span><button id="fh-o" aria-expanded="${ftpOpen}">${ftpOpen ? 'Hide' : 'History'}</button></div>${ftpOpen ? ftpRows() : ''}` : ''}`).join('')}
         <div class="row"><span class="dev">Even legs ${tip('In every ride and workout: a short hint when your power has been uneven between left and right for 20 seconds, at most every 3 minutes. Needs a trainer that sends left/right values.')}</span><div class="seg">${[['0', 'Off'], ['1', 'On']].map(([o, t]) => `<button data-even="${o}" class="${(ls(EVEN_KEY) === '1') === (o === '1') ? 'on' : ''}">${t}</button>`).join('')}</div></div>
 </div>
       <div class="glass sec"><h3>PICTURE &amp; SOUND</h3>${S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
@@ -962,9 +975,16 @@ export async function run() {
         <div class="row">Volume<input type="range" id="st-vol" min="0" max="1" step="0.05" value="${snd.master ?? 0.9}"></div></div>
       <div class="glass sec"><h3><span class="dev">LOADING LOG ${tip('What the loading did lately (start screen, stretches while riding, houses). Copy it and send it when something did not come.')}</span><button id="st-logcp">Copy</button></h3><pre id="st-log" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;opacity:.8;margin:0">${esc(loadLines().slice(-80).reverse().join('\n') || 'Nothing yet.')}</pre></div>
       <div class="glass sec"><h3>ACCOUNT</h3><div class="row"><span>Strava</span>${strava ? `<span>${esc(strava.name || 'signed in')}${cloud.ok ? ' · routes, rides and settings on all your devices' : ''}</span>` : '<button class="svb" id="st-sv">Sign in with Strava</button>'}</div></div>`;
-    for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawSet(); };
-    for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawSet(); };
-    for (const b of body().querySelectorAll('[data-even]')) b.onclick = () => { ls(EVEN_KEY, b.dataset.even); drawSet(); };
+    for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; const v = Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d)); if (k === 'ftp') { setFtp(v); ftpMsg = ''; } else ls(K(k), v); sendSet(); drawSet(); };
+    const taken = 'Pick a day up to today that has no FTP yet.';
+    $('fh-o').onclick = () => { ftpOpen = !ftpOpen; ftpMsg = ''; drawSet(); };
+    // (change fires while a date is still being typed: only taken once the field is left)
+    for (const e of body().querySelectorAll('[data-fd]')) e.onblur = () => { const was = e.dataset.fd, x = ftpLog().find(o => o.from === was); if (!x || !e.value || e.value === was) { e.value = was; return; }
+      ftpMsg = putFtp(x.ftp, e.value, was) ? '' : taken; sendSet(); setTimeout(() => { if (view === 'set') drawSet(); }, 200); };
+    for (const b of body().querySelectorAll('[data-fx]')) b.onclick = () => { dropFtp(b.dataset.fx); ftpMsg = ''; sendSet(); drawSet(); };
+    if ($('fh-add')) $('fh-add').onclick = () => { const w = +$('fh-w').value; ftpMsg = !(w >= FTP_LO && w <= FTP_HI) ? `Watts from ${FTP_LO} to ${FTP_HI}.` : putFtp(w, $('fh-d').value) ? '' : taken; sendSet(); drawSet(); };
+    for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); sendSet(); drawSet(); };
+    for (const b of body().querySelectorAll('[data-even]')) b.onclick = () => { ls(EVEN_KEY, b.dataset.even); sendSet(); drawSet(); };
     $('st-vol').oninput = e => { let o = {}; try { o = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {} o.master = +e.target.value; ls(K('sound'), JSON.stringify(o)); };
     if ($('st-sv')) $('st-sv').onclick = signIn;
     $('st-logcp').onclick = async e => { try { await navigator.clipboard.writeText(loadLines().join('\n')); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Could not copy'; } };
