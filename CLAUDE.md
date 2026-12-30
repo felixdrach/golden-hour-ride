@@ -43,6 +43,10 @@ er ist der einzige Tester.
   Start erst, wenn fertig, „Start anyway“ nach 60 s. Eine Route baut nie zweimal gleichzeitig (Web Locks `ghr-refine-<id>`).
 - `js/livehouses.js` — Häuser in 500-m-UTM-Quadraten, im Browser gespeichert (IndexedDB `tiles`, Schlüssel `h_…`).
 - `js/refine-worker.js` + `js/builder.js` — baut Routen (quick → part → survey), Overpass-Abfragen.
+- `js/junctions.js` — wer an jeder Kreuzung Vorfahrt hat (Karte: `priority_road`, Stop/Vorfahrt achten; sonst Straßenart, Nummer/Name, geradeaus;
+  gleiche kleine Straßen: rechts vor links), beim Bauen in `osm.junc`, Straßenart der Strecke in `osm.rclass`, der Seitenstraßen in `side[4..5]`. Gezeichnet in
+  `index.html`: `priorityRoads`/`OVER` (Vorfahrtsstraße liegt über der Strecke), `roadLike` (gleicher Asphalt-Shader, `aTone` = Alter nach Art), Kreisverkehr-Ring obenauf.
+  Tests: `/mnt/project-files/roads/tests` (`junc.test.mjs`, `junc.py` baut, `junc_shots.py` Bilder, `junc_live.py` Einsetzen während der Fahrt; `SCEN=2`, `HILL=1`).
 - `js/trees.js` — Bäume: Laub, Kiefer, und `growCone` für Fichte/Lärche (Arten in `KINDS`; welche wo steht, in den Alpen nach Höhe: `kindAt` in `index.html`), nah ganz, mittel einfacher, fern als Bild
   (`treeClose`/`treeNear` je Detail-Stufe in `QLS`). Risse, Flicken und ausgefranste Kante der Straße stehen im Shader von `roadMat`.
 - `js/rider.js` — Fahrer + Rad (CC0-Körper aus MakeHuman, Rad aus Formen; `loadRider`/`makeRider`, tritt über `pedal`), Daten in

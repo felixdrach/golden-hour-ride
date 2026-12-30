@@ -74,16 +74,16 @@ const sameH = (a, b, lo, hi) => Math.abs(a - b) <= Math.max(0.02, (hi - lo) / 65
 
 // the points of a map item (for choosing between old and new by where it lies)
 const ptsOf = {
-  buildings: b => [[b[0], b[1]]], trees: t => [[t[0], t[1]]], lamps: p => [[p[0], p[1]]], signs: p => [[p[0], p[1]]], places: p => [[p[0], p[1]]],
+  buildings: b => [[b[0], b[1]]], trees: t => [[t[0], t[1]]], lamps: p => [[p[0], p[1]]], signs: p => [[p[0], p[1]]], junc: p => [[p[0], p[1]]], places: p => [[p[0], p[1]]],
   rounds: r => [[r[0], r[1]]],
   lines: l => { const o = []; for (let k = 0; k + 1 < l.length && k < 4; k += 2) o.push([l[k], l[k + 1]]); return o; },
   side: s => { const f = s[2], o = []; for (let k = 0; k < f.length; k += 9) o.push([f[k], f[k + 2]]); return o; },
   coords: c => { const o = []; for (let k = 0; k + 1 < c.length; k += 6) o.push([c[k], c[k + 1]]); return o; },        // a flat list x, z, x, z…
   tagged: c => ptsOf.coords(c.slice(1)),                                                                                // [flag or width, x, z, x, z…]
 };
-const LISTS = { buildings: 'buildings', trees: 'trees', lamps: 'lamps', signs: 'signs', places: 'places', rounds: 'rounds', lines: 'lines', side: 'side',
+const LISTS = { buildings: 'buildings', trees: 'trees', lamps: 'lamps', signs: 'signs', junc: 'junc', places: 'places', rounds: 'rounds', lines: 'lines', side: 'side',
   ponds: 'coords', squares: 'coords', water: 'tagged', power: 'tagged', parking: 'tagged', rail: 'tagged', over: 'tagged' };
-const BYTES = { rmeta: [1, 0], rwide: [1, 70], rspeed: [1, 0], rturn: [1, 0], rpath: [2, 0] };       // per road point: how many bytes, and the value when there is none
+const BYTES = { rmeta: [1, 0], rwide: [1, 70], rspeed: [1, 0], rturn: [1, 0], rclass: [1, 0], rpath: [2, 0] };       // per road point: how many bytes, and the value when there is none
 
 // cur, next: { course, osm } (course without its osm). w: weightField. Returns { course, osm, changed, complete }:
 // changed tells what differs from cur (so only that is built again), complete whether it is all of next.
@@ -163,7 +163,7 @@ export function mergeCourse(cur, next, w, rider = null) {
       const clear = x => pts(x).concat([start(x)]).every(([px, pz]) => Math.hypot(px - rider[0], pz - rider[1]) >= NEW_CLEAR);
       const had = x => { const [sx, sz] = start(x); return a.some(y => { const [ax, az] = start(y); return Math.hypot(ax - sx, az - sz) < 6; }); };
       // (marked late: the ground round the rider is not pressed to it, so nothing he can see moves; the catch-up takes it in fully)
-      for (const x of b) if (protectedAt(x) && !had(x) && clear(x)) add.push(name === 'side' ? [x[0], x[1], x[2], 1] : [x[0], x[1], x[2], x[3], 1]);
+      for (const x of b) if (protectedAt(x) && !had(x) && clear(x)) add.push(name === 'side' ? [x[0], x[1], x[2], 1, ...x.slice(4)] : [x[0], x[1], x[2], x[3], 1]);
     }
     // is anything near the rider different in the new build? then there is more to do later
     const ka = new Set(keep.map(x => JSON.stringify(x))), kb = b.filter(protectedAt);

@@ -1,6 +1,7 @@
 // Builds a ride course in the browser, from place names to a finished course, the same way
 // tools/build_course_de.py does it: OpenStreetMap routing, the German 1 m terrain survey (DGM1) from
 // hoehendaten.de, and buildings, woods, bridges and side roads from OpenStreetMap.
+import { findJunctions, facesRider, rankOf } from './junctions.js';
 import { fetchAbroadTile } from './dem-abroad.js';
 import { llToUtm, utmToLl, haversine, readGeoTiff, readGeoTiffAny, llToLv95, halve, Terrain, b64ToBytes, bytesToB64 } from './geo.js';
 import * as store from './store.js';
@@ -398,7 +399,7 @@ async function quickTerrain(minLat, minLon, maxLat, maxLon, zone, log, keys = nu
 // on its next ride (2: houses up to 700 m from the road, footprints cut into boxes, buildings with courtyards;
 // 3: rebuilt along the routed line again, as 2's rebuild from the 15 m road took the route's own bends for side roads;
 // 4: each building says what kind it is, so towns and villages can be drawn differently; pitched roofs up to 22 m deep).
-export const MAP_VERSION = 22;   // 22: the line every 5 m in tight bends, 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
+export const MAP_VERSION = 23;   // 23: the roads' class and who has priority at the junctions, 22: the line every 5 m in tight bends, 21: roundabouts mapped in pieces, the arms of a roundabout, 20: edge lines only on mountain roads abroad, road profile smoothed on coarse terrain, 5: guard rails, 6: kerbs, 7: road facts (markings, pavements), street lamps, fences, land use, 8: traffic lights and signs, 9: streams and tree rows, 10: road width, speed limits, paths alongside, power lines, town signs, 11: pedestrian crossings, 12: car parks, roundabouts, 13: lane arrows, mini roundabouts, 14: side roads 450 m, 15: railways, bridges over the route, tunnels, wider main roads, 16: side roads followed across junctions, ponds, squares, 17: banks beside the road at 1 m, 18: no pavements out of town, no centre line on small country roads, 19: the ground in 1 km tiles along the route, any length
 
 export async function buildCourse({ names, places: given, loop = true, name, id: keepId, quality = 'survey', track, fallback, focus = 0, near = 0, hurry = true, routing = 'bike', mapNear = 0, mapWait = 0, corridor = 0, next = false, status = () => {} }, log = () => {}, progress = () => {}) {
   let quick = quality === 'quick';
@@ -849,6 +850,25 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   const WIDTH = { motorway: 8, trunk: 7.5, primary: 7, secondary: 6.5, tertiary: 6, unclassified: 5, residential: 5.5, road: 5, living_street: 4.5, service: 3.6, track: 3, cycleway: 2.6 };
   const PAVED = new Set(['asphalt', 'paved', 'concrete', 'concrete:plates', 'paving_stones', 'sett', 'chipseal']);
   const side = [];
+  // How a road looks by its tags: w its width (as mapped, else from its lanes, else what roads of its class usually
+  // are), f 1: no middle line, 16: the edge lines only (a mountain road abroad). steep: how steeply it climbs there
+  const NOMARK = new Set(['residential', 'living_street', 'service', 'track', 'path', 'road', 'cycleway']);
+  const CLASSW = { motorway: 11, trunk: 8.5, primary: 7.5, secondary: 6.5, tertiary: 6, unclassified: 5, residential: 5.5, road: 5.5, living_street: 4.5, service: 4.2, track: 4.2 };
+  const roadLook = (t, steep = false) => {
+    let f = t.lane_markings === 'no' || NOMARK.has(t.highway) || t.lanes === '1' ? 1 : 0;
+    const cls = t.highway.replace(/_link$/, ''), big = cls === 'primary' || cls === 'trunk' || cls === 'motorway';
+    let w = parseFloat(t.width) || (parseInt(t.lanes) ? parseInt(t.lanes) * (big ? 3.5 : 3.1) + (big ? 1 : 0.4) : CLASSW[cls] || 6);   // a Bundesstraße: 3.5 m lanes and a strip beyond the edge lines
+    if (w < 5 && !(f & 1)) f |= 1;                // too narrow for lines
+    // a country road (Kreisstraße, small road) mapped with neither lanes nor width is mostly 5.5 to 6 m without a centre line
+    if ((cls === 'tertiary' || cls === 'unclassified') && !t.lanes && !t.width && t.lane_markings !== 'yes') f |= 1;
+    // a mountain road south and west of the Alps' German-speaking side (Italy, France, Slovenia…): where it climbs
+    // steadily and no width is mapped, mostly about 6 m with the edge lines only, no middle line (Stelvio, Gavia, Galibier)
+    if (!(f & 1) && !['de', 'at', 'ch'].includes(COUNTRY) && ['secondary', 'tertiary', 'unclassified'].includes(cls) && !t.width && t.lane_markings !== 'yes' && steep) { f |= 16; w = Math.min(w, 6); }
+    return { w: Math.max(4.2, Math.min(11, w)), f };
+  };
+  const steepAt = k => { const kk = Math.min(H.length - 1, k + 30), k0 = Math.max(0, k - 30); return Math.abs(H[kk] - H[k0]) / ((kk - k0) * STEP) > 0.05; };
+  // a road that leaves the route: drives and tracks are narrower than where the route itself runs on one
+  const sideLook = (t, k) => { const v = roadLook(t, k >= 0 && steepAt(k)), hw = t.highway.replace(/_link$/, ''); return { w: +(['service', 'track', 'cycleway'].includes(hw) ? Math.max(2.4, Math.min(6, parseFloat(t.width) || WIDTH[hw])) : v.w).toFixed(1), f: v.f }; };
   // A street in OpenStreetMap is cut into pieces at every junction, so a side road would stop after its first piece
   // (often 20 to 40 m). Each arm is followed on into the next piece that carries straight on, up to 450 m.
   const okWay = e => { const t = e.tags || {}, hw = (t.highway || '').replace(/_link$/, ''); return WIDTH[hw] && e.geometry && e.geometry.length > 1 && !(t.bridge && t.bridge !== 'no') && !(t.tunnel && t.tunnel !== 'no') && !(t.layer && t.layer !== '0') && !ringWays.has(e); };
@@ -916,10 +936,27 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         ys = ys.map((y, n) => { if (n <= 2) return y; const w = ys.slice(Math.max(0, n - 2), n + 3); return w.reduce((s, v) => s + v, 0) / w.length; });
         const flat = [];
         arm.forEach((p, n) => flat.push(+(p[0] - cE).toFixed(1), +ys[n].toFixed(2), +(-(p[1] - cN)).toFixed(1)));
-        side.push([WIDTH[hw], paved ? 0 : 1, flat]);
+        const lk = sideLook(t, d[m][1]);
+        side.push([lk.w, paved ? 0 : 1, flat, 0, Math.ceil(rankOf(t)), lk.f]);         // (the 0: not come in late, see livemerge.js)
       }
     }
   }
+  // who has priority where the route meets other roads (js/junctions.js); not at the roundabouts: there the ring has it
+  const xzLine = line.map(([E, N]) => [E - cE, -(N - cN)]), toXZ = (lat, lon) => { const [E, N] = llToUtm(lat, lon, zone); return [E - cE, -(N - cN)]; };
+  const JW = ways.filter(e => e.geometry && e.geometry.length > 1 && DRIVE.has((e.tags || {}).highway) && !ringWays.has(e));
+  const ctrlNodes = els.filter(e => e.type === 'node' && /^(traffic_signals|stop|give_way|mini_roundabout)$/.test((e.tags || {}).highway || ''));
+  const junc = findJunctions({ ways: JW, nodes: ctrlNodes, line: xzLine, step: STEP, toXZ,
+    skip: (x, z) => rounds.some(([a, b, r, w]) => Math.hypot(a - x, b - z) < r + w / 2 + 4),
+    look: (t, x, z) => sideLook(t, routeNear(x + cE, cN - z)[1]) });
+  // is a stop sign, a give-way sign or a light on the route there for the rider, or for those coming toward them?
+  const crossings = junc.map(j => [j[0], j[1]]), wayOf = new Map();
+  for (const e of JW) e.geometry.forEach((p, i) => { const k = nodeKey(p); if (!wayOf.has(k)) wayOf.set(k, [e, i]); });
+  const forRider = e => {
+    const [x, z] = toXZ(e.lat, e.lon), k = routeNear(x + cE, cN - z)[1]; if (k < 0) return true;
+    const w = wayOf.get(nodeKey(e)), at = p => toXZ(p.lat, p.lon); let dir = 0;
+    if (w) { const g = w[0].geometry, a = at(g[Math.max(0, w[1] - 1)]), b = at(g[Math.min(g.length - 1, w[1] + 1)]), l0 = xzLine[Math.max(0, k - 1)], l1 = xzLine[Math.min(xzLine.length - 1, k + 1)]; dir = Math.sign((b[0] - a[0]) * (l1[0] - l0[0]) + (b[1] - a[1]) * (l1[1] - l0[1])); }
+    return facesRider(e.tags, x, z, dir, xzLine, k, STEP, crossings);
+  };
   const SB = new Map();
   for (const [w, , f] of side) for (let k = 0; k < f.length; k += 3) { const key = Math.floor(f[k] / 20) + '_' + Math.floor(f[k + 2] / 20); (SB.get(key) || SB.set(key, []).get(key)).push([f[k], f[k + 2], w / 2]); }
   const stubGap = (x, z) => {
@@ -983,7 +1020,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
         const lights = t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes';
         if (inside(x, z, 20) && roadDist(x, z) < 3 && (zebra || lights)) signs.push([+x.toFixed(1), +z.toFixed(1), zebra ? 6 : 7]);
       }
-      if (t.highway === 'traffic_signals' || t.highway === 'stop' || t.highway === 'give_way') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 3) signs.push([+x.toFixed(1), +z.toFixed(1), t.highway === 'traffic_signals' ? 1 : t.highway === 'stop' ? 2 : 3]); }
+      if (t.highway === 'traffic_signals' || t.highway === 'stop' || t.highway === 'give_way') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 3 && forRider(e)) signs.push([+x.toFixed(1), +z.toFixed(1), t.highway === 'traffic_signals' ? 1 : t.highway === 'stop' ? 2 : 3]); }
       if (t.traffic_sign && /city_limit|DE:310/.test(t.traffic_sign)) { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) < 12) signs.push([+x.toFixed(1), +z.toFixed(1), 4, t.name || t['city_limit:name'] || '']); }
       if (t.highway === 'street_lamp') { const [x, z] = local(e.lat, e.lon), d = roadDist(x, z); if (inside(x, z, 20) && d > 2.4 && d < 16) lamps.push([+x.toFixed(1), +z.toFixed(1)]); }
       if (t.natural === 'tree') { const [x, z] = local(e.lat, e.lon); if (inside(x, z, 20) && roadDist(x, z) > 4.5 && stubGap(x, z) > 2) trees.push([+x.toFixed(1), +z.toFixed(1)]); }
@@ -1105,7 +1142,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
   });
   // facts about the road we ride, one byte for every point of `road`: 1 no markings, 2 pavement on the left, 4 on the right, 8 built up
   const rmeta = new Uint8Array(road.length);
-  let rwide = null, rspeed = null, rpath = null, rturn = null;
+  let rwide = null, rspeed = null, rpath = null, rturn = null, rclass = null;
   {
     const wsegs = [], fsegs = [];
     for (const e of ways) {
@@ -1116,30 +1153,17 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       for (let k = 1; k < u.length; k++) (isRoad ? wsegs : fsegs).push([u[k - 1][0], u[k - 1][1], u[k][0], u[k][1], t]);
     }
     const proj = (E, N, s) => { const vx = s[2] - s[0], vy = s[3] - s[1], L2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((E - s[0]) * vx + (N - s[1]) * vy) / L2)); return [Math.hypot(E - s[0] - t * vx, N - s[1] - t * vy), vx / Math.sqrt(L2), vy / Math.sqrt(L2), s[0] + t * vx - E, s[1] + t * vy - N]; };
-    const NOMARK = new Set(['residential', 'living_street', 'service', 'track', 'path', 'road']);
-    const raw = [], rawW = [], rawL = [], rawR = [], rawV = [], rawT = [];
-    const CLASSW = { motorway: 11, trunk: 8.5, primary: 7.5, secondary: 6.5, tertiary: 6, unclassified: 5, residential: 5.5, road: 5.5, living_street: 4.5, service: 4.2, track: 4.2 };
+    const raw = [], rawW = [], rawL = [], rawR = [], rawV = [], rawT = [], rawC = [];
     for (let r = 0; r < road.length; r++) {
       const k = Math.min(line.length - 2, r * 3), [E, N] = line[k], dE = line[k + 1][0] - E, dN = line[k + 1][1] - N, L = Math.hypot(dE, dN) || 1, ux = dE / L, uy = dN / L;
       let best = null;
       for (const s of wsegs) { const p = proj(E, N, s); if (p[0] < 6 && Math.abs(p[1] * ux + p[2] * uy) > 0.8 && (!best || p[0] < best[0])) best = [p[0], s, p[1] * ux + p[2] * uy]; }
       let f = 0;
       const wk = { l: 0, r: 0 };
-      if (!best) { rawW.push(6); rawV.push(0); rawT.push(0); }
+      if (!best) { rawW.push(6); rawV.push(0); rawT.push(0); rawC.push(0); }
       if (best) {
         const t = best[1][4], fwd = best[2] > 0;
-        if (t.lane_markings === 'no' || NOMARK.has(t.highway) || t.lanes === '1') f |= 1;
-        // how wide the road is: as mapped, else from its lanes, else what roads of its class usually are
-        const cls = t.highway.replace(/_link$/, ''), big = cls === 'primary' || cls === 'trunk' || cls === 'motorway';
-        let w = parseFloat(t.width) || (parseInt(t.lanes) ? parseInt(t.lanes) * (big ? 3.5 : 3.1) + (big ? 1 : 0.4) : CLASSW[cls] || 6);   // a Bundesstraße: 3.5 m lanes and a strip beyond the edge lines
-        if (w < 5 && !(f & 1)) f |= 1;                // too narrow for lines
-        // a country road (Kreisstraße, small road) mapped with neither lanes nor width is mostly 5.5 to 6 m without a centre line
-        if ((cls === 'tertiary' || cls === 'unclassified') && !t.lanes && !t.width && t.lane_markings !== 'yes') f |= 1;
-        // a mountain road south and west of the Alps' German-speaking side (Italy, France, Slovenia…): where it climbs
-        // steadily and no width is mapped, mostly about 6 m with the edge lines only, no middle line (Stelvio, Gavia, Galibier)
-        const kk = Math.min(H.length - 1, k + 30), k0 = Math.max(0, k - 30), steep = Math.abs(H[kk] - H[k0]) / ((kk - k0) * STEP) > 0.05;
-        if (!(f & 1) && !['de', 'at', 'ch'].includes(COUNTRY) && ['secondary', 'tertiary', 'unclassified'].includes(cls) && !t.width && t.lane_markings !== 'yes' && steep) { f |= 16; w = Math.min(w, 6); }
-        rawW.push(Math.max(4.2, Math.min(11, w)));
+        const lk = roadLook(t, steepAt(k)); f |= lk.f; rawW.push(lk.w); rawC.push(1 + Math.ceil(rankOf(t)));
         const ms = parseInt(t.maxspeed); rawV.push(ms > 0 ? Math.min(25, Math.round(ms / 10)) : 0);
         // the arrows painted in the rider's lane: the right-hand lane of turn:lanes in his direction
         const tl = t.oneway === 'yes' ? t['turn:lanes'] : fwd ? t['turn:lanes:forward'] : t['turn:lanes:backward'];
@@ -1172,16 +1196,19 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
       if (vmax >= 7) f &= ~8; else if (nb >= 2 || ((f & 6) && nb >= 1) || (best && best[1][4].lit === 'yes') || (vmax && vmax <= 5)) f |= 8;     // a limit of 70 or more: out of town
       raw.push(f);
     }
-    for (let r = 0; r < raw.length; r++) {                // no flicker: the majority of five neighbours, bit by bit
+    // the class: a single point that differs from both its neighbours is a stray one (another road alongside)
+    rclass = Uint8Array.from(rawC, (v, r) => r && r < rawC.length - 1 && rawC[r - 1] === rawC[r + 1] ? rawC[r - 1] : v);      // 0 not known, else 1 + the class (js/junctions.js CLS)
+    for (let r = 0; r < raw.length; r++) {                // no flicker: the majority of five neighbours, bit by bit (the lines: only of those on a road of the same class)
       let f = 0;
-      for (const bit of [1, 2, 4, 8, 16]) { let c = 0, n = 0; for (let q = Math.max(0, r - 2); q <= Math.min(raw.length - 1, r + 2); q++) { n++; if (raw[q] & bit) c++; } if (c * 2 > n) f |= bit; }
+      for (const bit of [1, 2, 4, 8, 16]) { let c = 0, n = 0; for (let q = Math.max(0, r - 2); q <= Math.min(raw.length - 1, r + 2); q++) { if (bit & 17 && rclass[q] !== rclass[r]) continue; n++; if (raw[q] & bit) c++; } if (c * 2 > n) f |= bit; }
       rmeta[r] = f;
     }
     // width (in 10 cm), speed limit (in 10 km/h) and the distance of a separate path left and right (in 25 cm), smoothed
     const smooth = (a, R2) => a.map((_, r) => { const w = a.slice(Math.max(0, r - R2), r + R2 + 1); return w.reduce((x, y) => x + y, 0) / w.length; });
     const mode = (a, r) => { const c = {}; for (let q = Math.max(0, r - 2); q <= Math.min(a.length - 1, r + 2); q++) c[a[q]] = (c[a[q]] || 0) + 1; return +Object.entries(c).sort((x, y) => y[1] - x[1])[0][0]; };
     const paths = a => a.map((v, r) => { const w = a.slice(Math.max(0, r - 2), r + 3).filter(Boolean); return w.length >= 3 ? w.reduce((x, y) => x + y, 0) / w.length : 0; });
-    rwide = Uint8Array.from(smooth(rawW, 3), v => Math.round(v * 10));
+    // (where the road turns into one of another class its width changes there, not little by little)
+    rwide = Uint8Array.from(rawW, (_, r) => { let s = 0, n = 0; for (const sg of [-1, 1]) for (let q = r; Math.abs(q - r) <= 3 && q >= 0 && q < rawW.length && rclass[q] === rclass[r]; q += sg) { s += rawW[q]; n++; } return Math.round(s / n * 10); });
     rspeed = Uint8Array.from(rawV, (_, r) => mode(rawV, r));
     rturn = Uint8Array.from(rawT);
     rpath = new Uint8Array(road.length * 2);
@@ -1193,7 +1220,7 @@ export async function buildCourse({ names, places: given, loop = true, name, id:
     name: title, loop, tiles: tileOut, origin: [cE, cN], zone, country: COUNTRY, demMin: lo, demMax: hi, road, fine, bridges, tunnels, banks,
     credit: `Route © OpenStreetMap contributors. Heights: ${quick ? 'preview from ' : 'DGM1 via hoehendaten.de; '}${[...credits].join('; ')}.`,
   };
-  const osm = { buildings, trees, lines, side, lamps, signs, water, power, parking, rounds, rail, over: overRoads, ponds, squares, rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rturn: bytesToB64(rturn), rpath: bytesToB64(rpath), places: towns, credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
+  const osm = { buildings, trees, lines, side, lamps, signs, water, power, parking, rounds, rail, over: overRoads, ponds, squares, rmeta: bytesToB64(rmeta), rwide: bytesToB64(rwide), rspeed: bytesToB64(rspeed), rturn: bytesToB64(rturn), rpath: bytesToB64(rpath), rclass: bytesToB64(rclass), junc, places: towns, credit: 'Buildings, woods and hedges © OpenStreetMap contributors.' };
   const id = keepId || 'my-' + Date.now().toString(36), old = keepId ? await store.getCourse(keepId).catch(() => null) : null;
   const km = +(line.length * STEP / 1000).toFixed(1);
   if (old) course.name = old.info.name;

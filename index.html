@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 181 · 30.12. 19:12';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 181 · 30.12. 19:17';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -552,7 +552,7 @@ if (COURSE !== 'valley') {
     const d = Math.hypot(x - cx, z - cz); if (d > r - w / 2 - 0.5 && d < r + w / 2 + 0.5) { real.pavedSet.add(pk(x, z)); real.ringSet.add(pk(x, z)); }
   }
   real.alpine = ['at', 'ch', 'li', 'it', 'fr', 'si'].includes(real.country);       // the Alps: chalets, conifers, rock and snow up high
-  real.rturn = dec(real.osm.rturn);
+  real.rturn = dec(real.osm.rturn); real.rclass = dec(real.osm.rclass);      // (rclass: 0 not known, else 1 + the road's class, js/junctions.js CLS)
   real.rwide = dec(real.osm.rwide); real.rspeed = dec(real.osm.rspeed); real.rpath = dec(real.osm.rpath);   // width in 10 cm, limit in 10 km/h, paths alongside in 25 cm
   if (!real.tiles) { const r = dec(real.osm.landuse); if (r) { const W = real.cells + 1, lu = new Uint8Array(W * W); let k = 0; for (let i = 0; i + 1 < r.length && k < lu.length; i += 2) { lu.fill(r[i], k, k + r[i + 1]); k += r[i + 1]; } real.lu = lu; } }
   if (!real.tiles) real.landuse = (x, z) => {        // 0 unknown, 2 field, 3 meadow, 4 orchard, 5 vineyard, 6 garden or park, 7 scrub
@@ -1290,6 +1290,62 @@ function shoulderTex() {
   t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
   return t;
 }
+// Priority roads at the junctions (js/junctions.js finds them): where the rider does not follow the priority road, that
+// road is drawn on top of the route's asphalt, with its own lines going on, and the route is the one that turns off it,
+// comes into it or crosses it. Each: pts [x, z, along x, along z, half width, map v, look, snapped to the route], x, z the node
+const LOOK = m => m & 1 ? 2 : m & 8 ? 1 : m & 16 ? 3 : 0;            // 0 all lines, 1 the middle line, 2 none, 3 the edge lines only
+const toneOf = rank => rank >= 7 ? 0 : rank === 6 ? 0.15 : rank === 5 ? 0.35 : rank === 4 ? 0.6 : rank === 3 ? 0.75 : 0.9;      // how old and pale its asphalt is
+let OVER = [], ROUTE_SIGNS = [];
+// how many of the route's points may be passed over: none of them can be within r of a point d away (long routes have many junctions)
+const skipTo = (d, r) => Math.max(0, Math.floor((d - r) / (LEN / N) * 0.8) - 1);
+function priorityRoads() {
+  OVER = [];
+  const perM = TILES / LEN;
+  for (const j of real && real.osm.junc || []) {
+    if (j[2] !== 2 || !j[5]) continue;
+    const [x0, z0] = j, n0 = nearRoad(x0, z0); if (!n0 || onBridge[n0.i]) continue;
+    const town = meta(n0.i) & 8;
+    const arms = [j[7], j[8]].map(([w, f, c, route]) => {       // (route: the rider's own way runs along this arm)
+      const pts = []; let run = 0;
+      for (let k = 2; k < c.length; k += 2) {
+        const ax = c[k - 2], az = c[k - 1], dx = c[k] - ax, dz = c[k + 1] - az, l = Math.hypot(dx, dz); if (l < 0.05) continue;
+        const ux = dx / l, uz = dz / l;
+        for (let d = Math.ceil(run) - run; d < l; d++) {
+          let x = ax + ux * d, z = az + uz * d, snap = 0, i = -1;
+          const nr = nearRoad(x, z);
+          if (route && nr && nr.d < 2.2) { const t = T[nr.i], tl = Math.hypot(t.x, t.z) || 1; if (Math.abs(t.x * ux + t.z * uz) / tl > 0.88) { i = nr.i; snap = smooth(2.2, 1, nr.d); x -= R[i].x * nr.side * snap; z -= R[i].z * nr.side * snap; } }
+          pts.push([x, z, snap, i]);
+        }
+        run += l;
+      }
+      const far = pts[pts.length - 1], on = far && far[2] > 0.9;
+      // (a road the route leaves at a small angle: on until the two are apart)
+      let len = on ? 27 : 20; if (!on) while (len < pts.length) { const nr = nearRoad(pts[len - 1][0], pts[len - 1][1]); if (!nr || nr.d > halfW(nr.i) + w / 2 + 1.5) break; len++; }
+      const cut = pts.slice(0, len), e = cut[cut.length - 1];
+      return { pts: cut, on, look: on ? LOOK(meta(e[3])) : LOOK(f | town), hw: on ? halfW(e[3]) : w / 2, i: on ? e[3] : -1 };
+    });
+    const [A, B] = arms; if (A.pts.length < 9 || B.pts.length < 9) continue;
+    // round the node: a curve from 8 m out on one arm to 8 m out on the other
+    const a = A.pts[8], b = B.pts[8], ctr = [(A.pts[0][0] + B.pts[0][0]) / 2, (A.pts[0][1] + B.pts[0][1]) / 2], raw = [];
+    for (let k = A.pts.length - 1; k > 8; k--) raw.push([...A.pts[k], 0]);
+    for (let k = 0; k <= 14; k++) { const t = k / 14, u = 1 - t; raw.push([u * u * a[0] + 2 * u * t * ctr[0] + t * t * b[0], u * u * a[1] + 2 * u * t * ctr[1] + t * t * b[1], 0, -1, k < 7 ? 0 : 1]); }
+    for (let k = 9; k < B.pts.length; k++) raw.push([...B.pts[k], 1]);
+    let run = 0; const L = [0]; for (let k = 1; k < raw.length; k++) L.push(run += Math.hypot(raw[k][0] - raw[k - 1][0], raw[k][1] - raw[k - 1][1]));
+    // the dashes go on from the route's own where the priority road comes from it
+    const v0 = A.on ? A.i * TILES / N : B.on ? B.i * TILES / N - run * perM : 3.3;
+    const pts = raw.map((p, k) => {
+      const q0 = raw[Math.max(0, k - 1)], q1 = raw[Math.min(raw.length - 1, k + 1)], dx = q1[0] - q0[0], dz = q1[1] - q0[1], l = Math.hypot(dx, dz) || 1, f = smooth(0, 1, L[k] / run);
+      return [p[0], p[1], dx / l, dz / l, A.hw + (B.hw - A.hw) * f, v0 + L[k] * perM, p[4] ? B.look : A.look, p[2]];
+    });
+    OVER.push({ x: x0, z: z0, pts, rank: Math.max(...arms.map(q => q.on && real.rclass ? at01(real.rclass, q.i) - 1 : 5)), look: Math.min(A.look, B.look) });
+  }
+}
+// the nearest priority road drawn over a junction: how far from its middle line, its point there
+function overAt(x, z, reach = 12) {
+  let best = null;
+  for (const o of OVER) { if (Math.abs(o.x - x) > 62 || Math.abs(o.z - z) > 62) continue; for (let k = 0; k < o.pts.length; k++) { const p = o.pts[k], d = Math.hypot(p[0] - x, p[1] - z); if (d < reach && (!best || d < best.d)) best = { d, p, o, k }; } }
+  return best;
+}
 function* buildRoadWorld(scene) {          // (scene: the group it all goes into)
 // the road is as wide as the map says (4.2 to 11 m; 7 to 8.5 m for main roads where it says nothing): everything built from the edge outwards
 // (kerbs, pavements, verges) moves with it
@@ -1389,13 +1445,31 @@ for (const g of RINGS) for (let i = 0; i < N; i++) {
     if (Math.hypot(x - g.cx, z - g.cz) < g.out + 0.3 || dc > g.out) mouth[i * 2 + right] = 1;
   }
 }
+priorityRoads(); ROUTE_SIGNS = [];
+// where the route leaves a priority road, comes into one or crosses it: its own lines stop short of it, and no verge or kerb there
+const noLines = new Uint8Array(N);
+for (const o of OVER) {
+  for (let i = 0; i < N; i++) {
+    const away = Math.hypot(P[i].x - o.x, P[i].z - o.z); if (away > 80) { i += skipTo(away, 80); continue; }
+    let d = 1e9, q = null; for (const p of o.pts) { const e = Math.hypot(p[0] - P[i].x, p[1] - P[i].z); if (e < d) { d = e; q = p; } }
+    const tl = Math.hypot(T[i].x, T[i].z) || 1, along = Math.abs(T[i].x * q[2] + T[i].z * q[3]) / tl;
+    if (d > q[4] + 5 || (d < 0.6 && along > 0.95)) continue;
+    noLines[i] = 1; if (d < q[4] + 5) mouth[i * 2] = mouth[i * 2 + 1] = 1;
+  }
+}
+for (const g of RINGS) for (let i = 0; i < N; i++) { const d = Math.hypot(P[i].x - g.cx, P[i].z - g.cz); if (d < g.out + 8) noLines[i] = 1; }
+if (real && real.rclass) { const r = Math.round(8 / (LEN / N)), c = i => at01(real.rclass, Math.max(0, Math.min(N - 1, i))); for (let i = 0; i < N; i++) if (c(i - r) !== c(i + r)) noLines[i] = 1; }      // where it goes over into a road of another class
 const roadGeo = strip(-3.5, 0, 3.5, 0, 0, 1, TILES);
+{ // how old its asphalt looks, by the road's class
+  const t = new Float32Array((N + 1) * 2); for (let i = 0; i <= N; i++) { const c = real && real.rclass ? at01(real.rclass, i % N) : 0; t[i * 2] = t[i * 2 + 1] = c ? toneOf(c - 1) : 0.4; }
+  roadGeo.setAttribute('aTone', new THREE.BufferAttribute(t, 1));
+}
 {
   // the lines as German roads have them: out of town edge lines and a dashed middle line, in town the middle line only,
   // none on side streets, tracks and roads too narrow for two lanes
   const np = new Float32Array((N + 1) * 2);          // 0 all lines, 1 the middle line only, 2 none
   const ne = new Float32Array((N + 1) * 2);          // 1: the edge lines only (a narrow mountain road abroad)
-  for (let i = 0; i <= N; i++) { const m = meta(i % N), v = m & 1 ? 2 : m & 8 ? 1 : 0; np[i * 2] = np[i * 2 + 1] = v; ne[i * 2] = ne[i * 2 + 1] = v === 0 && m & 16 ? 1 : 0; }
+  for (let i = 0; i <= N; i++) { const m = meta(i % N), v = m & 1 || noLines[i % N] ? 2 : m & 8 ? 1 : 0; np[i * 2] = np[i * 2 + 1] = v; ne[i * 2] = ne[i * 2 + 1] = v === 0 && m & 16 ? 1 : 0; }
   roadGeo.setAttribute('aPlain', new THREE.BufferAttribute(np, 1));
   roadGeo.setAttribute('aEdges', new THREE.BufferAttribute(ne, 1));
 }
@@ -1414,11 +1488,11 @@ road = new THREE.Mesh(roadGeo, once('roadMat', () =>
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1 })));
 road.receiveShadow = true;
 scene.add(road);
-road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
+const roadShader = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
   s.uniforms.uCrack = { value: crackMap }; s.uniforms.uGravel = { value: gravelTex }; s.uniforms.uSnowCover = uSnowCover;
   s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uPlain = { value: asphaltPlain }; s.uniforms.uCentre = { value: asphaltCentre }; s.uniforms.uEdges = { value: asphaltEdges };
-  s.vertexShader = 'attribute vec2 aVerge; varying vec2 vVerge; attribute vec2 aMouth; attribute float aPlain; attribute float aEdges; varying float vPlain; varying float vEdges; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vEdges = aEdges; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth; vVerge = aVerge;');
-  s.fragmentShader = `uniform float uSnowCover; uniform sampler2D uCrack, uGravel; varying vec2 vVerge; ${GVN}
+  s.vertexShader = 'attribute float aTone; varying float vTone; attribute vec2 aVerge; varying vec2 vVerge; attribute vec2 aMouth; attribute float aPlain; attribute float aEdges; varying float vPlain; varying float vEdges; varying vec2 vMouth; varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlain = aPlain; vEdges = aEdges; vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vMouth = aMouth; vVerge = aVerge; vTone = aTone;');
+  s.fragmentShader = `uniform float uSnowCover; uniform sampler2D uCrack, uGravel; varying float vTone; varying vec2 vVerge; ${GVN}
     uniform float uTime, uRain; uniform sampler2D uPlain, uCentre, uEdges; varying float vPlain; varying float vEdges; varying vec3 vWp; varying vec2 vMouth;
     vec2 rip(vec2 p, float t){
       vec2 i = floor(p), f = fract(p) - 0.5;
@@ -1436,8 +1510,9 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     ${XMAS ? '' : `{
       float sm = vMapUv.y * 12., lat = vMapUv.x;                                 // metres along the route, 0 to 1 across
       float old = smoothstep(0.42, 0.68, gvn(vec2(sm / 170., 3.7)) * 0.7 + gvn(vec2(sm / 47., 9.1)) * 0.3);        // newer and older stretches
+      old = clamp(old + (vTone - 0.4) * 1.1, 0., 1.);                              // (a main road is kept in better repair than a side street)
       vec3 rd = diffuseColor.rgb * (0.93 + 0.1 * gvn(vec2(sm / 60., 1.3)) + 0.08 * gvn(vec2(sm / 5., lat * 3.)));
-      rd = mix(rd, rd * vec3(1.05, 1.03, 0.98), old);
+      rd = mix(rd, rd * vec3(1.05, 1.03, 0.98), old); rd *= 1. + (vTone - 0.4) * vec3(0.44, 0.42, 0.38);      // and darker; old asphalt is pale
       float q = floor(sm / 23.), h1 = gh(vec2(q, 5.)), h2 = gh(vec2(q, 11.)), h3 = gh(vec2(q, 17.));               // a mended patch now and then
       if (h1 < 0.1 + 0.3 * old) {
         vec2 hs = vec2(0.09 + 0.13 * h2, 0.9 + 3.6 * h3), at = vec2(h2 < 0.5 ? 0.27 : 0.73, 5. + 13. * h3), d = abs(vec2(lat, sm - q * 23.) - at) - hs;
@@ -1467,6 +1542,21 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
       vec2 rp = rip(vWp.xz * 3.2, uTime) + rip(vWp.xz * 2.1 + 13.7, uTime * 0.9 + 3.);
       normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
     }`);
+};
+road.material.onBeforeCompile = roadShader;
+// the same asphalt for the roads beside the route: side roads (under it), priority roads and roundabouts (over it)
+const roadLike = (key, off) => once(key, () => {
+  const m = new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: road.material.roughnessMap, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), polygonOffset: !!off, polygonOffsetFactor: off, polygonOffsetUnits: off });
+  m.onBeforeCompile = roadShader; m.color.copy(road.material.color); m.roughness = road.material.roughness; ASPH.add(m); return m;
+});
+const roadBuf = () => ({ pos: [], uv: [], idx: [], plain: [], edges: [], mouth: [], tone: [] });
+const roadVert = (b, x, y, z, u, v, look, ml, mr, tone) => { b.pos.push(x, y, z); b.uv.push(u, v); b.plain.push(look === 3 ? 0 : look); b.edges.push(look === 3 ? 1 : 0); b.mouth.push(ml, mr); b.tone.push(tone); return b.pos.length / 3 - 1; };
+const roadMesh = (b, mat) => {
+  if (!b.idx.length) return;
+  const g = new THREE.BufferGeometry(), at = (n, a, k) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, k));
+  at('position', b.pos, 3); at('uv', b.uv, 2); at('aPlain', b.plain, 1); at('aEdges', b.edges, 1); at('aMouth', b.mouth, 2); at('aTone', b.tone, 1); at('aVerge', new Float32Array(b.uv.length), 2);
+  g.setIndex(b.idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
 };
 
 yield;
@@ -1620,7 +1710,7 @@ if (real && COURSE_INFO.drive !== 'left') {
   let i = 0;
   while (i < N - 8) {
     const k = turn(i);
-    if (Math.abs(k) < 1 / 90 || meta(i) & 8 || onBridge[i] || ringAt(P[i].x, P[i].z, 25)) { i++; continue; }   // (round a roundabout: its own boards, below)
+    if (Math.abs(k) < 1 / 90 || meta(i) & 8 || onBridge[i] || ringAt(P[i].x, P[i].z, 25) || noLines[i] || overAt(P[i].x, P[i].z, 12)) { i++; continue; }   // (round a roundabout: its own boards, below)
     let j = i; while (j < N - 8 && Math.abs(turn(j)) > 1 / 130 && Math.sign(turn(j)) === Math.sign(k)) j++;
     const dir = Math.sign(k), outSide = -dir, step = Math.max(6, Math.round(12 / (LEN / N)));
     let n = 0;
@@ -1824,26 +1914,32 @@ function sideY(px, pz, fy) {
     if (nr.d < 4.2) y = Math.min(y, nr.y - 0.07);
   }
   const rg = RINGS.length ? ringAt(px, pz, 8) : null;
-  if (rg) { const ry = rg.g.y(px, pz) - 0.05, t = smooth(0, 7, rg.d); y = rg.d < 0 ? ry : ry * (1 - t) + y * t; }
+  if (rg) { const ry = rg.g.y(px, pz) - 0.05, t = smooth(0, 7, rg.d); y = rg.d < 0 ? ry : Math.max(ry * (1 - t) + y * t, g - 0.06); }
   return y;
 }
 let fillets = () => {};
 if (SIDE.length || RINGS.length) {
   const gravelMap = once('gravelMap', () => imgTex(imgGravel, true));
-  const bufs = [[], []].map(() => ({ pos: [], uv: [], idx: [] })), bank = { pos: [], uv: [], idx: [] };   // bank: the earth under a way that rides above the ground
+  const paved = roadBuf(), bufs = [[], []].map(() => ({ pos: [], uv: [], idx: [] })), bank = { pos: [], uv: [], idx: [] };   // bank: the earth under a way that rides above the ground
   // Where a side road meets the route (or a roundabout's ring), its two corners are rounded off: asphalt (or gravel)
   // filling the corner between the two road edges up to a curve that meets both. The curve's size goes by the roads:
   // 4 m in town, 5 to 7 m out of town, 8 m at a roundabout, 3 m for a track. Not where the route has a pavement on that
   // side (the kerb turns the corner there), on bridges, or where the side road runs nearly alongside the route.
-  fillets = (w, kind, f, atRing) => {
-    let m = 0, nr0 = null;
+  // ov: the corners against a priority road drawn over the junction (overAt) instead of the route
+  fillets = (w, kind, f, atRing, ov = null) => {
+    let m = 0, nr0 = null, main = null;
     const n = f.length / 3;
-    if (atRing) m = 0;
+    if (ov) {
+      let b = null; while (m < n - 1) { b = overAt(f[m * 3], f[m * 3 + 2]); if (!b || b.d > b.p[4] + 0.2) break; m++; }
+      if (!b || b.o !== ov) return;
+      const p = b.p, sg = Math.sign((f[m * 3] - p[0]) * -p[3] + (f[m * 3 + 2] - p[1]) * p[2]) || 1;
+      main = { ex: p[0] - p[3] * p[4] * sg, ez: p[1] + p[2] * p[4] * sg, tx: p[2], tz: p[3], rc: kind ? 3 : meta(nearRoad(ov.x, ov.z)?.i ?? 0) & 8 ? 4 : 6 };
+    } else if (atRing) m = 0;
     else {
       while (m < n - 1) { const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || nr.d > halfW(nr.i) + 0.3) break; m++; }
       const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || onBridge[nr.i]) return;
       nr0 = { i: nr.i, side: nr.side, d: nr.d };
-      if (nr0.d > halfW(nr0.i) + 2.5) return;                      // starts well away from the route: nothing to round off
+      if (nr0.d > halfW(nr0.i) + 3.6) return;                      // starts well away from the route: nothing to round off
       if (meta(nr0.i) & (nr0.side > 0 ? 4 : 2)) return;
       // where the route itself turns at the junction (it takes the side road's corner), its edge is no straight line
       const ka = Math.max(0, nr0.i - 7), kb = Math.min(N - 1, nr0.i + 7);
@@ -1854,7 +1950,8 @@ if (SIDE.length || RINGS.length) {
     let ux = f[q * 3] - jx, uz = f[q * 3 + 2] - jz; const ul = Math.hypot(ux, uz); if (ul < 1) return; ux /= ul; uz /= ul;
     // the main road's edge near the junction: a point on it, and its direction
     let ex, ez, tx, tz, rc;
-    if (atRing) {
+    if (main) ({ ex, ez, tx, tz, rc } = main);
+    else if (atRing) {
       const g = atRing.g, ax = jx - g.cx, az = jz - g.cz, al = Math.hypot(ax, az) || 1;
       ex = g.cx + ax / al * g.out; ez = g.cz + az / al * g.out; tx = -az / al; tz = ax / al; rc = kind ? 3 : atRing.route ? 5 : 8;
     } else {
@@ -1879,17 +1976,22 @@ if (SIDE.length || RINGS.length) {
         const g = atRing.g, a0 = Math.atan2(czp - g.cz, cxp - g.cx), turn = Math.sign((cxp - g.cx) * dz - (czp - g.cz) * dx) || 1, an = a0 + turn * L / g.out;
         A = [g.cx + Math.cos(an) * g.out, g.cz + Math.sin(an) * g.out];
       }
-      if (!atRing) { const na = nearRoad(A[0], A[1]); if (!na || Math.abs(na.d - halfW(na.i)) > 0.8) continue; }   // A has to lie on the route's edge
-      const fy = f[Math.min(n - 1, m + 1) * 3 + 1], b = bufs[kind], base = b.pos.length / 3;
+      if (main) { const na = overAt(A[0], A[1], 20); if (!na || Math.abs(na.d - na.p[4]) > 0.7) continue; }      // (A has to lie on the priority road's edge)
+      else if (!atRing) { const na = nearRoad(A[0], A[1]); if (!na || Math.abs(na.d - halfW(na.i)) > 0.8) continue; }   // A has to lie on the route's edge
+      const fy = f[Math.min(n - 1, m + 1) * 3 + 1], b = kind ? bufs[1] : paved, base = b.pos.length / 3;
       // a fan from the corner C out to the curve from A to B (a quadratic curve with C as its control point)
-      const pts = [[cxp, czp]];
+      // (C a little under the road itself, so no slit is left where that road curves off or changes its width)
+      const ix = -px * sg * 1.2, iz = -pz * sg * 1.2, pts = [[cxp + ix, czp + iz]];
       for (let k = 0; k <= 8; k++) { const t = k / 8, u = 1 - t; pts.push([u * u * A[0] + 2 * u * t * cxp + t * t * B[0], u * u * A[1] + 2 * u * t * czp + t * t * B[1]]); }
-      for (const [x, z] of pts) { b.pos.push(x, sideY(x, z, fy) - 0.01, z); b.uv.push(...(kind ? [x / 3, z / 3] : [x / 6, z / 12])); }
+      pts.push([B[0] + ix, B[1] + iz]);
+      for (const [x, z] of pts) { if (kind) { b.pos.push(x, sideY(x, z, fy) - 0.01, z); b.uv.push(x / 3, z / 3); } else roadVert(b, x, sideY(x, z, fy) - 0.01, z, 0.5 + (x - cxp) / 14, z / 12, 2, 0, 0, 0.4); }
       const e1 = [pts[1][0] - cxp, pts[1][1] - czp], e2 = [pts[8][0] - cxp, pts[8][1] - czp], up = e1[1] * e2[0] - e1[0] * e2[1] > 0;   // facing up
       for (let k = 1; k < pts.length - 1; k++) up ? b.idx.push(base, base + k, base + k + 1) : b.idx.push(base, base + k + 1, base + k);
     }
   };
-  for (const [w, kind, f0] of SIDE) {
+  let sideNo = 0;
+  for (const [w, kind, f0, , rank0, look0] of SIDE) {
+    const rank = rank0 ?? (w >= 6.4 ? 5 : w >= 4.6 ? 3 : 1), lookF = look0 ?? 1; sideNo++;
     // The stretch starts where the side road leaves the route's centre line by 3.5 m; where it meets at a slant that
     // leaves a wedge of open ground beside the asphalt. So it is carried on back to the centre line, under the route.
     let f = f0;
@@ -1902,14 +2004,16 @@ if (SIDE.length || RINGS.length) {
     }
     // where it meets a road with painted lines, a give-way line across it (broken, as German junctions have it), and
     // where the route has a pavement on that side, the kerb and pavement turn the corner into the side road
-    if (f.length >= 9) {
-      let m = 1; while (m < f.length / 3 - 1) { const nr = nearRoad(f[m * 3], f[m * 3 + 2]); if (!nr || nr.d > halfW(nr.i) + 0.6) break; m++; }
+    // is it itself the priority road that is drawn over the junction, or one that meets it?
+    const ov0 = atRing ? null : overAt(f0[0], f0[2], 14), ov = ov0 && ov0.o, at12 = ov && overAt(f0[Math.min(f0.length / 3 - 1, 4) * 3], f0[Math.min(f0.length / 3 - 1, 4) * 3 + 2], 1.6), isMain = !!(at12 && at12.o === ov);
+    if (f.length >= 9 && !isMain) {
+      let m = 1; while (m < f.length / 3 - 1) { const nr = nearRoad(f[m * 3], f[m * 3 + 2]), b = ov && overAt(f[m * 3], f[m * 3 + 2]); if ((!nr || nr.d > halfW(nr.i) + 0.6) && !(b && b.d < b.p[4] + 0.6)) break; m++; }
       const nr0 = nearRoad(f[m * 3], f[m * 3 + 2]);
       if (nr0 && !onBridge[nr0.i]) {
         let tx = f[m * 3 + 3] - f[m * 3], tz = f[m * 3 + 5] - f[m * 3 + 2]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
         const mt = meta(nr0.i), x0 = f[m * 3], z0 = f[m * 3 + 2], y0 = f[m * 3 + 1] + 0.12;
         // only across the lane coming in (on its driver's right); at lights a solid stop line instead
-        if (!kind && !(mt & 1) && w <= 6.5) {
+        if (!kind && rank >= 2 && (ov ? ov.look !== 2 : !(mt & 1))) {
           const sg = COURSE_INFO.drive === 'left' ? -1 : 1, lights = (real.signs || []).some(([sx, sz, sk]) => sk === 1 && Math.hypot(sx - x0, sz - z0) < 30);
           if (lights) { const lat = sg * w / 4; paintQuad(x0 + tz * lat + tx * 0.6, y0 - 0.08, z0 - tx * lat + tz * 0.6, tx, tz, 0.3, w / 2 - 0.3); }
           else for (let lat = 0.25; lat < w / 2 - 0.2; lat += 0.75) paintQuad(x0 + tz * lat * sg, y0 - 0.08, z0 - tx * lat * sg, tx, tz, 0.5, 0.5);
@@ -1928,8 +2032,8 @@ if (SIDE.length || RINGS.length) {
       }
     }
     // the corners rounded off where it meets the route or a roundabout (not where a kerb and pavement turn the corner)
-    if (f.length >= 12) fillets(w, kind, f, atRing);
-    const b = bufs[kind], n = f.length / 3, base = b.pos.length / 3;
+    if (f.length >= 12 && !isMain) fillets(w, kind, f, atRing, ov);
+    const b = kind ? bufs[1] : paved, town = !atRing && meta(nearRoad(f0[0], f0[2])?.i ?? 0) & 8, tone = toneOf(rank), look = LOOK(lookF | town), n = f.length / 3, base = b.pos.length / 3;
     let run = 0;
     for (let i = 0; i < n; i++) {
       const j0 = Math.max(0, i - 1), j1 = Math.min(n - 1, i + 1);
@@ -1939,14 +2043,26 @@ if (SIDE.length || RINGS.length) {
       // The ground grid is 10 m, too coarse to follow a 3 to 5 m way across a hillside, so the way lies on the ground
       // (a hand's breadth above it, at its edges and down the middle) instead of the other way round. Near the route
       // it comes up to the route's height, and where the two overlap it is tucked under the route's asphalt.
+      // its lines: none under the priority road it becomes; the edge lines stop where the corners begin
+      const lk = kind || look === 2 ? 2 : isMain && overAt(x, z, 1.6) ? 2 : run < (atRing ? 9 : halfW(nearRoad(f0[0], f0[2])?.i ?? 0) + 8) ? (look === 3 ? 2 : 1) : look;
       for (const o of [1, 0, -1]) {
         const px = x + tz * hw * o, pz = z - tx * hw * o, y = sideY(px, pz, f[i * 3 + 1]);
-        b.pos.push(px, y, pz);
+        if (kind) b.pos.push(px, y, pz); else roadVert(b, px, y, pz, 0.5 - o / 2, run / 12 + sideNo * 7, lk, 0, 0, tone);
         if (o) { const bx = px + tz * o * 1.4, bz = pz - tx * o * 1.4; bank.pos.push(px, y - 0.02, pz, bx, meshH(bx, bz) - 0.15, bz); bank.uv.push(run / 3, 0, run / 3, 0.5); }   // a grassy slope down to the ground beside it
       }
-      b.uv.push(...(kind ? [0, run / 3, w / 6, run / 3, w / 3, run / 3] : [0, run / 12, 0.5, run / 12, 1, run / 12]));
+      if (kind) b.uv.push(0, run / 3, w / 6, run / 3, w / 3, run / 3);
       if (i) { const p0 = base + 3 * i - 3, p1 = base + 3 * i; b.idx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1, p0 + 1, p0 + 2, p1 + 1, p0 + 2, p1 + 2, p1 + 1); }
       if (i) for (const e of [0, 2]) { const q1 = bank.pos.length / 3 - 4 + e, q0 = q1 - 4; bank.idx.push(q0, q0 + 1, q1, q0 + 1, q1 + 1, q1); }
+    }
+  }
+  // the route's own corners where it turns off a priority road, comes into one or crosses it
+  for (const o of OVER) for (let i = 1; i < N - 1; i++) {
+    const away = Math.hypot(P[i].x - o.x, P[i].z - o.z); if (away > 45) { i += skipTo(away, 45); continue; } if (onBridge[i]) continue;
+    const a = overAt(P[i].x, P[i].z), b0 = overAt(P[i - 1].x, P[i - 1].z), b1 = overAt(P[i + 1].x, P[i + 1].z), off = q => !q || q.d > q.p[4] + 0.2;
+    if (off(a) || (a.k < 4 || a.k > a.o.pts.length - 5)) continue;
+    for (const [q, st1] of [[b0, -1], [b1, 1]]) if (off(q)) {
+      const f = []; for (let k = i, len = 0; k >= 0 && k < N && len < 20 && !onBridge[k]; k += st1) { if (!f.length || Math.hypot(P[k].x - f.at(-3), P[k].z - f.at(-1)) > 1) { f.push(P[k].x, P[k].y, P[k].z); len++; } }
+      if (f.length >= 24) fillets(2 * halfW(Math.max(0, Math.min(N - 1, i + st1 * Math.round(12 / (LEN / N))))), 0, f, null, a.o);
     }
   }
   // where the route itself goes into and out of a roundabout, the corners between its edges and the ring rounded off too
@@ -1957,6 +2073,7 @@ if (SIDE.length || RINGS.length) {
     const f = []; for (let n = 0; n < 14; n++) { const k = inn ? i - n : i - 1 + n; if (k < 0 || k >= N || onBridge[k]) break; f.push(P[k].x, P[k].y, P[k].z); }
     if (f.length >= 39) fillets(2 * halfW(i), 0, f, { g, d: 0, route: true });
   }
+  roadMesh(paved, roadLike('sideRoadMat', 0));
   const mats = [asphaltLike(new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45) })),
                 new THREE.MeshStandardMaterial({ map: gravelMap, roughness: 1 })];
   bufs.forEach((b, kind) => {
@@ -1976,13 +2093,95 @@ if (SIDE.length || RINGS.length) {
 }
 
 yield;
-// where the route comes into a roundabout: the broken give-way line across its lane
-for (const g of RINGS) for (let i = 1; i < N; i++) {
-  const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
-  if (!(d0 > g.out + 0.3 && d1 <= g.out + 0.3) || onBridge[i]) continue;
-  const k = Math.max(0, i - 1), t = T[k], tl = Math.hypot(t.x, t.z) || 1, ux = t.x / tl, uz = t.z / tl, sg = COURSE_INFO.drive === 'left' ? -1 : 1;
-  for (let lat = 0.6; lat < halfW(k) - 0.3; lat += 0.75) paintQuad(P[k].x + R[k].x * lat * sg, P[k].y + 0.04, P[k].z + R[k].z * lat * sg, ux, uz, 0.5, 0.5);
+// The priority roads over the junctions, on top of the route's asphalt; their edge line broken where another road meets
+// them (Zeichen 340), and where the rider has to give way the line across their lane and the sign before it.
+{
+  const b = roadBuf(), D = LEN / N, sgR = COURSE_INFO.drive === 'left' ? -1 : 1;
+  for (const o of OVER) {
+    // its own height out on the side road: that road's
+    const own = SIDE.filter(q => Math.hypot(q[2][0] - o.x, q[2][2] - o.z) < 30).map(q => q[2]);
+    const f = o.pts.map(([x, z]) => { let b = 2.5, h = -1e4; for (const c of own) for (let k = 3; k < Math.min(c.length, 90); k += 3) { const vx = c[k] - c[k - 3], vz = c[k + 2] - c[k - 1], t = Math.max(0, Math.min(1, ((x - c[k - 3]) * vx + (z - c[k - 1]) * vz) / (vx * vx + vz * vz || 1))), d = Math.hypot(x - c[k - 3] - t * vx, z - c[k - 1] - t * vz); if (d < b) { b = d; h = c[k - 2] + (c[k + 1] - c[k - 2]) * t; } } return h; });
+    const y = (x, z, k) => { const nr = nearRoad(x, z); let h = sideY(x, z, f[k]); if (nr && !onBridge[nr.i]) h += 0.07 * (1 - smooth(3.8, 9, nr.d)); return h + 0.022; };
+    const rows = o.pts.map((p, k) => {
+      const mouthAt = sg => { const x = p[0] - p[3] * (p[4] + 1.2) * sg, z = p[1] + p[2] * (p[4] + 1.2) * sg, nr = nearRoad(x, z), s = nearSide(x, z); return (nr && nr.d < halfW(nr.i) + 0.4) || (s && s.d < 0.3) ? 1 : 0; };
+      return [mouthAt(-1), mouthAt(1)];
+    });
+    const wide = (k, e) => { for (let q = Math.max(0, k - 3); q <= Math.min(rows.length - 1, k + 3); q++) if (rows[q][e]) return 1; return 0; };
+    o.pts.forEach((p, k) => {
+      const ml = wide(k, 0), mr = wide(k, 1); let v = 0;
+      for (let c = 0; c <= 6; c++) { const la = (c / 3 - 1) * p[4], x = p[0] - p[3] * la, z = p[1] + p[2] * la; v = roadVert(b, x, y(x, z, k), z, c / 6, p[5], p[6], ml, mr, toneOf(o.rank)); }
+      if (k) for (let c = 0; c < 6; c++) { const q1 = v - 6 + c, q0 = q1 - 7; b.idx.push(q0, q0 + 1, q1, q0 + 1, q1 + 1, q1); }
+      if (p[6] === 0 || p[6] === 3) for (const [e, sg] of [[ml, -1], [mr, 1]]) if (e && k % 3 === 0) { const la = sg * p[4] * 0.915, x = p[0] - p[3] * la, z = p[1] + p[2] * la; paintQuad(x, y(x, z, k) + 0.012, z, p[2], p[3], 1.5, 0.22); }
+    });
+  }
+  roadMesh(b, roadLike('overRoadMat', -2));
+  st0.over = OVER.length;
+  // the rider's own give-way line and sign
+  const mapped = (real && real.osm.signs || []).filter(q => q[2] === 2 || q[2] === 3);
+  const near2 = (x, z, r) => mapped.some(q => Math.hypot(q[0] - x, q[1] - z) < r);
+  const signAtIdx = (i, kind) => { const k = Math.max(0, i); if (!onBridge[k]) ROUTE_SIGNS.push([P[k].x, P[k].z, kind, '', k]); };
+  let lastPrio = -1e9;
+  for (const [x, z, type, give, dir] of real && real.osm.junc || []) {
+    if (type === 1 || (type === 2 && !give) || (type === 0 && COURSE_INFO.drive === 'left')) continue;
+    // the passes of the route over this junction in the direction it was found for
+    for (let i = 0; i < N; i++) {
+      const away = Math.hypot(P[i].x - x, P[i].z - z); if (away > 9) { i += skipTo(away, 9); continue; }
+      let e = i, bi = i; while (e + 1 < N && Math.hypot(P[e + 1].x - x, P[e + 1].z - z) <= 9) { e++; if (Math.hypot(P[e].x - x, P[e].z - z) < Math.hypot(P[bi].x - x, P[bi].z - z)) bi = e; }
+      const q = Math.max(0, i - Math.round(4 / D)); i = e;
+      if (T[q].x * dir[0] + T[q].z * dir[1] < 0.75 * Math.hypot(T[q].x, T[q].z)) continue;
+      if (type === 0) { const k = bi - Math.round(14 / D); if (k > 0 && (k - lastPrio) * D > 250 && !inRing[k]) { lastPrio = k; signAtIdx(k, 9); } continue; }
+      let k = bi, a = null; while (k > 0 && (bi - k) * D < 45) { a = overAt(P[k].x, P[k].z); if (!a || a.d > a.p[4] + 0.9) break; k--; }
+      if (k <= 0 || onBridge[k]) continue;
+      if (a && a.d <= a.p[4] + 0.9) { if (!near2(P[k].x, P[k].z, 25)) signAtIdx(k, give === 2 ? 2 : 3); continue; }      // a slip road running in alongside: the sign, no line across
+      const t = T[k], tl = Math.hypot(t.x, t.z) || 1, ux = t.x / tl, uz = t.z / tl, hw = halfW(k), at = lat => [P[k].x + R[k].x * lat * sgR, P[k].y + 0.03, P[k].z + R[k].z * lat * sgR];
+      const had = near2(P[k].x, P[k].z, 25);
+      if (give === 2) { if (!mapped.some(q => q[2] === 2 && Math.hypot(q[0] - P[k].x, q[1] - P[k].z) < 25)) paintQuad(...at(hw / 2), ux, uz, 0.5, hw - 0.3); }
+      else for (let lat = 0.45; lat < hw - 0.25; lat += 0.75) paintQuad(...at(lat), ux, uz, 0.5, 0.5);
+      if (!had) signAtIdx(k - Math.round(3 / D), give === 2 ? 2 : 3);
+    }
+  }
+  // Roundabouts: every paved arm alike, the route's too: the give-way line across the lane coming in, the ring's edge
+  // line broken across the lane going out, and solid between the arms
+  for (const g of RINGS) {
+    const arms = [];
+    for (const [w, kind, f, , rank] of SIDE) { const a = f.length > 12 && ringAt(f[0], f[2], 1.5); if (a && a.g === g) arms.push({ an: Math.atan2(f[2] - g.cz, f[0] - g.cx), w, kind, rank: rank ?? 3 }); }
+    for (let i = 1; i < N; i++) {
+      const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
+      if (d0 > g.out !== d1 > g.out) { const an = Math.atan2(P[i].z - g.cz, P[i].x - g.cx); if (!arms.some(q => Math.abs(Math.atan2(Math.sin(q.an - an), Math.cos(q.an - an))) * g.out < 5)) arms.push({ an, w: halfW(i) * 2, kind: 0, rank: 5, route: true }); }
+    }
+    g.arms = arms;
+    const R0 = g.out - 0.3, n = Math.round(2 * Math.PI * R0 / 1.5 / 2) * 2, ground = (x, z) => { const nr = nearRoad(x, z), y = g.y(x, z); if (!nr || onBridge[nr.i]) return y + 0.03; const t = smooth(halfW(nr.i) - 0.3, halfW(nr.i) + 3, nr.d); return (nr.y + 0.022) * (1 - t) + y * t + 0.02; };
+    for (let k = 0; k < n; k++) {
+      const an = k / n * Math.PI * 2; let q = null, off = 0;
+      for (const a of arms) { const o = Math.atan2(Math.sin(an - a.an), Math.cos(an - a.an)) * R0; if (!a.kind && Math.abs(o) < a.w / 2 + 2.5) { q = a; off = o; } }
+      // (seen from the middle of the ring, angles grow clockwise from above: who drives on the right comes in on the side of smaller angles)
+      const c = Math.cos(an), sn = Math.sin(an), x = g.cx + c * R0, z = g.cz + sn * R0;
+      if (!q) { paintQuad(x, ground(x, z), z, -sn, c, 2 * Math.PI * R0 / n + 0.02, 0.12); continue; }
+      if (k % 2 === 0 && off * sgR > -0.2) paintQuad(x, ground(x, z), z, -sn, c, 1.5, 0.22);
+    }
+    for (const a of arms) if (!a.kind && a.w >= 3.5) for (let lat = 0.5; lat < a.w / 2 + 0.6; lat += 0.75) {
+      const an = a.an - sgR * lat / (g.out + 0.15), c = Math.cos(an), sn = Math.sin(an), x = g.cx + c * (g.out + 0.15), z = g.cz + sn * (g.out + 0.15); paintQuad(x, ground(x, z) + 0.01, z, c, sn, 0.5, 0.5);
+    }
+  }
+  // and the sign before a roundabout
+  for (const g of RINGS) for (let i = 1; i < N; i++) {
+    const d0 = Math.hypot(P[i - 1].x - g.cx, P[i - 1].z - g.cz), d1 = Math.hypot(P[i].x - g.cx, P[i].z - g.cz);
+    if (d0 > g.out + 0.3 && d1 <= g.out + 0.3 && !near2(P[i].x, P[i].z, 25)) signAtIdx(i - Math.round(3 / D), 3);
+  }
+  // the route's own edge line, broken across the mouths of paved side roads
+  for (const [w, kind, f, , rank] of SIDE) {
+    if (kind || w < 4 || !(rank >= 2) || f.length < 6) continue;
+    let nr = null; for (let k = 0; k < f.length / 3; k++) { nr = nearRoad(f[k * 3], f[k * 3 + 2]); if (!nr || nr.d > halfW(nr.i)) break; }
+    if (!nr || nr.d > 9 || onBridge[nr.i]) continue;
+    const i0 = nr.i, sg = Math.sign(nr.side) || 1, r = Math.round((w / 2 + 1.5) / D), st1 = Math.max(1, Math.round(3 / D));
+    for (let i = i0 - r; i <= i0 + r; i += st1) {
+      if (i < 0 || i >= N || noLines[i] || meta(i) & 9 || inRing[i] || overAt(P[i].x, P[i].z, 8)) continue;
+      const la = sg * halfW(i) * 0.915, tl = Math.hypot(T[i].x, T[i].z) || 1; paintQuad(P[i].x + R[i].x * la, P[i].y + 0.02, P[i].z + R[i].z * la, T[i].x / tl, T[i].z / tl, 1.5, 0.22);
+    }
+  }
 }
+
+yield;
 // the paint, and the pavements turning the corner into side roads (1.6 m of paving behind a kerb on each side)
 if (paint.length) {
   const pos = [], idx = [];
@@ -2040,6 +2239,22 @@ yield;
   // splitter islands: on the road's middle where the route goes into and out of a roundabout, 12 m long, up to 1 m wide
   if (real && PAVE) {
     const top = [], wall = [];
+    // the other arms' islands: the same, along the side road from the ring outward
+    for (const [w, kind, f, , rank] of SIDE) {
+      if (kind || w < 5 || !(rank >= 3) || f.length < 21 || !ringAt(f[0], f[2], 1.5)) continue;
+      const p = []; for (let k = 0; k < 7 && p.length < 5; k++) if (ringAt(f[k * 3], f[k * 3 + 2], 60).d > 0.4) p.push(k);
+      let last = null;
+      p.forEach((k, n) => {
+        const tx = f[k * 3 + 3] - f[k * 3], tz = f[k * 3 + 5] - f[k * 3 + 2], tl = Math.hypot(tx, tz) || 1, hw = 0.5 * (1 - n / 4) + 0.05, x = f[k * 3], z = f[k * 3 + 2], y = sideY(x, z, f[k * 3 + 1]) + 0.15;
+        const l = [x + tz / tl * hw, z - tx / tl * hw], r = [x - tz / tl * hw, z + tx / tl * hw];
+        if (!last) wall.push(l[0], y, l[1], r[0], y, r[1], r[0], y - 0.2, r[1], l[0], y, l[1], r[0], y - 0.2, r[1], l[0], y - 0.2, l[1]);
+        else {
+          const [l0, r0, y0] = last; top.push(l0[0], y0, l0[1], r0[0], y0, r0[1], r[0], y, r[1], l0[0], y0, l0[1], r[0], y, r[1], l[0], y, l[1]);
+          for (const [a, b] of [[l0, l], [r0, r]]) wall.push(a[0], y0, a[1], b[0], y, b[1], b[0], y - 0.2, b[1], a[0], y0, a[1], b[0], y - 0.2, b[1], a[0], y0 - 0.2, a[1]);
+        }
+        last = [l, r, y];
+      });
+    }
     for (const [cx, cz, r, w] of real.osm.rounds || []) {
       const out = r + w / 2 + 0.5, dist = i => Math.hypot(P[i].x - cx, P[i].z - cz);
       for (let i = 0; i + 1 < N; i++) {
@@ -2159,22 +2374,20 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
   // roundabouts: the ring as one surface of asphalt, level with the route where it runs round it, and the island in the
   // middle, a raised lawn behind a kerb, kept clear of the lane the route takes
   const lawn = new THREE.MeshStandardMaterial({ color: 0x6f8f45, roughness: 1 }), kerb = PAVE ? PAVE.kerbMat : new THREE.MeshStandardMaterial({ color: 0x8a8882 });
-  const ringMat = asphaltLike(new THREE.MeshStandardMaterial({ map: asphaltPlain, roughness: 1, normalMap: asphaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+const RB = roadBuf();                                // (on top of the route: the ring runs on, and the route is one of its arms like the others)
   for (const g of RINGS) {
     const { cx, cz, out } = g, r0 = Math.max(0.5, g.ri > 1.5 ? g.ri : 0.5), seg = Math.max(32, Math.ceil(2 * Math.PI * out / 1.5)), rad = Math.max(3, Math.ceil((out - r0) / 1.5));
-    const pos = [], uv = [], idx = [];
+    const ra = Math.max(0.5, g.r - g.w / 2);
     for (let k = 0; k <= seg; k++) {
       const an = k / seg * Math.PI * 2, c = Math.cos(an), sn = Math.sin(an);
       for (let j = 0; j <= rad; j++) {
         const rr = r0 + (out - r0) * j / rad, x = cx + c * rr, z = cz + sn * rr, nr = nearRoad(x, z);
         let y = g.y(x, z);
-        if (nr && !onBridge[nr.i]) { const t = smooth(halfW(nr.i) - 0.3, halfW(nr.i) + 3, nr.d); y = (nr.y - 0.03) * (1 - t) + y * t; }   // into the route's own asphalt without a step
-        pos.push(x, y, z); uv.push(x / 7, z / 14);              // the route's own asphalt, at its scale
-        if (k && j) { const q = k * (rad + 1) + j, p0 = q - rad - 1; idx.push(p0 - 1, p0, q, p0 - 1, q, q - 1); }
+        if (nr && !onBridge[nr.i]) { const t = smooth(halfW(nr.i) - 0.3, halfW(nr.i) + 3, nr.d); y = (nr.y + 0.022) * (1 - t) + y * t; }   // just over the route's own asphalt
+        const q = roadVert(RB, x, y, z, Math.max(0.02, Math.min(0.98, (rr - ra) / (out - ra))), k / seg * Math.max(1, Math.round(2 * Math.PI * g.r / 12)), 2, 0, 0, 0.3);
+        if (k && j) { const p0 = q - rad - 1; RB.idx.push(p0 - 1, q, p0, p0 - 1, q - 1, q); }
       }
     }
-    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); rg.setIndex(idx); rg.computeVertexNormals();
-    const rm = new THREE.Mesh(rg, ringMat); rm.receiveShadow = true; scene.add(rm);
     if (g.ri < 1.5) continue;
     const ri = g.ri, ring = Math.max(24, Math.ceil(2 * Math.PI * ri / 1.5)), pos2 = [], idx2 = [], kp = [], ki = [];
     pos2.push(cx, g.y(cx, cz) + 0.16, cz);
@@ -2189,6 +2402,7 @@ if (real && (real.pavedSet.size || real.sqSet.size)) for (const [cells, paving] 
     const kuv = []; for (let n = 0; n < kp.length / 3; n++) kuv.push(Math.floor(n / 2) * 1.5 / 3, n % 2 * 0.15); kg.setAttribute('uv', new THREE.Float32BufferAttribute(kuv, 2)); kg.computeVertexNormals();
     const km = new THREE.Mesh(kg, kerb.clone()); km.material.side = THREE.DoubleSide; km.receiveShadow = true; km.castShadow = true; scene.add(km);
   }
+  roadMesh(RB, roadLike('ringRoadMat', -2));
 }
 
 }
@@ -3375,7 +3589,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   for (const b of close) cellOf(b[0], b[1]).close.push(b);
   for (const l of L) cellOf((l[0] + l[2]) / 2, (l[1] + l[3]) / 2).L.push(l);
   for (const p of real.lamps || []) cellOf(p[0], p[1]).lamps.push(p);
-  for (const p of real.signs || []) cellOf(p[0], p[1]).signs.push(p);
+  for (const p of (real.signs || []).concat(ROUTE_SIGNS)) cellOf(p[0], p[1]).signs.push(p);
   // speed limit signs where the map's limit changes along the road (kind 5), at the right-hand edge
   if (real.rspeed) {
     const V = real.rspeed; let prev = -1;
@@ -3479,11 +3693,17 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
   const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.5 });
   const postGeo = new THREE.BoxGeometry(0.12, 1.0, 0.1), postWhite = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.6 });
   const townGeo = new THREE.PlaneGeometry(1.6, 0.9), discGeo = new THREE.CircleGeometry(0.42, 28), townGeo2 = new THREE.PlaneGeometry(0.75, 0.75);
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.5 });
   const signMats = new Map();
   const signMat = (kind, text) => {                    // the sign's face, drawn once per text
     const key = kind + ':' + text; if (signMats.has(key)) return signMats.get(key);
     const [cv, cg] = canvas2d(256, kind === 4 ? 144 : 256);
-    if (kind === 6) {                                    // Zeichen 350: a white triangle with a walker on a zebra, on blue
+    if (kind === 9) {
+      cg.fillStyle = '#f4f4f0'; cg.fillRect(0, 0, 256, 256); cg.strokeStyle = '#222'; cg.lineWidth = 5; cg.strokeRect(4, 4, 248, 248);
+      cg.fillStyle = '#f2b800'; cg.fillRect(50, 50, 156, 156); cg.lineWidth = 4; cg.strokeRect(50, 50, 156, 156);
+    } else if (kind === 2) {
+      cg.clearRect(0, 0, 256, 256); cg.fillStyle = '#fff'; cg.font = 'bold 88px Arial, sans-serif'; cg.textAlign = 'center'; cg.textBaseline = 'middle'; cg.fillText(text, 128, 132, 226);
+    } else if (kind === 6) {                                    // Zeichen 350: a white triangle with a walker on a zebra, on blue
       cg.fillStyle = '#1a5fb4'; cg.fillRect(0, 0, 256, 256); cg.strokeStyle = '#fff'; cg.lineWidth = 10; cg.strokeRect(10, 10, 236, 236);
       cg.fillStyle = '#fff'; cg.beginPath(); cg.moveTo(128, 34); cg.lineTo(226, 214); cg.lineTo(30, 214); cg.closePath(); cg.fill();
       cg.fillStyle = '#111'; for (let i = 0; i < 4; i++) cg.fillRect(70 + i * 32, 176, 18, 26);
@@ -3500,7 +3720,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       cg.fillStyle = '#111'; cg.font = `bold ${text.length > 2 ? 92 : 118}px Arial, sans-serif`; cg.textAlign = 'center'; cg.textBaseline = 'middle'; cg.fillText(text, 128, 136);
     }
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, side: THREE.DoubleSide });
+    const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, side: THREE.DoubleSide, alphaTest: kind === 2 ? 0.4 : 0 });
     signMats.set(key, m); return m;
   };
 
@@ -3530,7 +3750,7 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       put(poles, x + Math.cos(a) * 1.25, y + 5.56, z + Math.sin(a) * 1.25, -a, 0.55, 0.14, 0.3);        // the lamp head
     }
     // traffic lights, stop and give-way signs on this road: at its right-hand edge, facing the rider
-    const ns = c.signs.length, stops = im(octGeo, stopMat, ns), yields = im(triGeo, yieldMat, ns), housings = im(box, housingMat, ns), bulbs = im(bulbGeo, bulbMat, ns * 3);
+    const ns = c.signs.length, stops = im(octGeo, stopMat, ns), yields = im(triGeo, yieldMat, ns), whites = im(triGeo, whiteMat, ns), housings = im(box, housingMat, ns), bulbs = im(bulbGeo, bulbMat, ns * 3);
     for (const [x, z, kind, text, at] of c.signs) {
       const r = at !== undefined ? { i: at } : nearRoad(x, z); if (!r) continue;
       if (kind === 7 || kind === 8) continue;                         // a crossing at lights, a mini roundabout: its paint is on the road, its lights are mapped apart
@@ -3551,7 +3771,13 @@ if (real && real.osm) {                 // (also with no houses yet: walls, rail
       } else if (kind === 4 || kind === 5) {                          // town name sign, speed limit: a plate of their own
         const pl = new THREE.Mesh(kind === 4 ? townGeo : discGeo, signMat(kind, text));
         pl.position.set(fx, y + (kind === 4 ? 2.5 : 2.2), fz); pl.rotation.y = a; pl.castShadow = true; g.add(pl);   // (the town sign's lower edge at about 2 m)
-      } else put(kind === 2 ? stops : yields, fx, y + 2.4, fz, a, 1, 1, 1);
+      } else if (kind === 9) {                                          // Zeichen 306, the priority road: a yellow diamond in a white frame
+        const pl = new THREE.Mesh(townGeo2, signMat(9, '')); pl.position.set(fx, y + 2.35, fz); pl.rotation.set(0, a, Math.PI / 4); pl.castShadow = true; g.add(pl);
+      } else {
+        put(kind === 2 ? stops : yields, fx, y + 2.4, fz, a, 1, 1, 1);
+        if (kind === 2) { const pl = new THREE.Mesh(townGeo2, signMat(2, 'STOP')); pl.position.set(fx - T[k].x * 0.035, y + 2.4, fz - T[k].z * 0.035); pl.rotation.y = a; g.add(pl); }
+        else put(whites, fx - T[k].x * 0.02, y + 2.4, fz - T[k].z * 0.02, a, 0.62, 0.62, 1);
+      }
     }
     // delineator posts: white, a black band at the top, a reflector facing the traffic
     const dl = im(postGeo, postWhite, c.posts.length), db = im(box, housingMat, c.posts.length);
@@ -3916,7 +4142,7 @@ function stepWeather(dt) {
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
   road.material.roughness = wx.rough; road.material.color.setRGB(wx.tint * 1.34, wx.tint * 1.28, wx.tint * 1.15);
-  for (const m of ASPH) { m.color.copy(road.material.color); m.roughness = wx.rough * 0.74; }     // the local chippings: a little yellow-brown     // wet tarmac: darker and glossier
+  for (const m of ASPH) { m.color.copy(road.material.color); m.roughness = wx.rough * (m.userData.asphalt ? 0.74 : 1); }     // the local chippings: a little yellow-brown     // wet tarmac: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 // the weathers on offer: snow only at Christmas, the starry night only in the lab
