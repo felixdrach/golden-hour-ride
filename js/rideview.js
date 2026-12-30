@@ -4,6 +4,7 @@
 // lr (left share of the power in %, 10 s mean) is there only when the trainer sent a pedal power balance.
 
 import { climbed, jumpAt } from './climb.js';
+import { pieces, piecesRow, sameRow } from './analysis.js';
 import { leftShare, isEven, lrTxt } from './evenlegs.js';
 
 const W = 1000;
@@ -103,6 +104,7 @@ export function drawRide(el, r, opt) {
       ${dc != null ? `<div class="fact" title="Aerobic decoupling (Pa:HR): how much your heart rate drifted at the same power from the first half of this steady ride to the second. Under 5 % shows a good aerobic base for this length and effort."><b style="color:${dc < 5 ? '#53d17a' : dc < 8 ? '#ffd166' : '#ff8a6a'}">${dc.toFixed(1)} %</b><span>heart rate drift (${dc < 5 ? 'good base' : dc < 8 ? 'some drift' : 'base still building'})</span></div>` : ''}
       ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
     </div></div>
+    ${piecesRow(pieces(r, wo && opt.expand(wo), opt.warm || 0))}${sameRow(r, opt.sums || [], opt.sum)}
     ${lrRow(r, opt.lrs || [])}
     <div class="rv-top">${has.geo ? '<div class="glass sec rv-map" id="rv-map"></div>' : ''}<div class="glass sec rv-read" id="rv-read"><h3>THIS MOMENT</h3><div id="rv-now" class="note">Move over the charts to see any moment of the ride.</div></div></div>
     <div class="glass sec rv-charts" id="rv-charts"></div>`;

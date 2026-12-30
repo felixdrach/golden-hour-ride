@@ -53,6 +53,10 @@ er ist der einzige Tester.
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/evenlegs.js` — Option „Even legs“ (Fahrt-Menü, Settings; Standard aus): kurzer Hinweis, wenn links/rechts länger außerhalb 48–52 liegt
   (`hintRule`), und der Links-Anteil je Fahrt für die Reihe der letzten Fahrten. Test: `/mnt/project-files/lr/tests/even.py` (ride|none|home).
+- `js/analysis.js` — Auswertungen: Puls bei gleicher Leistung (`freshPulse`/`pulseTrend`) und Zeit je Intensität und Woche oben in History,
+  Puls je Block und „The same workout before“ in der Fahrt-Ansicht. Rechnet aus den Fahrt-Zusammenfassungen (`rideSum`: `ph` Sekunden je 5 W, `hp` Watt/Puls beim Einfahren).
+- `js/feel.js` — „How did it feel?“ (1–5) nach der Fahrt: Karte „Ride finished“, Startfenster, Fahrt-Ansicht; die neuere Antwort gilt über Geräte hinweg (`feelAt`).
+  Gespeicherte Fahrten nur mit `patchRide` ändern (nicht ganz überschreiben). Tests: `/mnt/project-files/analysen/tests` (`an.py`, `fin.py`).
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).
 - `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen); „From Strava…“ baut gefahrene Touren (GPS-Spur,
   `readRide` in `builder.js`) und Strava-Routen nach, Id `my-sva<id>` / `my-svr<id>`. Braucht die Strava-Freigabe

@@ -3,8 +3,10 @@
 // it and goes back to Start. Rides is your history, Settings is you, the picture and the sound. Nothing is built or
 // connected until Start (planning a new route builds that route, of course).
 import * as store from './store.js';
-import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide } from './cloud.js';
-import { WORKOUTS, expand, allRides, uploadPending, uploadOne, uploadAgain, deleteRide, WARM_TEXT } from './training.js';
+import { cloud, rideSum, fetchRoute, forgetRoute, pushRides, forgetRide, rateRide } from './cloud.js';
+import * as AN from './analysis.js';
+import { feelRow, feelTxt, feelCol, FEEL_MIN } from './feel.js';
+import { WORKOUTS, expand, allRides, uploadPending, uploadOne, uploadAgain, deleteRide, pedalled, warmSteps, WARM_TEXT } from './training.js';
 import { utmToLl } from './geo.js';
 import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
@@ -166,7 +168,7 @@ export async function run() {
   #home [hidden] { display: none !important; }
   #home tr.open { cursor: pointer; } #home tr.open:hover td { background: rgba(255,255,255,.04); }
   #home .col { display: flex; flex-direction: column; gap: 16px; }
-  ${RV.CSS}
+  ${RV.CSS}${AN.CSS}
   #home .b.pri.wait { background: rgba(255,207,143,.25); color: #ffe7c6; cursor: default; font-weight: 500; }
   #home .startbar { flex-wrap: wrap; } #home .startbar .prep { flex-basis: 100%; }
   #home .prep { display: flex; flex-direction: column; gap: 6px; font-size: 12px; opacity: .85; }
@@ -402,6 +404,7 @@ export async function run() {
     const froms = [cont ? ['cont', `Carry on (${(cont.dist / 1000).toFixed(1)} km, ${Math.round((cont.secs || 0) / 60)} min)`] : null, at ? ['last', `On from km ${(at / 1000).toFixed(1)}`] : null, ['start', 'From the start']].filter(Boolean);
     const from = froms.find(f => f[0] === sel.from) || froms[froms.length - 1];
     body().innerHTML = `<div><h1>Your next ride</h1></div>
+      <div class="glass slim" id="s-feel" hidden></div>
       <div class="glass hero">
         <div class="hmap"><div class="pic" id="s-map"></div><div class="ms">${styleSeg('s-ms')}</div></div>
         <div class="hside">
@@ -436,7 +439,24 @@ export async function run() {
     if ($('lr-x')) $('lr-x').onclick = () => { ls(K('lastride'), null); drawStart(); };
     if ($('lr-sv')) $('lr-sv').onclick = signIn;
     wireStartBar();
-    tSig = ''; drawStrip();
+    tSig = ''; drawStrip(); askFeel();
+  }
+  // the ride just over (finished, or left and too long ago to carry on): one question, one tap; ✕ and it does not come back
+  async function askFeel() {
+    const r = (await allRides().catch(() => [])).filter(x => x.samples && x.samples.t.length >= FEEL_MIN && pedalled(x)).sort((a, b) => a.id < b.id ? 1 : -1)[0], box = $('s-feel');
+    if (!r || !box || view !== 'start' || r.feelAt || ls(K('feel-skip')) === r.id) return;
+    const cont = contOf(), end = r.samples.t[r.samples.t.length - 1];
+    if (Date.now() - end > 12 * 3600e3 || (!r.finished && ((cont && cont.logT === r.id) || Date.now() - end < 10 * 60e3))) return;
+    const c = cloud.rides.find(x => x && x.id === r.id); if (c && c.feelAt) return;       // (said on another device)
+    box.innerHTML = `<span><span class="k">HOW DID IT FEEL?</span>${esc((COURSES.find(x => x.id === r.course) || {}).name || r.name || r.course)} · ${Math.round(r.samples.t.length / 60)} min</span><button class="link" id="fe-x" title="Don't ask for this ride">✕</button><div id="fe-row" style="flex: 1 0 100%"></div>`;
+    box.hidden = false;
+    $('fe-x').onclick = () => { ls(K('feel-skip'), r.id); box.hidden = true; };
+    feelRow($('fe-row'), null, async v => {
+      const ok = await rateRide(r.id, v);
+      if (ok && box.isConnected) box.innerHTML = `<span><span class="k">SAVED</span>${feelTxt(v)}</span><button class="link" id="fe-see">See the ride</button>`;
+      if (ok && $('fe-see')) $('fe-see').onclick = () => show('ride', r.id);
+      return ok;
+    });
   }
   // the Start bar (on Start and on Together): what you ride, and the one Start button
   function startBar() {
@@ -857,15 +877,20 @@ export async function run() {
   }
 
   /* ---------- RIDES: this browser's, and those from your other devices ---------- */
+  // every ride in a few numbers: this browser's, and from the cloud those of your other devices
+  async function allSums() {
+    const own = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).map(r => { const s = rideSum(r), c = cloud.rides.find(x => x && x.id === r.id); return c && (c.feelAt || 0) > (s.feelAt || 0) ? { ...s, feel: c.feel, feelAt: c.feelAt } : s; });
+    return [...own, ...cloud.rides.filter(c => c && !own.some(o => o.id === c.id))].filter(x => x && x.secs);
+  }
   async function ridesTable(box, n, weekOnly) {
-    const local = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).map(r => ({ ...rideSum(r), here: true }));
-    let list = [...local, ...cloud.rides.filter(c => !local.some(l => l.id === c.id))].filter(x => x && x.secs).map(x => ({ ...x, km: +x.km || 0, up: +x.up || 0, pw: +x.pw || 0 })).sort((a, b) => a.id < b.id ? 1 : -1);
+    const local = new Set((await allRides().catch(() => [])).map(r => r.id));
+    let list = (await allSums()).map(x => ({ ...x, here: local.has(x.id), km: +x.km || 0, up: +x.up || 0, pw: +x.pw || 0 })).sort((a, b) => a.id < b.id ? 1 : -1);
     const wk = list.filter(r => new Date(r.id) > Date.now() - 7 * 864e5);
     const sum = wk.length ? `<div class="facts" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">
       <div class="fact"><b>${wk.length}</b><span>rides</span></div><div class="fact"><b>${wk.reduce((a, x) => a + x.km, 0).toFixed(0)} km</b><span>distance</span></div>
       <div class="fact"><b>${clock(wk.reduce((a, x) => a + x.secs, 0))} h</b><span>time</span></div><div class="fact"><b>${Math.round(wk.reduce((a, x) => a + x.up, 0))} m</b><span>climbing</span></div></div>` : '';
     if (weekOnly) list = list.slice(0, n);
-    const rows = list.slice(0, n).map(x => `<tr class="open" data-ride="${esc(x.id)}"><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}</td>
+    const rows = list.slice(0, n).map(x => `<tr class="open" data-ride="${esc(x.id)}"><td>${day(x.id)}</td><td class="m">${esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course)}${x.demo ? ' <span style="opacity:.6">· demo</span>' : ''}${x.feel ? ` <span style="font-size:12px;white-space:nowrap;color:${feelCol(x.feel)}">· ${feelTxt(x.feel)}</span>` : ''}</td>
       <td>${clock(x.secs)}</td><td>${x.km.toFixed(1)} km</td><td class="m hide-s">${Math.round(x.up)} m</td><td class="hide-s">${Math.round(x.pw)} W</td>
       <td class="hide-s" style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : ''}</td><td class="sv">${x.strava ? '✓ Strava' : x.here ? `<button class="pill" data-up="${esc(x.id)}">↑ to Strava</button>` : '<span style="opacity:.6;color:#fff;font-weight:400">☁ other device</span>'}</td><td><button class="pill" data-del="${esc(x.id)}" title="Delete this ride">🗑</button></td></tr>`).join('');
     if (!box.isConnected) return;
@@ -888,12 +913,14 @@ export async function run() {
   // one ride again: from this browser (every second of it) or, ridden elsewhere, from the cloud
   async function drawRide(id) {
     const name = x => esc((COURSES.find(c => c.id === x.course) || {}).name || x.name || x.course || 'Ride');
-    body().innerHTML = `<div><button class="back" data-tab="rides">‹ History</button><h1 id="rv-h">Ride</h1><p class="sub" id="rv-sub"></p></div><div id="rv" class="col"><div class="glass sec note">Loading the ride…</div></div>`;
+    body().innerHTML = `<div><button class="back" data-tab="rides">‹ History</button><h1 id="rv-h">Ride</h1><p class="sub" id="rv-sub"></p></div><div class="glass sec" id="rv-feel" hidden><h3>HOW DID IT FEEL?</h3><div></div></div><div id="rv" class="col"><div class="glass sec note">Loading the ride…</div></div>`;
     let r = (await allRides().catch(() => [])).find(x => x.id === id);
     if (!r || !r.samples) r = await cloud.trace(id).catch(() => null);
     if (view !== 'ride' || arg !== id || !$('rv')) return;
     if (!r || !r.samples || r.samples.t.length < 2) { $('rv').innerHTML = '<div class="glass sec note">The seconds of this ride are on the device it was ridden on, and not in the cloud yet: open it there once and they come over.</div>'; return; }
     $('rv-h').innerHTML = name(r); $('rv-sub').textContent = new Date(r.samples.t[0]).toLocaleString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) + (r.strava ? ' · ✓ on Strava' : '');
+    const cf = cloud.rides.find(x => x && x.id === id), said = cf && (cf.feelAt || 0) > (r.feelAt || 0) ? cf.feel : r.feel;      // (the newer answer)
+    $('rv-feel').hidden = false; feelRow($('rv-feel').lastElementChild, said, v => rateRide(id, v));
     // on Strava with wrong numbers (deleted there to correct it): sent again from this browser, which has its seconds
     if (r.strava && (await allRides().catch(() => [])).some(x => x.id === id)) {
       const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Send to Strava again';
@@ -907,12 +934,13 @@ export async function run() {
       if ($('rv-sub')) $('rv-sub').append(b);
     }
     const wo = r.workout && WORKOUTS.find(w => w.id === r.workout.id);
-    const own = (await allRides().catch(() => [])).filter(x => x.samples && x.samples.lr).map(rideSum), lrs = [...own, ...cloud.rides.filter(c => c && !own.some(o => o && o.id === c.id))].filter(x => x && x.lr != null);
+    const sums = await allSums(), lrs = sums.filter(x => x.lr != null), sum = sums.find(x => x.id === id) || rideSum(r);
     if (view !== 'ride' || arg !== id || !$('rv')) return;
-    RV.drawRide($('rv'), r, { lrs, tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
+    RV.drawRide($('rv'), r, { lrs, sums, sum, warm: wo ? warmSteps(wo) : 0, tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
   }
   function drawRides() {
-    body().innerHTML = `<div><h1>History ${tip('Your rides from all your devices. Rides on the trainer go to Strava by themselves once you are signed in.')}</h1></div><div class="glass sec" id="rd"></div>`;
+    body().innerHTML = `<div><h1>History ${tip('Your rides from all your devices. Rides on the trainer go to Strava by themselves once you are signed in.')}</h1></div><div id="an"></div><div class="glass sec" id="rd"></div>`;
+    allSums().then(l => { if (view === 'rides' && $('an')) AN.drawTrends($('an'), l, { ftp: FTP(), tip, open: id => show('ride', id) }); }).catch(e => console.warn('trends:', e));
     ridesTable($('rd'), 200, false);
   }
 

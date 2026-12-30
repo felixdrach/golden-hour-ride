@@ -2,6 +2,7 @@
 // map) and kept in this browser, ready to download as a .fit file for Strava or Garmin Connect. Also: a heart rate
 // or cadence sensor over Bluetooth, structured workouts (the trainer holds the target power in ERG mode), and a
 // ghost of your best earlier ride on the same course.
+import { feelRow, FEEL_MIN } from './feel.js';
 import * as THREE from 'three';
 import { EVEN_KEY, hintRule, evenHint } from './evenlegs.js';
 import { utmToLl } from './geo.js';
@@ -24,6 +25,16 @@ const tx = (mode, fn) => (dbp ||= open()).then(db => new Promise((ok, no) => {
 }));
 const getRide = id => tx('readonly', s => s.get(id));
 const putRide = r => tx('readwrite', s => s.put(r));
+// some fields of a saved ride, in one go: an upload that ends and an answer to "How did it feel?" must not undo each other
+// (false: no such ride here, say deleted meanwhile)
+export const patchRide = async (id, f) => {
+  const db = await (dbp ||= open());
+  return new Promise((ok, no) => {
+    const t = db.transaction('rides', 'readwrite'), s = t.objectStore('rides'), q = s.get(id); let had = false;
+    q.onsuccess = () => { if (q.result) { had = true; s.put({ ...q.result, ...f }); } };
+    t.oncomplete = () => ok(had); t.onerror = t.onabort = () => no(t.error);
+  });
+};
 const allRides = () => tx('readonly', s => s.getAll());
 const delRide = id => tx('readwrite', s => s.delete(id));
 
@@ -184,6 +195,7 @@ const WORKOUTS = [
 const expand = w => w.steps.flatMap(([m, f, o]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f, o]]);
 
 export { WORKOUTS, expand, allRides };
+export const warmSteps = w => w.warm && WU[w.warm] ? expand({ steps: WU[w.warm] }).length : 0;      // how many steps are the warm-up
 export const deleteRide = id => delRide(id);
 
 /* ---------- Strava, without the ride: send one ride, and every finished ride not up yet (the start screen uses this) ---------- */
@@ -225,7 +237,7 @@ export async function uploadOne(id) {
   if (rec.strava) return true;
   const tk = await stravaAccess(); if (!tk) return false;
   const act = await sendRide(rec, tk); if (act == null) return false;
-  rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); return true;
+  rec.strava = { activity: act, at: Date.now() }; await patchRide(rec.id, { strava: rec.strava }).catch(() => {}); return true;
 }
 // once more, say after deleting it on Strava to correct it: 'ok', 'still' (Strava still has the old one), 'signin', 'failed'
 export async function uploadAgain(id) {
@@ -233,7 +245,7 @@ export async function uploadAgain(id) {
   const tk = await stravaAccess(); if (!tk) return 'signin';
   const act = await sendRide(rec, tk); if (act == null) return 'failed';
   if (rec.strava && rec.strava.activity && act === rec.strava.activity) return 'still';      // (Strava: a duplicate of the one there)
-  rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); return 'ok';
+  rec.strava = { activity: act, at: Date.now() }; await patchRide(rec.id, { strava: rec.strava }).catch(() => {}); return 'ok';
 }
 export async function uploadPending(onEach = () => {}) {
   if (localStorage.getItem('golden-hour-ride-strava-auto') === '0') return 0;
@@ -242,7 +254,7 @@ export async function uploadPending(onEach = () => {}) {
   for (const rec of (await allRides().catch(() => [])).filter(r => !r.strava && rideOver(r))) {
     const act = await sendRide(rec, tk);
     if (act == null) continue;
-    rec.strava = { activity: act, at: Date.now() }; await putRide(rec).catch(() => {}); n++; onEach(rec);
+    rec.strava = { activity: act, at: Date.now() }; await patchRide(rec.id, { strava: rec.strava }).catch(() => {}); n++; onEach(rec);
   }
   return n;
 }   // (the start screen shows the workouts and rides before the ride is up)
@@ -433,7 +445,7 @@ export async function init(ctx) {
   const upload = async rec => {
     const tk = await token(); if (!tk) return false;
     const act = await sendRide(rec, tk); if (act == null) return false;
-    rec.strava = { activity: act, at: Date.now() }; sv.done.set(rec.id, act); if (rec !== ride) await putRide(rec).catch(() => {}); else dirty = true; return true;
+    rec.strava = { activity: act, at: Date.now() }; sv.done.set(rec.id, act); if (rec !== ride) await patchRide(rec.id, { strava: rec.strava }).catch(() => {}); else dirty = true; return true;
   };
   const over = rideOver;
   const sweep = async () => {                              // any finished ride not up yet goes up
@@ -502,8 +514,10 @@ export async function init(ctx) {
     upI = 0; upC = climbCount(); upSum = 0; st.dist = 0; lastDist = 0;
     const toStrava = sv.tok && pedalled(done);
     finCard.innerHTML = `<h3>Ride finished</h3><p>${km.toFixed(1)} km · ${mins} min${toStrava ? ' · going to Strava…' : !sv.tok ? ' · not signed in to Strava' : ' · a demo ride: not sent to Strava'}</p>
+      ${toHome || !pedalled(done) || n < FEEL_MIN ? '' : '<p class="fq">How did it feel?</p><div id="fin-feel"></div>'}
       ${toHome ? '' : '<button class="go" id="fin-on">Ride on</button><button id="fin-home">Start screen</button>'}`;
-    finCard.hidden = false;
+    finCard.hidden = false;      // (going to the start screen: it asks there)
+    if ($('fin-feel')) feelRow($('fin-feel'), null, v => patchRide(done.id, { feel: v, feelAt: Date.now() }));
     let sent = null;                                       // the upload under way: the start screen waits for it
     if (!toHome) {
       $('fin-on').onclick = () => { finCard.hidden = true; };
@@ -544,7 +558,8 @@ export async function init(ctx) {
     #fincard { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 15; width: min(320px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 16px;
       background: rgba(18,15,12,.9); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); color: #fff; text-align: center; }
     #fincard h3 { margin: 0 0 4px; font-weight: 500; } #fincard p { margin: 0 0 12px; font-size: 13px; opacity: .8; }
-    #fincard button { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }
+    #fincard button:not(.fl) { width: 100%; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; background: #ffcf8f; color: #1b140c; font-weight: 600; cursor: pointer; } #fincard[hidden] { display: none; }
+    #fincard .fq { margin: 0 0 8px; font-size: 14px; opacity: 1; } #fincard .feel { margin-bottom: 14px; gap: 4px; } #fincard .feel button.fl { font-size: 12px; padding: 8px 2px; }
     #fincard #fin-home { margin-top: 8px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.28); font-weight: 500; }`; document.head.append(c); }
 
   /* ----- workouts ----- */

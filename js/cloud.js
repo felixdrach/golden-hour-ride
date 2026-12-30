@@ -2,9 +2,10 @@
 // kept on the server (serve.py, a Postgres database at Neon) as well as in this browser. At the start the newer settings win;
 // rides and routes from your other devices show up on the start screen (a route from elsewhere is built here on first use).
 import * as store from './store.js';
-import { allRides, stravaAccess } from './training.js';
+import { allRides, stravaAccess, patchRide } from './training.js';
 import { climbed } from './climb.js';
 import { leftShare } from './evenlegs.js';
+import { powerSeconds, freshPulse } from './analysis.js';
 
 const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
@@ -68,7 +69,7 @@ export function rideSum(r) {
     pw += S.p[i] || 0; if (S.hr[i] != null) { hr += S.hr[i]; hn++; }
   }
   const lr = leftShare(r);
-  return { ...(lr != null ? { lr } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
+  return { ...(lr != null ? { lr } : {}), ph: powerSeconds(r), hp: freshPulse(r), ...(r.workout ? { wo: r.workout.id } : {}), ...(r.feelAt ? { feel: r.feel || null, feelAt: r.feelAt } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
     demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
 }
 
@@ -78,12 +79,15 @@ export async function pushRides() {
   const all = (await allRides().catch(() => [])).filter(r => r.samples && r.samples.t.length >= 30).sort((a, b) => a.id < b.id ? 1 : -1);
   let n = 0;
   for (const r of all) {
-    const old = r.samples.t.length + (r.strava ? 's' : ''), sig = old + 'c';      // (c: climbing without skips, js/climb.js)
+    // how it felt, said on another device since: taken over here
+    const c = cloud.rides.find(x => x && x.id === r.id);
+    if (c && (c.feelAt || 0) > (r.feelAt || 0)) { const f = { feel: c.feel || null, feelAt: c.feelAt }; Object.assign(r, f); await patchRide(r.id, f).catch(() => {}); }
+    const old = r.samples.t.length + (r.strava ? 's' : ''), sig = old + 'd' + (r.feelAt ? 'f' + r.feelAt : '');      // (c: climbing without skips, js/climb.js; d: with ph and hp, js/analysis.js; f: how it felt)
     if (sent[r.id] === sig) continue;
     if (n++ >= 20) break;
     const sum = rideSum(r), ok = await post('/api/ride', sum).then(x => x.ok).catch(() => false);
     if (!ok) break;
-    if (sent[r.id] === old) { sent[r.id] = sig; const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; continue; }   // (its seconds are up already: only the new numbers)
+    if (typeof sent[r.id] === 'string' && sent[r.id].replace(/[cd](f\d+)?$/, '') === old) { sent[r.id] = sig; const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; continue; }   // (its seconds are up already: only the new numbers)
     // every second of it as well, so the ride can be looked at on another device (js/rideview.js)
     let samples = r.samples, step = 1;          // a very long ride goes up as every 2nd second (the server takes 1.5 MB at most)
     while (JSON.stringify(samples).length > 1.3e6) samples = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, Array.isArray(v) ? v.filter((_, i) => i % 2 === 0) : v])), step *= 2;
@@ -92,6 +96,17 @@ export async function pushRides() {
     const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; else cloud.rides.unshift(sum);
   }
   try { localStorage.setItem(SENT, JSON.stringify(sent)); } catch {}
+}
+
+// how a ride felt (1–5, null: taken back): kept with the ride in this browser and, signed in, for the other devices too.
+// A ride from another device is only in the cloud: false when it could not be saved there
+export async function rateRide(id, feel) {
+  const f = { feel, feelAt: Date.now() }, here = await patchRide(id, f).catch(() => false);
+  const i = cloud.rides.findIndex(x => x && x.id === id);
+  if (here) { if (i >= 0) Object.assign(cloud.rides[i], f); pushRides().catch(() => {}); return true; }
+  if (i < 0 || !cloud.ok) return false;
+  const sum = { ...cloud.rides[i], ...f }; if (!(await post('/api/ride', sum).then(x => x.ok).catch(() => false))) return false;
+  cloud.rides[i] = sum; return true;
 }
 
 async function pushRoute(id, gone) {

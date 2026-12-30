@@ -402,7 +402,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if j.get('gone'):
                     sql('delete from rides where uid = $1 and id = $2', (uid, str(j['id'])[:40])); sql('delete from traces where uid = $1 and id = $2', (uid, str(j['id'])[:40]))
                     return self._json(200, {'ok': True})
-                sql('insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set data = excluded.data, at = excluded.at', (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
+                # (how it felt, said on another device meanwhile, stays: the newer answer wins)
+                sql("insert into rides (uid, id, data, at) values ($1, $2, $3::jsonb, $4) on conflict (uid, id) do update set at = excluded.at, data = case "
+                    "when coalesce((rides.data->>'feelAt')::numeric, 0) > coalesce((excluded.data->>'feelAt')::numeric, 0) "
+                    "then excluded.data || jsonb_build_object('feel', rides.data->'feel', 'feelAt', rides.data->'feelAt') else excluded.data end", (uid, str(j['id'])[:40], j, int(time.time() * 1000)))
                 return self._json(200, {'ok': True})
             if path == '/api/trace' and method == 'POST':
                 if not j.get('id') or not isinstance(j.get('samples'), dict): return self._json(400, {'error': 'no ride'})
