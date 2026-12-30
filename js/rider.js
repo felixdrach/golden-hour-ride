@@ -3,7 +3,7 @@
 // tools/rider_bake.py from CC0 data), its clothes painted by the shader. The pose comes from the bike: hands on the hoods,
 // feet on the pedals, elbows and knees worked out from there. Metres, forward +z, the road at y 0.
 //   const kit = await loadRider(THREE, light)    shapes and body, made once and shared (light: Low, and riders in a group)
-//   const m = makeRider(THREE, kit, { jersey, bike })   -> { group, pedal(angle, wheelAngle), lean(angle), colours(jersey, bike), mats, dispose() }
+//   const m = makeRider(THREE, kit, { jersey, bike })   -> { group, pedal(angle, wheelAngle), lean(angle), drops(0..1), colours(jersey, bike), mats, dispose() }
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CR = 0.1725, BBY = 0.267, DARK = 0x14161a, LIGHT = 0xf4f3ee;
@@ -264,10 +264,13 @@ export function makeRider(THREE, kit, { jersey = 0xd8261c, bike = 0xd8261c } = {
   const seg = {}; for (const s of ['L', 'R']) { const d = (a, b) => jh(a + '.' + s).distanceTo(jh(b + '.' + s)); seg[s] = { th: d('upperleg01', 'lowerleg01'), sh: d('lowerleg01', 'foot'), ua: d('upperarm01', 'lowerarm01'), fa: d('lowerarm01', 'wrist') }; }
   const restPole = (a, b, c) => { const d = c.clone().sub(a).normalize(), v = b.clone().sub(a); return v.addScaledVector(d, -v.dot(d)).normalize(); };
 
-  const lean = { root: 0.6, spine05: 0.72, spine04: 0.85, spine03: 0.94, spine02: 0.95, spine01: 0.88, neck01: 0.62, neck02: 0.38, head: 0.1 };
-  const HAND = s => V(s * 0.226, 0.925, 0.507);                             // where the wrist goes: behind the hood
-  let crank = 0, roll = 0;
+  // how far each part of the back leans (from upright): on the hoods, and down in the drops
+  const LEAN = { root: [0.8, 0.95], spine05: [0.94, 1.15], spine04: [1.07, 1.31], spine03: [1.16, 1.42], spine02: [1.17, 1.44], spine01: [1.08, 1.33], neck01: [0.75, 0.92], neck02: [0.42, 0.52], head: [0.1, 0.13] }, lean = {};
+  // where the wrist goes: behind the hood, or behind the hook of the bar; on the way there a little up and out, round the bar
+  const mix = (a, b) => a + (b - a) * low, HAND = s => { const o = Math.sin(Math.PI * low); return V(s * (mix(0.226, 0.224) + 0.035 * o), mix(0.925, 0.79) + 0.02 * o, mix(0.507, 0.482) - 0.03 * o); };
+  let crank = 0, roll = 0, low = 0;
   function pose() {
+    for (const n in LEAN) lean[n] = mix(...LEAN[n]);
     const t = crank, rock = Math.sin(t) * 0.02, sway = Math.sin(t) * 0.006;
     const tilt = Q().setFromAxisAngle(V(0, 0, 1), rock), q0 = tilt.clone().multiply(rx(lean.root)), hip = HIP.clone().add(V(sway, 0, 0)), rootP = hip.clone().add(jh('root').clone().sub(hipM).applyQuaternion(q0));
     put('root', q0, rootP); let pr = 'root';
@@ -282,11 +285,11 @@ export function makeRider(THREE, kit, { jersey = 0xd8261c, bike = 0xd8261c } = {
       put(n('upperarm01'), turn(jh(n('lowerarm01')).clone().sub(jh(n('upperarm01'))), rp, E.clone().sub(S), np), S);
       const fr = jh(n('wrist')).clone().sub(jh(n('lowerarm01'))), fq = turn(fr, rp, W2.clone().sub(E), np); put(n('lowerarm01'), fq, E);
       // the hand: pointing along the hood, palm in and down, fingers bent round it
-      const f3 = jh(n('finger3-1')), wr = jh(n('wrist')), hf = f3.clone().sub(wr), across = jh(n('finger2-1')).clone().sub(jh(n('finger5-1'))), hq = turn(hf, across, V(-s * 0.05, -0.03, 1), V(-s * 0.42, 1, 0.1));      // (index finger's side up)
+      const f3 = jh(n('finger3-1')), wr = jh(n('wrist')), hf = f3.clone().sub(wr), across = jh(n('finger2-1')).clone().sub(jh(n('finger5-1'))), hq = turn(hf, across, V(-s * 0.05, mix(-0.03, -0.12), 1), V(-s * mix(0.42, 0.12), 1, mix(0.1, 0.25)));      // (index finger's side up)
       const mid = fq.clone().slerp(hq, 0.5), fd = W2.clone().sub(E).normalize(), md = fr.clone().normalize().applyQuaternion(mid), fix = Q().setFromUnitVectors(md, fd); put(n('lowerarm02'), fix.multiply(mid), via(n('lowerarm01'), jh(n('lowerarm02'))));
       put(n('wrist'), hq, W2);
       const ax = across.clone().applyQuaternion(hq).normalize();             // the knuckles' line: fingers bend about it, toward the palm
-      for (let f = 2; f <= 5; f++) { let p = n('wrist'), a = 0; for (let i = 1; i <= 3; i++) { a += f === 2 ? [0.35, 0.45, 0.3][i - 1] : [0.75, 0.85, 0.5][i - 1]; const m = 'finger' + f + '-' + i + '.' + sd; put(m, Q().setFromAxisAngle(ax, -s * a).multiply(hq), via(p, jh(m))); p = m; } }
+      for (let f = 2; f <= 5; f++) { let p = n('wrist'), a = 0; for (let i = 1; i <= 3; i++) { a += f === 2 ? [mix(0.35, 0.8), mix(0.45, 0.9), mix(0.3, 0.55)][i - 1] : [0.75, 0.85, 0.5][i - 1]; a -= 0.22 * Math.sin(Math.PI * low); const m = 'finger' + f + '-' + i + '.' + sd; put(m, Q().setFromAxisAngle(ax, -s * a).multiply(hq), via(p, jh(m))); p = m; } }
       { let p = n('wrist'); for (let i = 1; i <= 3; i++) { const m = 'finger1-' + i + '.' + sd; put(m, Q().setFromAxisAngle(V(0, 0, 1), s * 0.25).multiply(Q().setFromAxisAngle(ax, -s * 0.18 * i)).multiply(hq), via(p, jh(m))); p = m; } }
       // the leg: pedal, foot (heel a little up, more behind), knee forward
       const u = t + k * Math.PI, sp = V(s * 0.122, BB.y + CR * Math.cos(u), CR * Math.sin(u)), pitch = 0.2 + 0.16 * Math.sin(u - 2.2), fq2 = Q().setFromAxisAngle(V(0, 1, 0), s * 0.06).multiply(rx(pitch));
@@ -301,12 +304,28 @@ export function makeRider(THREE, kit, { jersey = 0xd8261c, bike = 0xd8261c } = {
   return {
     group: root, mats: [hard, body, patch.material],
     pedal(a, w = a * 2.6) { crank = a; roll = w; pose(); },
+    drops(k) { low = k; },                                               // 0 on the hoods, 1 down in the drops (shown by the next pedal())
     lean(a) { G.rotation.z = a; },                                       // (about the line where the tyres stand)
     colours(j, b) { cMain.value.set(j); cBike.value.set(b); },
     // (a little later: a change of the detail level may still be waiting for these materials to compile)
     dispose() { setTimeout(() => { mesh.skeleton.dispose(); hard.dispose(); body.dispose(); patch.material.dispose(); }, 20000); }
   };
 }
+/* When a rider goes down into the drops, by itself: hard effort (from the FTP, held for a few seconds) or a fast descent. Up
+   again only once it has clearly eased, and never more often than every 10 s, so the hands do not wander with every watt.
+   step(dt, watts, ftp, speed m/s) returns whether the rider is down */
+export function dropsRule() {
+  let w = 0, down = false, held = 0, since = 1e9;
+  return (dt, watts, ftp, v) => {
+    dt = Math.min(dt, 1); w += ((watts || 0) - w) * Math.min(1, dt / 3); since += dt;
+    const want = down ? w > ftp * 0.88 || v > 10.5 : (w > ftp * 1.0 || v > 12.5) && v > 1.5;
+    held = want === down ? 0 : held + dt;
+    if (held > (down ? 5 : 2) && since > 10) { down = want; held = since = 0; }
+    return down;
+  };
+}
+// the way there and back: a good second, starting and ending softly
+export const dropsMove = (k, down, dt) => { k = Math.max(0, Math.min(1, k + (down ? 1 : -1) * dt / 1.3)); return [k, k * k * (3 - 2 * k)]; };
 const PATCH = {
   g: null, t: null,
   geo(THREE) { if (!this.g) { this.g = new THREE.PlaneGeometry(0.7, 1.75).rotateX(-Math.PI / 2).translate(0, 0, 0.09); this.g.userData.keep = true; } return this.g; },

@@ -735,7 +735,7 @@ export async function init(ctx) {
   css2.textContent = `#rbar { position: fixed; left: 18px; right: 18px; bottom: 14px; z-index: 3; display: flex; gap: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; -webkit-tap-highlight-color: transparent; }
     #rbar .lf { width: 140px; flex: none; padding: 10px 12px; border-radius: 14px; background: rgba(18,15,12,.34); backdrop-filter: blur(4px); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
     #rbar .lf b { font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; } #rbar .lf .sm b { font-size: 17px; }
-    #rbar .pl.lr { padding: 3px 8px; align-self: flex-start; } #rbar .pl.lr b { font-size: 15px; color: #d9c2ff; } #rbar .pl.lr small { font-size: 10px; }
+    #rbar .pl.lr { padding: 3px 8px; align-self: flex-start; } #rbar:not(.fold) .pl.lr { position: absolute; top: 0; left: calc(100% + 6px); } #rbar:not(.fold) .pls.rt .pl.lr { left: auto; right: calc(100% + 6px); } #rbar .pl.lr b { font-size: 15px; color: #d9c2ff; } #rbar .pl.lr small { font-size: 10px; }
     #rbar .lf .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; } #rbar .lf .cd { text-align: right; } #rbar .lf .cd b { font-size: 20px; color: #9fd3ff; } #rbar .lf .cd.up b { font-size: 17px; color: #fff; }
     #rbar .hrc { font: inherit; font-size: 12px; color: #fff; background: rgba(18,15,12,.62); border: 1px dashed rgba(255,120,120,.7); border-radius: 10px; padding: 7px 10px; cursor: pointer; }
     #rbar .lf span { display: block; font-size: 9.5px; letter-spacing: .13em; opacity: .85; margin-top: 3px; } #rbar .lf i { font-style: normal; font-size: 11px; opacity: .7; }
@@ -812,7 +812,7 @@ export async function init(ctx) {
     const hz = hrNow ? { k: zoneOf(hrNow / HRMAX, HZ) } : null; if (hz) hz.c = HZ.c[hz.k];
     const cad = '';
     $('rb-cd').hidden = sens.cad == null; if (sens.cad != null) $('rb-c').textContent = sens.cad;
-    // left/right balance, small under the others, only while the trainer sends one
+    // left/right balance, small beside the power (below the others there is no room in a workout), only while the trainer sends one
     const lr = sens.lr(), lrPill = lr == null ? '' : `<div class="pl lr" id="rb-lr" title="Left/right balance: each leg's share of your power over the last 10 seconds, as the trainer measures it"><div class="pv"><small>L</small><b>${Math.round(lr)} · ${100 - Math.round(lr)}</b><small>R %</small></div></div>`;
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
@@ -820,6 +820,7 @@ export async function init(ctx) {
     pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '<button class="hrc" id="rb-hr">♥ Connect heart rate</button>') + lrPill;
     const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
+    const plsW = () => { const e = $('rb-lr'); return pls.offsetWidth + (e ? e.offsetWidth + 6 : 0); };
     const W = chEl.clientWidth, H = chEl.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     const g = cx2; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -847,7 +848,7 @@ export async function init(ctx) {
         for (let i = items.length - 2; i >= 0; i--) items[i].ty = Math.min(items[i].ty, items[i + 1].ty - th - gap);
         if (items[0].ty < top + th / 2) items[0].ty = top + th / 2;
       }
-      const tw = Math.max(...items.map(t => t.w)), pr = pls.style.left === 'auto' ? pls.offsetWidth + 16 : 0;
+      const tw = Math.max(...items.map(t => t.w)), pr = pls.style.left === 'auto' ? plsW() + 16 : 0;
       const right = x + 14 + tw < W - pr, tx = right ? x + 12 : x - 12 - tw;
       for (const t of items) {
         const ex = right ? tx : tx + tw;
@@ -867,7 +868,7 @@ export async function init(ctx) {
       for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
       g.strokeStyle = col; g.stroke(); };
     // the values stand still: at the right edge while "now" is near the start, at the left edge once they fit there
-    const place = x => { const fits = x > pls.offsetWidth + 24; pls.style.left = fits ? '8px' : 'auto'; pls.style.right = fits ? 'auto' : '8px'; };
+    const place = x => { const fits = x > plsW() + 24; pls.classList.toggle('rt', !fits); pls.style.left = fits ? '8px' : 'auto'; pls.style.right = fits ? 'auto' : '8px'; };
     place(mx);
     if (wo.plan) {
       // the workout in time: target blocks, then your power and heart rate over them

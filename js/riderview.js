@@ -2,7 +2,7 @@
 // one) and behind, at once, in the running ride. The camera runs along the road itself a few metres behind you, so
 // it is never inside a house or a tree, and comes closer in tight bends. Rider and bike: js/rider.js, loaded on first use.
 import { choiceMenu } from './hovermenu.js';
-import { loadRider, makeRider } from './rider.js';
+import { loadRider, makeRider, dropsRule, dropsMove } from './rider.js';
 
 const K = k => 'golden-hour-ride-' + k;
 export const JERSEYS = [['red', 'Red', 0xd8261c], ['blue', 'Blue', 0x1f6fd0], ['green', 'Green', 0x1f9150], ['yellow', 'Yellow', 0xf0b616], ['orange', 'Orange', 0xe8641b], ['pink', 'Pink', 0xd8397c], ['black', 'Black', 0x24262b], ['white', 'White', 0xe9e8e2]];
@@ -43,12 +43,16 @@ export async function init(ctx) {
     finally { busy = false; }
   }
 
-  let crank = 1.2, wheel = 0, cad = 0, tilt = 0, dist = 3.6, first = true;
+  const rule = dropsRule();
+  let low = 0, ftp = 250, ftpAt = -1e9, crank = 1.2, wheel = 0, cad = 0, tilt = 0, dist = 3.6, first = true;
   const V = () => new THREE.Vector3(), UP = V().set(0, 1, 0), here = V(), fwd = V(), look = V(), off = V(), at = V(), m4 = new THREE.Matrix4(), x = V(), y = V();
   const back = { p: V(), t: V(), r: V() };
   /* after the ride has placed the camera at your eyes: move it behind you. v: where you are (pose), across (lane), the bend
      (kappa), the U-turn's swing (turn, radians), atRide and surfaceH. Returns true when the picture is the one from behind */
   st.riderCam = (dt, v) => {
+    // (also in the handlebar view: the group sees you go down into the drops)
+    if (performance.now() - ftpAt > 2000) { ftpAt = performance.now(); ftp = +ls('ftp') || 250; }
+    st.inDrops = rule(dt, st.groupHold ? 0 : st.power, ftp, st.v); let bend; [low, bend] = dropsMove(low, st.inDrops, dt);
     if (want !== 'behind') { if (rider) rider.group.visible = false; first = true; return false; }
     if (!rider || light !== !QL.ao) build();
     if (!rider) return false;
@@ -63,7 +67,7 @@ export async function init(ctx) {
     if (turn) fwd.applyAxisAngle(UP, turn);
     x.crossVectors(UP, fwd).normalize(); y.crossVectors(fwd, x); g.quaternion.setFromRotationMatrix(m4.makeBasis(x, y, fwd)); g.position.copy(here);
     tilt += (Math.max(-0.6, Math.min(0.6, Math.atan(st.v * st.v * kappa / 9.81))) - tilt) * Math.min(1, dt * 3);
-    rider.lean(tilt); rider.pedal(crank, wheel);
+    rider.lean(tilt); rider.drops(bend); rider.pedal(crank, wheel);
     // the camera: on the road behind (nearer in a hairpin); at the very start of a one-way road there is none, so straight back
     dist += (3.7 - Math.min(1.1, Math.abs(kappa) * 14) - dist) * Math.min(1, dt * 1.5);
     const sb = st.s - st.dir * dist;
@@ -80,5 +84,5 @@ export async function init(ctx) {
     camera.lookAt(look); camera.rotateZ(-tilt * 0.12);
     return true;
   };
-  st.riderView = () => ({ want, shown: !!(rider && rider.group.visible), light, cad, crank, tilt, dist });       // (for tests)
+  st.riderView = () => ({ want, shown: !!(rider && rider.group.visible), light, cad, crank, tilt, dist, low, inDrops: !!st.inDrops });       // (for tests)
 }

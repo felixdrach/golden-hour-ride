@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 177 · 30.12. 01:31';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 178 · 30.12. 18:21';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -2251,7 +2251,8 @@ const chunks = [];
       const sd = nearSide(x, z);
       const mt = meta(i), D = RP ? RP[Math.min(RP.length / 2 - 1, Math.round(i / N * (RP.length / 2 - 1))) * 2 + (side > 0 ? 1 : 0)] / 4 : 0;
       const paved = (mt & (side > 0 ? 4 : 2) && d < hw + 2.5) || (D && Math.abs(d - D) < 1.9) || (real && real.onPaved(x, z));     // pavement, the path alongside, a car park
-      if (onBridge[i] || paved || (sd && sd.d < 1.2)) { mesh.setMatrixAt(k, m4.makeScale(0, 0, 0)); continue; }
+      const nr = nearRoad(x, z), onRoad = nr && nr.d < halfW(nr.i) + 2.5 && Math.abs(nr.side) < halfW(nr.i) + 0.08;      // in a bend, or with another stretch close by: not on that asphalt
+      if (onBridge[i] || paved || onRoad || (sd && sd.d < 1.2)) { mesh.setMatrixAt(k, m4.makeScale(0, 0, 0)); continue; }
       const mown = d < (mt & 8 ? 9 : 5.6);                       // the verge is mown beside the road, longest out in the meadow
       const tall = mown ? 0.1 + rnd() * 0.12 : 0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0);
       ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5);

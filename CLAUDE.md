@@ -48,6 +48,7 @@ er ist der einzige Tester.
 - `js/rider.js` — Fahrer + Rad (CC0-Körper aus MakeHuman, Rad aus Formen; `loadRider`/`makeRider`, tritt über `pedal`), Daten in
   `assets/rider` (`whole` / `light`, gebacken mit `tools/rider_bake.py`). `js/riderview.js` — Ansicht von hinten (Menü View, Taste V,
   Trikot-/Radfarbe, `?view=behind`), Lenkersicht ist Standard; auf Low und für Mitfahrer die leichte Fassung.
+  Haltung: `LEAN` und `drops(0..1)`; in den Unterlenker geht er von selbst (`dropsRule`: ab FTP oder über 45 km/h), die Gruppe sieht es (`st.lo`).
   Lädt der Fahrer nicht, bleibt die Lenkersicht. Tests: `/mnt/project-files/grafik/tests` (`rv.py`, `sweep.py`, `live2.py`, `edge.py`).
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).

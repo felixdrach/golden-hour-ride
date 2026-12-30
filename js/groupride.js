@@ -122,7 +122,7 @@ export async function init(ctx) {
   const HIP = 0.99, HIPZ = -0.23, CRANK = 0.17, THIGH = 0.46, SHIN = 0.47;
   // the rider of js/rider.js in their colour, once its shapes are here; until then (or without them) the simple one below
   let kit = null, kitT = 0;
-  const wantKit = () => { if (kit || performance.now() < kitT) return; kitT = performance.now() + 30000; import('./rider.js').then(async R => { const k = await R.loadRider(THREE, true); kit = { k, make: R.makeRider }; }).catch(err => console.warn('riders:', err)); };
+  const wantKit = () => { if (kit || performance.now() < kitT) return; kitT = performance.now() + 30000; import('./rider.js').then(async R => { const k = await R.loadRider(THREE, true); kit = { k, make: R.makeRider, move: R.dropsMove }; }).catch(err => console.warn('riders:', err)); };
   const makeMesh = (col, label) => {
     const c = new THREE.Color(col);
     if (kit) {
@@ -226,7 +226,7 @@ export async function init(ctx) {
       if (busy || stopped) return;
       busy = true;
       try {
-        const body = { id: me, name: G.riderName() || name, phase: 'ride', ready: true, pct: 100, st: { p: pos(), v: st.v, w: st.power, hr: hrNow(), cad: cadNow(), ...(synced ? { t: Math.round(serverNow()) } : {}) } };
+        const body = { id: me, name: G.riderName() || name, phase: 'ride', ready: true, pct: 100, st: { p: pos(), v: st.v, w: st.power, hr: hrNow(), cad: cadNow(), lo: st.inDrops ? 1 : 0, ...(synced ? { t: Math.round(serverNow()) } : {}) } };
         if (newMode && room.host === me) body.mode = newMode;
         if (needRestore) body.restore = await restoreData();
         const r = await G.call(grp.code, body, 4000);
@@ -254,7 +254,7 @@ export async function init(ctx) {
         x.name = m.name; x.phase = m.phase; x.age = m.age; x.at = (r.sent + r.got) / 2 - m.age * 1000;
         if (m.st && m.st.t && Math.abs(m.st.t - off - x.at) < 5000) x.at = m.st.t - off;
         if (m.phase === 'ride') x.rideSince ||= took ? Date.now() : 1; else x.rideSince = 0;     // (riding when we came: long since)
-        if (m.st && m.st.p != null) Object.assign(x, { p: m.st.p, v: m.st.v || 0, w: m.st.w, hr: m.st.hr, cad: m.st.cad });
+        if (m.st && m.st.p != null) Object.assign(x, { p: m.st.p, v: m.st.v || 0, w: m.st.w, hr: m.st.hr, cad: m.st.cad, lo: m.st.lo });
         if (x.name !== x.meshName) { dropMesh(x); x.meshName = x.name; }
       }
       for (const [id, x] of riders) if (!seen.has(id)) { dropMesh(x); riders.delete(id); }
@@ -359,6 +359,7 @@ export async function init(ctx) {
         const cad = x.cad != null && x.cad > 0 ? x.cad : (x.w > 25 && x.v > 1 ? 85 : 0);
         if (u.r) {                                            // into the bends like you
           at(s + 5, gq); const k = -(gp.t.z * gq.t.x - gp.t.x * gq.t.z) / 5; u.lean = (u.lean || 0) + (Math.max(-0.6, Math.min(0.6, Math.atan(x.v * x.v * k / 9.81))) - (u.lean || 0)) * Math.min(1, dt * 3); u.r.lean(u.lean);
+          let bend; const was = u.low || 0; [u.low, bend] = kit.move(was, !!x.lo, dt); u.r.drops(bend); if (d < 120 && x.fresh && u.low !== was && !cad && !(x.v > 0.3)) pedal(x.mesh, u.crank);
           u.roll = (u.roll + (x.fresh ? x.v : 0) / 0.337 * dt) % 6.283;
         }
         if (d < 120 && x.fresh && (cad || (u.r && x.v > 0.3))) pedal(x.mesh, (u.crank + cad / 60 * 6.283 * dt) % 6.283);
