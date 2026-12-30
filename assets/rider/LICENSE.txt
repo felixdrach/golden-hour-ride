@@ -1,0 +1,6 @@
+The rider's body and skin (whole.bin, light.bin, rider.json, skin.jpg) are made from MakeHuman data
+(http://www.makehumancommunity.org), released under CC0 1.0 Universal (public domain dedication) in September 2020 by
+Data Collection AB (https://www.datacollection.se), Joel Palmius and Jonas Hauquier.
+Taken from the npm package ara3d-data, shaped and posed here with tools/rider_bake.py.
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+The bike, helmet, shoes and clothes are drawn in js/rider.js.

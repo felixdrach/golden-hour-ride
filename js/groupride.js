@@ -120,8 +120,16 @@ export async function init(ctx) {
   // the bike (metres; forward is +z): wheels 1 m apart, bottom bracket, saddle, bars
   const RW = V(0, 0.34, -0.5), FW = V(0, 0.34, 0.5), BB = V(0, 0.29, -0.06), ST = V(0, 0.86, -0.22), HT = V(0, 0.86, 0.36), HB = V(0, 0.7, 0.41);
   const HIP = 0.99, HIPZ = -0.23, CRANK = 0.17, THIGH = 0.46, SHIN = 0.47;
+  // the rider of js/rider.js in their colour, once its shapes are here; until then (or without them) the simple one below
+  let kit = null, kitT = 0;
+  const wantKit = () => { if (kit || performance.now() < kitT) return; kitT = performance.now() + 30000; import('./rider.js').then(async R => { const k = await R.loadRider(THREE, true); kit = { k, make: R.makeRider }; }).catch(err => console.warn('riders:', err)); };
   const makeMesh = (col, label) => {
     const c = new THREE.Color(col);
+    if (kit) {
+      const r = kit.make(THREE, kit.k, { jersey: c, bike: c }), g = r.group, sp = nameSign(col, label); g.add(sp);
+      g.userData = { sp, r, mats: r.mats, crank: Math.random() * 6.283, roll: 0, fresh: true, real: true };
+      r.pedal(g.userData.crank, 0); g.visible = false; scene.add(g); return g;
+    }
     const jersey = new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, emissive: c, emissiveIntensity: 0.12 });
     const frame = new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(0.8), metalness: 0.4, roughness: 0.35 });
     const g = new THREE.Group(), mats = [jersey, frame], add = (geo, m, keepMat) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; g.add(o); return o; };
@@ -148,20 +156,23 @@ export async function init(ctx) {
     const hel = add(SH.helmet, SH.whiteM); hel.position.set(0, 1.51, 0.35); hel.rotation.x = 0.55; hel.scale.set(1, 1, 1.18);
     const legs = [-0.1, 0.1].map(x => ({ x, thigh: add(SH.thigh, SH.blackM), shin: add(SH.shin, SH.skinM), shoe: add(SH.shoe, SH.blackM), arm: add(SH.tube, SH.rimM) }));
     for (const l of legs) l.arm.scale.set(0.012, CRANK, 0.012);
+    const sp = nameSign(col, label); g.add(sp);
+    g.userData = { sp, legs, mats: [...mats], crank: Math.random() * 6.283, fresh: true };
+    pedal(g, 0);
+    g.visible = false; scene.add(g); return g;
+  };
+  function nameSign(col, label) {
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
     const c2 = cv.getContext('2d'); c2.fillStyle = 'rgba(20,16,12,.85)'; c2.beginPath(); c2.roundRect(4, 8, 248, 48, 20); c2.fill();
     c2.fillStyle = col; c2.beginPath(); c2.arc(30, 32, 9, 0, 6.283); c2.fill();
     c2.fillStyle = '#fff'; c2.font = '600 30px system-ui, sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(label.slice(0, 13), 136, 33);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
-    sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 2.15, 0); sp.renderOrder = 10; g.add(sp);             // (the name: always readable, over walls and haze)
-    g.userData = { sp, legs, mats: [...mats], crank: Math.random() * 6.283, fresh: true };
-    pedal(g, 0);
-    g.visible = false; scene.add(g); return g;
-  };
+    sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 2.15, 0); sp.renderOrder = 10; return sp;             // (the name: always readable, over walls and haze)
+  }
   const hipV = new THREE.Vector3(), footV = new THREE.Vector3(), kneeV = new THREE.Vector3(), crankV = new THREE.Vector3();
   function pedal(g, a) {                                             // the cranks at angle a (0 = right foot at the top), the legs after them
-    const u = g.userData; u.crank = a;
+    const u = g.userData; u.crank = a; if (u.r) { u.r.pedal(a, u.roll); return; }
     for (const [k, l] of u.legs.entries()) {
       const t = a + k * Math.PI, fy = BB.y + CRANK * Math.cos(t), fz = BB.z + CRANK * Math.sin(t);
       crankV.set(l.x * 0.9, fy, fz); between(l.arm, footV.set(l.x * 0.9, BB.y, BB.z), crankV);
@@ -176,7 +187,7 @@ export async function init(ctx) {
     }
   }
   const dropMesh = r => {
-    if (!r.mesh) return; scene.remove(r.mesh);
+    if (!r.mesh) return; scene.remove(r.mesh); if (r.mesh.userData.r) r.mesh.userData.r.dispose();
     r.mesh.traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); if (o.material && !o.material.userData.keep) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     r.mesh = null;
   };
@@ -188,6 +199,7 @@ export async function init(ctx) {
      here, in the ride), 'join' (joined here, in the ride: put in with the others) ----- */
   let cur = null;
   function start(grp, how) {
+    wantKit();
     const fresh = how === 'fresh', name = G.riderName() || 'Rider';
     if (st.dir < 0 && st.turnAround) st.turnAround();             // turned round alone: a group rides the route the usual way round
     const room = { mode: grp.mode || 'together', route: grp.route || null, startU: grp.startU || 0, started: grp.started || null, go: grp.go || null, host: grp.host || null, members: grp.members || [] };
@@ -329,6 +341,7 @@ export async function init(ctx) {
         const gap = gapOf(x);
         const show = gap != null && Math.abs(gap) < SEEN && x.phase === 'ride' && x.age < 60;
         if (!show) { if (x.mesh) x.mesh.visible = false; continue; }
+        wantKit(); if (kit && x.mesh && !x.mesh.userData.real) dropMesh(x);
         if (!x.mesh) x.mesh = makeMesh(G.colourOf(id), x.name || 'Rider');
         const s = (((x.disp % 1) + 1) % 1) * LEN;
         at(s, gp); at(s + 1, gq);
@@ -337,14 +350,18 @@ export async function init(ctx) {
         const side = !draftOn ? SLOTS[x.slot % SLOTS.length] : (x.slot % 2 ? 1 : -1) * (Math.abs(gap) < 2.2 ? 0.85 : 0.4);
         x.lat = x.lat == null ? side : x.lat + (side - x.lat) * Math.min(1, dt * 1.5);
         x.mesh.position.copy(gp.p).addScaledVector(gp.r, LANE + x.lat); x.mesh.position.y = gp.p.y;
-        x.mesh.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z);
-        x.mesh.visible = true;
+        x.mesh.rotation.order = 'YXZ'; x.mesh.rotation.y = Math.atan2(gq.p.x - gp.p.x, gq.p.z - gp.p.z); x.mesh.rotation.x = -Math.atan2(gq.p.y - gp.p.y, Math.hypot(gq.p.x - gp.p.x, gq.p.z - gp.p.z));     // (along the slope)
+        x.mesh.visible = camera.position.distanceTo(tmpV.copy(x.mesh.position).setY(x.mesh.position.y + 1)) > 1.3;      // (not with the camera inside them, seen from behind)
         const u = x.mesh.userData, sp = u.sp, d = camera.position.distanceTo(x.mesh.position), k = Math.max(1, d / 30);
         sp.scale.set(1.6 * k, 0.4 * k, 1); sp.position.y = 2.15 + 0.2 * (k - 1);            // the name stays readable further off
         if (u.fresh !== x.fresh) { u.fresh = x.fresh; for (const m of u.mats) { m.transparent = !x.fresh; m.opacity = x.fresh ? 1 : 0.45; } }
         // pedalling: at their cadence, or (no sensor) about 85 when pushing, still when rolling
         const cad = x.cad != null && x.cad > 0 ? x.cad : (x.w > 25 && x.v > 1 ? 85 : 0);
-        if (d < 120 && x.fresh && cad) pedal(x.mesh, (u.crank + cad / 60 * 6.283 * dt) % 6.283);
+        if (u.r) {                                            // into the bends like you
+          at(s + 5, gq); const k = -(gp.t.z * gq.t.x - gp.t.x * gq.t.z) / 5; u.lean = (u.lean || 0) + (Math.max(-0.6, Math.min(0.6, Math.atan(x.v * x.v * k / 9.81))) - (u.lean || 0)) * Math.min(1, dt * 3); u.r.lean(u.lean);
+          u.roll = (u.roll + (x.fresh ? x.v : 0) / 0.337 * dt) % 6.283;
+        }
+        if (d < 120 && x.fresh && (cad || (u.r && x.v > 0.3))) pedal(x.mesh, (u.crank + cad / 60 * 6.283 * dt) % 6.283);
       }
       // the list, four times a second (not while the panel is open: it shows the same and more)
       listT -= dt; if (listT > 0) return; listT = 0.25;

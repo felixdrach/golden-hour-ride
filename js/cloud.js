@@ -5,7 +5,7 @@ import * as store from './store.js';
 import { allRides, stravaAccess } from './training.js';
 import { climbed } from './climb.js';
 
-const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last']
+const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
 const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides2';   // (2: since the seconds of each ride go up too)
 export const cloud = { ok: false, user: null, rides: [], routes: [] };

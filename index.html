@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 176 · 30.12. 00:27';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 177 · 30.12. 01:31';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4692,7 +4692,7 @@ EXT_WORDS.push([/\b(spring|frühling|frühjahr)\b/, 'Spring', () => setSeason('s
   const ctx = { scene, camera, P, T, R, N, LEN, LOOP: LOOPED, at, mkPose, meshH, nearRoad, nearSide, onBridge, st, LANE, COURSE_INFO, real, rnd, $, resumed: !!resume, QL,
     audio: () => (audio ? audio.ac : null),
     addVoice: (pattern, label, action) => EXT_WORDS.push([pattern, label, action]) };
-  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'groupride', 'parked', 'video']) {
+  for (const name of ['radio', 'news', 'traffic', 'minimap', 'training', 'groupride', 'riderview', 'parked', 'video']) {
     try { const f = await (await import(`./js/${name}.js`)).init(ctx); if (typeof f === 'function') frameHooks.push(f); }
     catch (err) { console.warn(`add-on ${name}:`, err); }
   }
@@ -4878,11 +4878,11 @@ function setSunTo(now) {
     ['Trainer', [['bt', 'Smart trainer over Bluetooth'], ['hrbtn', 'Heart rate strap or cadence sensor'], ['wt', 'You, the bike and kit: how hard climbs feel'],
       ['hills', 'How much of each climb the trainer passes on'], ['wobtn', 'Intervals: the trainer holds the power for you'], ['ftp', 'The workouts and power zones are set from it'], ['maxhr', 'Your highest heart rate: the heart rate zones are shares of it']]],
     ['Route', [['course', 'Which road you ride'], ['plan', 'Plan your own round, or open a GPX file']]],
-    ['View', [['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''],
+    ['View', [['viewbtn', 'Through the rider’s eyes, or from behind with you in the picture (V)'], ['jerseybtn', ''], ['bikebtn', 'Jersey and bike: seen from behind'], ['wx', ''], ['wxlive', 'The real weather where the road is'], ['sunclock', 'The sun where it stands right now'], ['season', ''],
       ['detail', 'Lower it if the picture stutters'], ['videobtn', 'A YouTube video of this road instead of the drawn one, kept in step with you']]],
     ['Sound', [['sound', 'Tap: all sound on or off · ▾ the volumes'], ['radio', 'Tap: on or off · ▾ the stations'], ['newsbtn', ''],
       ['trafficbtn', 'Cars coming the other way · ▾ how many'], ['voice', 'Steer by voice: “rain”, “skip”, “harder”…']]]];
-  const CHOOSE = new Set(['wx', 'season', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
+  const CHOOSE = new Set(['viewbtn', 'jerseybtn', 'bikebtn', 'wx', 'season', 'detail', 'wobtn', 'videobtn']);                  // the row is the list
   const MORE = new Set(['sound', 'radio', 'trafficbtn', 'stravabtn']);                    // the row switches, ▾ for more
   const PANEL = new Set(['grpbtn', 'plan', 'logbtn', 'finbtn', 'homebtn', 'restart', 'skip', 'turnbtn', 'clean', 'bt', 'hrbtn']);   // these close the menu
   if ($('plan')) $('plan').textContent = 'Plan a route…';
@@ -5223,6 +5223,7 @@ function frameBudget(now) {
   frameN++;
   return true;
 }
+let wasBehind = false;
 function tick(now) {
   if (!frameBudget(now || performance.now())) { requestAnimationFrame(tick); return; }
   // The ride runs on real time even when the picture is slow: the physics takes steps of 50 ms at most, as many as the
@@ -5287,7 +5288,10 @@ function tick(now) {
   }
   camera.lookAt(look);
   camera.rotateZ(-lean);
-  const fov = 62 + Math.min(st.v, 20) * 0.75;
+  // seen from behind (js/riderview.js): the camera moved back along the road, you in the picture instead of the handlebar
+  const behind = !!(st.riderCam && st.riderCam(Math.min(realDt, 0.25), { pose, lane: laneNow, kappa, atRide, surfaceH, turn: turnT < 1 ? -Math.PI * (1 - turnT * turnT * (3 - 2 * turnT)) * turnSide : 0 }));
+  if (behind !== wasBehind) { wasBehind = behind; rig.visible = !behind && SCENERY !== 'nobars'; }
+  const fov = behind ? 54 + Math.min(st.v, 20) * 0.3 : 62 + Math.min(st.v, 20) * 0.75;
   if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
 
   stepWeather(dt);
@@ -5307,7 +5311,7 @@ function tick(now) {
   rays.uniforms.uSunUv.value.set(sunNdc.x * 0.5 + 0.5, sunNdc.y * 0.5 + 0.5);
   rays.uniforms.uAmt.value = 0.25 * wx.rays * smooth(0.1, 0.6, camera.getWorldDirection(fwd).dot(sunDir));
   rays.enabled = rays.uniforms.uAmt.value > 0.002;                   // sun out of sight: the shafts add nothing, so they cost nothing
-  lens.uniforms.uSpeed.value = Math.min(1, st.v / 22);
+  lens.uniforms.uSpeed.value = Math.min(1, st.v / 22) * (behind ? 0.45 : 1);        // (from behind the blur at the edges would lie over your wheels)
   lens.uniforms.uTime.value = uTime.value; lens.uniforms.uRain.value = wx.rain; lens.uniforms.uPaint.value = wx.paint;
   if (audio) {
     const t = audio.ac.currentTime;

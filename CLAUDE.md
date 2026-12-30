@@ -45,6 +45,10 @@ er ist der einzige Tester.
 - `js/refine-worker.js` + `js/builder.js` — baut Routen (quick → part → survey), Overpass-Abfragen.
 - `js/trees.js` — Bäume: Laub, Kiefer, und `growCone` für Fichte/Lärche (Arten in `KINDS`; welche wo steht, in den Alpen nach Höhe: `kindAt` in `index.html`), nah ganz, mittel einfacher, fern als Bild
   (`treeClose`/`treeNear` je Detail-Stufe in `QLS`). Risse, Flicken und ausgefranste Kante der Straße stehen im Shader von `roadMat`.
+- `js/rider.js` — Fahrer + Rad (CC0-Körper aus MakeHuman, Rad aus Formen; `loadRider`/`makeRider`, tritt über `pedal`), Daten in
+  `assets/rider` (`whole` / `light`, gebacken mit `tools/rider_bake.py`). `js/riderview.js` — Ansicht von hinten (Menü View, Taste V,
+  Trikot-/Radfarbe, `?view=behind`), Lenkersicht ist Standard; auf Low und für Mitfahrer die leichte Fassung.
+  Lädt der Fahrer nicht, bleibt die Lenkersicht. Tests: `/mnt/project-files/grafik/tests` (`rv.py`, `sweep.py`, `live2.py`, `edge.py`).
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/cloud.js` + `serve.py` — Anmeldung über Strava, Neon-Datenbank (Einstellungen, Fahrten, Fahrt-Sekunden, Routen).
 - `js/planner.js` — Routenplaner („Check the route“ vor dem Bauen); „From Strava…“ baut gefahrene Touren (GPS-Spur,
@@ -54,7 +58,7 @@ er ist der einzige Tester.
   Code/Link, kein Konto), Gruppen nur im Server-Speicher (nach Neustart von den Browsern wiederhergestellt), 1 Beat/s je Fahrer,
   „Stay together“ zieht sanft zur Gruppenmitte, >150 m weg → zurückgesetzt. Auch mitten in der Fahrt:
   Fahrt-Menü „Ride together…“ (aufmachen/beitreten auf derselben Straße, Modus, verlassen; kein Neuladen). Tests: `/mnt/project-files/group/tests`.
-  Andere Fahrer: Rad + Fahrer aus geteilten Formen (`makeMesh`, tritt nach Trittfrequenz, `pedal`), Name immer lesbar; Punkte auf der
+  Andere Fahrer: leichter Fahrer aus `js/rider.js` (`makeMesh`; bis er geladen ist, die einfache Figur; tritt nach Trittfrequenz, `pedal`), Name immer lesbar; Punkte auf der
   Minikarte über `st.groupDots()`. Bild-Test: `group/tests/look.py` (Q=low|high, DIST, ZOOM=1).
 - Freunde (mit Strava angemeldet): `serve.py` Tabellen `friends`/`met`, `/api/friends` (GET Übersicht, POST op link/add/accept/
   remove/decline/dismiss/invite), `/api/friendname`. Freundes-Link `?friend=<signed(uid)>` macht sofort befreundet; wer zusammen
