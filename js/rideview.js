@@ -4,6 +4,7 @@
 // lr (left share of the power in %, 10 s mean) is there only when the trainer sent a pedal power balance.
 
 import { climbed, jumpAt } from './climb.js';
+import { leftShare, isEven, lrTxt } from './evenlegs.js';
 
 const W = 1000;
 const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
@@ -64,7 +65,13 @@ export function balance(r, ftp) {
   const cut = ftp ? ftp * 0.75 : null;
   return { all, easy: cut ? mean(0, n, p => p < cut) : null, hard: cut ? mean(0, n, p => p >= cut) : null, first: mean(0, n >> 1, () => true), second: mean(n >> 1, n, () => true) };
 }
-const lrTxt = v => Math.round(v) + ' · ' + (100 - Math.round(v));
+// left · right of this ride and the ones before it, side by side (list: [{ id, lr }], any order; needs two)
+function lrRow(r, list) {
+  const lr = leftShare(r); if (lr == null) return '';
+  const all = [...list.filter(x => x.id < r.id), { id: r.id, lr }].sort((a, b) => a.id < b.id ? -1 : 1).slice(-8); if (all.length < 2) return '';
+  return `<div class="glass sec rv-lr"><h3>LEFT / RIGHT · YOUR LAST RIDES</h3><div class="facts rv-facts">${all.map(x => `<div class="fact"><b style="color:${isEven(x.lr) ? '#53d17a' : '#ffd166'}">${lrTxt(x.lr)}</b><span>${new Date(x.id).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}${x.id === r.id ? ' · this ride' : ''}</span></div>`).join('')}</div>
+    <p class="note" style="margin:10px 0 0">Green: 48 to 52, even enough. The trainer estimates the split, so look at how it moves over the weeks. A hint while riding: Settings › Even legs.</p></div>`;
+}
 
 // el: where it goes. r: the ride (with samples). opt: { tileUrl(z, x, y) or null, workout (from WORKOUTS) or null, expand, zoneCol, esc }
 export function drawRide(el, r, opt) {
@@ -96,6 +103,7 @@ export function drawRide(el, r, opt) {
       ${dc != null ? `<div class="fact" title="Aerobic decoupling (Pa:HR): how much your heart rate drifted at the same power from the first half of this steady ride to the second. Under 5 % shows a good aerobic base for this length and effort."><b style="color:${dc < 5 ? '#53d17a' : dc < 8 ? '#ffd166' : '#ff8a6a'}">${dc.toFixed(1)} %</b><span>heart rate drift (${dc < 5 ? 'good base' : dc < 8 ? 'some drift' : 'base still building'})</span></div>` : ''}
       ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
     </div></div>
+    ${lrRow(r, opt.lrs || [])}
     <div class="rv-top">${has.geo ? '<div class="glass sec rv-map" id="rv-map"></div>' : ''}<div class="glass sec rv-read" id="rv-read"><h3>THIS MOMENT</h3><div id="rv-now" class="note">Move over the charts to see any moment of the ride.</div></div></div>
     <div class="glass sec rv-charts" id="rv-charts"></div>`;
 

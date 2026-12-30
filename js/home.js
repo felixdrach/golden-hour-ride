@@ -8,6 +8,7 @@ import { WORKOUTS, expand, allRides, uploadPending, uploadOne, uploadAgain, dele
 import { utmToLl } from './geo.js';
 import { prepare } from './prepare.js';
 import * as RV from './rideview.js';
+import { EVEN_KEY } from './evenlegs.js';
 import { lines as loadLines } from './loadlog.js';
 import * as G from './group.js';
 import * as BTS from './btshare.js';
@@ -906,7 +907,9 @@ export async function run() {
       if ($('rv-sub')) $('rv-sub').append(b);
     }
     const wo = r.workout && WORKOUTS.find(w => w.id === r.workout.id);
-    RV.drawRide($('rv'), r, { tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
+    const own = (await allRides().catch(() => [])).filter(x => x.samples && x.samples.lr).map(rideSum), lrs = [...own, ...cloud.rides.filter(c => c && !own.some(o => o && o.id === c.id))].filter(x => x && x.lr != null);
+    if (view !== 'ride' || arg !== id || !$('rv')) return;
+    RV.drawRide($('rv'), r, { lrs, tileUrl: mapStyle() === 'plain' ? null : MAPS[mapStyle()], workout: wo, ftp: FTP(), expand, zoneCol, esc });
   }
   function drawRides() {
     body().innerHTML = `<div><h1>History ${tip('Your rides from all your devices. Rides on the trainer go to Strava by themselves once you are signed in.')}</h1></div><div class="glass sec" id="rd"></div>`;
@@ -924,6 +927,7 @@ export async function run() {
     let snd = {}; try { snd = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {}
     body().innerHTML = `<div><h1>Settings <span class="note" style="font-size:12px">${esc(window.RIDE_BUILD || '')}</span></h1></div>
       <div class="glass sec"><h3>YOU</h3>${F.map(([l, k, def, d], i) => `<div class="row"><span class="dev">${l}${i === 0 ? ' ' + tip("Don't know your FTP? Workouts → Ramp test.") : ''}</span><div class="num"><button data-f="${i}" data-d="-${d}">−</button><b>${+(ls(K(k)) || def)} ${F[i][6]}</b><button data-f="${i}" data-d="${d}">+</button></div></div>`).join('')}
+        <div class="row"><span class="dev">Even legs ${tip('In every ride and workout: a short hint when your power has been uneven between left and right for 20 seconds, at most every 3 minutes. Needs a trainer that sends left/right values.')}</span><div class="seg">${[['0', 'Off'], ['1', 'On']].map(([o, t]) => `<button data-even="${o}" class="${(ls(EVEN_KEY) === '1') === (o === '1') ? 'on' : ''}">${t}</button>`).join('')}</div></div>
 </div>
       <div class="glass sec"><h3>PICTURE &amp; SOUND</h3>${S.map(([l, k, def, opts], i) => { const v = ls(K(k)) || def;
         return `<div class="row">${l}<div class="seg">${opts.map(([o, t]) => `<button data-s="${i}" data-o="${o}" class="${o === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('')}
@@ -932,6 +936,7 @@ export async function run() {
       <div class="glass sec"><h3>ACCOUNT</h3><div class="row"><span>Strava</span>${strava ? `<span>${esc(strava.name || 'signed in')}${cloud.ok ? ' · routes, rides and settings on all your devices' : ''}</span>` : '<button class="svb" id="st-sv">Sign in with Strava</button>'}</div></div>`;
     for (const b of body().querySelectorAll('[data-f]')) b.onclick = () => { const [, k, def, , lo, hi] = F[+b.dataset.f]; ls(K(k), Math.max(lo, Math.min(hi, +(ls(K(k)) || def) + +b.dataset.d))); drawSet(); };
     for (const b of body().querySelectorAll('[data-s]')) b.onclick = () => { ls(K(S[+b.dataset.s][1]), b.dataset.o); drawSet(); };
+    for (const b of body().querySelectorAll('[data-even]')) b.onclick = () => { ls(EVEN_KEY, b.dataset.even); drawSet(); };
     $('st-vol').oninput = e => { let o = {}; try { o = JSON.parse(ls(K('sound')) || '{}') || {}; } catch {} o.master = +e.target.value; ls(K('sound'), JSON.stringify(o)); };
     if ($('st-sv')) $('st-sv').onclick = signIn;
     $('st-logcp').onclick = async e => { try { await navigator.clipboard.writeText(loadLines().join('\n')); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Could not copy'; } };

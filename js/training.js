@@ -3,6 +3,7 @@
 // or cadence sensor over Bluetooth, structured workouts (the trainer holds the target power in ERG mode), and a
 // ghost of your best earlier ride on the same course.
 import * as THREE from 'three';
+import { EVEN_KEY, hintRule, evenHint } from './evenlegs.js';
 import { utmToLl } from './geo.js';
 import { choiceMenu } from './hovermenu.js';
 import * as BTS from './btshare.js';
@@ -777,6 +778,12 @@ export async function init(ctx) {
   const pill = (col, val, unit, z, zb, extra = '', top = '') => `<div class="pl">${top}<div class="pv"><b style="color:${col}">${val}</b><small>${unit}</small>${extra}<em style="background:${z.c}22;color:${z.c}">Z${z.k + 1}</em></div>${zb}</div>`;
   const pose2 = mkPose(), clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const smoothArr = (a, r) => a.map((_, i) => { let t = 0, n = 0; for (let j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) if (a[j] != null) { t += a[j]; n++; } return n ? t / n : null; });
+  // the hint for an even pedal stroke (js/evenlegs.js), in every ride and workout once it is switched on
+  const evBtn = button('evenbtn', 'Even legs: off', 'A short hint when your power is uneven between left and right for a while (the trainer must send left/right values)');
+  const evRule = hintRule(), evShow = evenHint(); let evOn = localStorage.getItem(EVEN_KEY) === '1', evAt = performance.now();
+  const evLabel = () => { const t = 'Even legs: ' + (!evOn ? 'off' : st.trainer && !sens.balAt ? 'on (no left/right values yet)' : 'on'); if (evBtn.textContent !== t) evBtn.textContent = t; };
+  evBtn.addEventListener('click', () => { evOn = !evOn; localStorage.setItem(EVEN_KEY, evOn ? '1' : '0'); evLabel(); });
+  const evenTick = lr => { const now = performance.now(), dt = (now - evAt) / 1000; evAt = now; evLabel(); evShow(lr, evRule(dt, evOn ? lr : null, !!(wo.plan && wo.free))); };
   let upI = 0, upC = climbCount(), upSum = 0;
   function drawBar() {
     const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
@@ -813,7 +820,8 @@ export async function init(ctx) {
     const cad = '';
     $('rb-cd').hidden = sens.cad == null; if (sens.cad != null) $('rb-c').textContent = sens.cad;
     // left/right balance, small beside the power (below the others there is no room in a workout), only while the trainer sends one
-    const lr = sens.lr(), lrPill = lr == null ? '' : `<div class="pl lr" id="rb-lr" title="Left/right balance: each leg's share of your power over the last 10 seconds, as the trainer measures it"><div class="pv"><small>L</small><b>${Math.round(lr)} · ${100 - Math.round(lr)}</b><small>R %</small></div></div>`;
+    const lr = sens.lr(); evenTick(lr);
+    const lrPill = lr == null ? '' : `<div class="pl lr" id="rb-lr" title="Left/right balance: each leg's share of your power over the last 10 seconds, as the trainer measures it"><div class="pv"><small>L</small><b>${Math.round(lr)} · ${100 - Math.round(lr)}</b><small>R %</small></div></div>`;
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
     const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;

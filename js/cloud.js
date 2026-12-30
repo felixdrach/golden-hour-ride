@@ -4,8 +4,9 @@
 import * as store from './store.js';
 import { allRides, stravaAccess } from './training.js';
 import { climbed } from './climb.js';
+import { leftShare } from './evenlegs.js';
 
-const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike']
+const KEYS = ['ftp', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
 const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides2';   // (2: since the seconds of each ride go up too)
 export const cloud = { ok: false, user: null, rides: [], routes: [] };
@@ -66,7 +67,8 @@ export function rideSum(r) {
   for (let i = 0; i < n; i++) {
     pw += S.p[i] || 0; if (S.hr[i] != null) { hr += S.hr[i]; hn++; }
   }
-  return { id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
+  const lr = leftShare(r);
+  return { ...(lr != null ? { lr } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
     demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
 }
 
