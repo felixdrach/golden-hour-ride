@@ -32,6 +32,7 @@ er ist der einzige Tester.
 - Strava-Client-Secret, `DATABASE_URL` (Neon), Render-Deploy-Hook: nur in Render-Umgebungsvariablen bzw. als
   GitHub-Secret `RENDER_DEPLOY_HOOK` — nie im Code, nie im Chat. Gleiches gilt für künftige Zugangsdaten.
 - Einen GitHub-Action-Workflow nur mit Felix' ausdrücklichem OK.
+  Der Deploy-Workflow lässt zuerst `tools/check.sh` laufen und bricht bei einem Fehler ab (Felix' OK, 1. Jan 2027).
 
 ## Wo was liegt
 

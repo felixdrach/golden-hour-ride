@@ -1,6 +1,6 @@
 # Startet "Manual Deploy" auf Render über den Deploy Hook.
 # Nur manuell (Actions → Deploy to Render → Run workflow, oder: gh workflow run deploy.yml).
-# Kein Auslöser bei Push. Der Hook steht nur im Repo-Secret RENDER_DEPLOY_HOOK.
+# Zuerst laufen die Prüfungen (tools/check.sh); schlägt eine fehl, wird nicht deployt. Kein Auslöser bei Push. Der Hook steht nur im Repo-Secret RENDER_DEPLOY_HOOK.
 name: Deploy to Render
 
 on:
@@ -14,7 +14,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Checks and tests
+        run: bash tools/check.sh
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
