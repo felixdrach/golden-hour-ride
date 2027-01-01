@@ -132,8 +132,8 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three": "./js/three-0.160.0/build/three.module.min.js",
+  "three/addons/": "./js/three-0.160.0/examples/jsm/"
 } }
 </script>
 <script src="assets/courses.js?v=31"></script>
@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 186 · 01.01. 21:49';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 187 · 01.01. 21:53';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});

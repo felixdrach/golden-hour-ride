@@ -195,6 +195,7 @@ def curl(args, data=None):
 # account. Kept in memory only: after a restart (a deploy, Render waking up) the riders' browsers bring their group back
 # by themselves with their next beat (they know the route, the start and the code). Each browser beats about once a second.
 GROUPS, GLOCK = {}, threading.Lock()
+TAGS, PROXIES = {}, threading.BoundedSemaphore(16)          # what is in each file served / pass-through requests at a time
 GCHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 GSTALE, GDROP, GHOST = 6, 90, 45                     # s: shown as gone quiet / taken off the list / the host's role passes on
 
@@ -385,8 +386,14 @@ class Handler(SimpleHTTPRequestHandler):
         if 'ping' in q: return self._send(200, b'ok', 'text/plain')
         url = (q.get('url') or [''])[0]; u = urllib.parse.urlsplit(url)
         if u.scheme != 'https' or u.hostname not in ALLOWED: return self._send(403, b'not allowed', 'text/plain')
+        if self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'): return self._send(403, b'not for other sites', 'text/plain')
+        if not PROXIES.acquire(timeout=30): return self._send(503, b'busy', 'text/plain')         # (small server: so many at a time, the rest wait)
+        try: self._fetch(url, body)
+        finally: PROXIES.release()
+
+    def _fetch(self, url, body):
         # curl rather than urllib: the Python that ships with macOS can't talk TLS to some of these servers
-        cmd = ['curl', '-sS', '-L', '--compressed', '-m', '180', '-A', 'golden-hour-ride (local)', '-w', '\n%{http_code} %{content_type}']
+        cmd = ['curl', '-sS', '-L', '--max-redirs', '3', '--proto', '=https', '--compressed', '-m', '180', '--max-filesize', '60000000', '-A', 'golden-hour-ride (local)', '-w', '\n%{http_code} %{content_type}']
         if body is not None: cmd += ['--data-binary', '@-', '-H', 'Content-Type: ' + self.headers.get('Content-Type', 'application/octet-stream')]
         r = subprocess.run(cmd + [url], input=body, capture_output=True)
         if r.returncode: return self._send(502, r.stderr or b'fetch failed', 'text/plain')
@@ -619,7 +626,30 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith('/strava/'):
             u = urllib.parse.urlsplit(self.path); return self._strava_get(u.path, urllib.parse.parse_qs(u.query))
         self._shell()
-        super().do_GET()
+        if not self._same(): super().do_GET()
+
+    def _same(self):
+        # files are told apart by what is in them, not by their date: every deploy gives all of them a new date, and the browser
+        # would load 16 MB of textures again although nothing in them changed
+        self._tag = None
+        p = self.translate_path(self.path)
+        try: st = os.stat(p)
+        except OSError: return False
+        if not os.path.isfile(p): return False
+        key = (p, st.st_mtime_ns, st.st_size); tag = TAGS.get(key)
+        if not tag:
+            h = hashlib.sha256()
+            with open(p, 'rb') as f:
+                for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+            tag = TAGS[key] = h.hexdigest()[:24]
+        self._tag = f'"{tag}"'
+        if tag not in re.findall(r'"([0-9a-f]+)', self.headers.get('If-None-Match') or ''): return False
+        self.send_response(304); self.send_header('ETag', self._tag); self.end_headers()
+        return True
+
+    def send_header(self, k, v):
+        if k == 'Last-Modified' and getattr(self, '_tag', None): k, v = 'ETag', self._tag      # (one or the other: the date would win in some caches)
+        super().send_header(k, v)
 
     def do_HEAD(self):
         self._shell()
@@ -631,7 +661,12 @@ class Handler(SimpleHTTPRequestHandler):
         if u.path == '/': self.path = '/shell.html' + ('?' + u.query if u.query else '')
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        self._tag = None
+        try: n = int(self.headers.get('Content-Length') or 0)
+        except ValueError: n = -1
+        if n < 0 or n > (20_000_000 if self.path.startswith('/strava/') else 1_500_000):        # (not read into memory first)
+            self.close_connection = True; return self._send(413 if n > 0 else 400, b'too big', 'text/plain')
+        body = self.rfile.read(n)
         if self.path.startswith('/strava/'):
             u = urllib.parse.urlsplit(self.path); return self._strava_post(u.path, urllib.parse.parse_qs(u.query), body)
         if self.path.startswith('/api/'): return self._api('POST', urllib.parse.urlsplit(self.path).path, body)

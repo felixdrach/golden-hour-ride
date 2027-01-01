@@ -9,6 +9,7 @@ import { EVEN_KEY, hintRule, evenHint } from './evenlegs.js';
 import { utmToLl } from './geo.js';
 import { choiceMenu } from './hovermenu.js';
 import * as BTS from './btshare.js';
+import { countIn } from './sound.js';
 import { climbed, climbStep, climbCount, smoothHeights, jumpAt } from './climb.js';
 const BLE = BTS.bluetooth;
 
@@ -732,13 +733,28 @@ export async function init(ctx) {
     wo.over = hr > hrMax() * wo.plan.hrCap ? (wo.over || 0) + dt : Math.max(0, (wo.over || 0) - dt);
     if (wo.over >= 20 && Date.now() - (wo.cutAt || 0) > 60e3 && (wo.cut || 1) > 0.905) { wo.cut = Math.round(((wo.cut || 1) - 0.02) * 100) / 100; wo.cutAt = Date.now(); wo.over = 0; }
   }
+  // the tones before the next step (js/sound.js), taken back if the workout stops, waits or skips meanwhile
+  let cd = null;
+  function countDown(runs) {
+    const off = () => { if (cd) { cd.stop(); cd = null; } };
+    if (!wo.plan) { if (cd && cd.at - performance.now() > 700) off(); cd = null; return; }      // (at its end the last tones ring out)
+    let acc = 0, k = 0; while (k < wo.steps.length - 1 && acc + wo.steps[k][0] <= wo.t) acc += wo.steps[k++][0];
+    const left = acc + wo.steps[k][0] - wo.t, now = performance.now(), nx = wo.steps[k + 1];
+    if (cd && Math.abs((cd.k === k ? left : 0) - Math.max(0, (cd.at - now) / 1000)) > 0.8) off();
+    if (cd && cd.k !== k) { cd = null; return; }           // (the change has come: the last tone rings out)
+    if (!cd && left <= 3.6 && left > 0.2 && runs) {
+      const f = s => s[2] && s[2].free ? 9 : s[1];
+      cd = { k, at: now + left * 1000, stop: countIn(left, !nx ? 'end' : f(nx) > f(wo.steps[k]) ? 'harder' : 'easier') };
+    }
+  }
   let woLast = performance.now();
   setInterval(() => {
     const now = performance.now(), dt = (now - woLast) / 1000; woLast = now;
-    if (!wo.plan || document.hidden) return;
-    if (!st.hold && !st.trainerLost && !st.noPower && (st.v > 0.3 || st.power > 5)) wo.t += Math.min(dt, 2);   // (not while waiting at the start, nor while the trainer is gone)
+    if (!wo.plan || document.hidden) { if (cd) countDown(); return; }
+    const runs = !st.hold && !st.trainerLost && !st.noPower && (st.v > 0.3 || st.power > 5);
+    if (runs) wo.t += Math.min(dt, 2);   // (not while waiting at the start, nor while the trainer is gone)
     hrCeiling(Math.min(dt, 2));
-    draw();
+    draw(); countDown(runs);
   }, 500);
   ctx.addVoice(/\b(workout stop|training stop|training beenden|workout beenden)\b/, 'Workout off', stop);
   // a page reload in the middle (the map or the survey heights switched in) carries on with the same workout, same step
