@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 184 · 30.12. 21:51';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 185 · 01.01. 21:32';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});

@@ -66,7 +66,9 @@ def J(v):                      # the HTTP endpoint gives json columns back as te
     return v
 
 
-def signed(uid): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, str(uid).encode(), 'sha256').digest()[:18]).decode()
+def _sign(uid, msg): return f'{uid}.' + base64.urlsafe_b64encode(hmac.new(SIGN, msg.encode(), 'sha256').digest()[:18]).decode()
+def signed(uid): return _sign(uid, f'session2:{uid}')        # the sign-in cookie: never shown anywhere else
+def friend_token(uid): return _sign(uid, str(uid))           # what a friend link carries: says whose link it is, opens nothing
 
 
 # Felix' brain2 gets his FTP values with the day each holds from (js/ftplog.js), the whole list, whenever it has changed and once
@@ -300,7 +302,7 @@ def token_uid(t):              # a friend link's token: the athlete id, signed b
     t = str(t or '')
     if t.count('.') != 1 or not t.split('.')[0].isdigit(): return None
     u = int(t.split('.')[0])
-    return u if hmac.compare_digest(t, signed(u)) else None
+    return u if hmac.compare_digest(t.encode(), friend_token(u).encode()) else None
 
 
 def friends_view(uid):
@@ -321,7 +323,7 @@ def friends_view(uid):
                                    'riders': len(here), 'friends': who, 'mine': any(m.get('uid') == uid for m in here)})
         inv = [i for i in INVITES.get(uid, []) if now - i['at'] < 15 * 60 and i['code'] in GROUPS]
         INVITES[uid] = inv
-    return {'me': {'id': uid, 'name': me[0]['name'] if me else ''}, 'link': signed(uid),
+    return {'me': {'id': uid, 'name': me[0]['name'] if me else ''}, 'link': friend_token(uid),
             'friends': sorted([{'id': i, 'name': n, 'online': now - SEEN.get(i, 0) < 45 or i in riding, 'group': riding.get(i)} for i, n in ok.items()], key=lambda f: (not f['online'], f['name'].lower())),
             'asks': [{'id': int(r['id']), 'name': r['name'] or 'Rider'} for r in rows if r['status'] == 'ask' and int(r['asker'] or 0) != uid],
             'sent': [int(r['id']) for r in rows if r['status'] == 'ask' and int(r['asker'] or 0) == uid],
@@ -419,7 +421,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _uid(self):
         for part in (self.headers.get('Cookie') or '').split(';'):
             k, _, v = part.strip().partition('=')
-            if k == 'ghr' and v.count('.') == 1 and v.split('.')[0].isdigit() and hmac.compare_digest(v, signed(int(v.split('.')[0]))): return int(v.split('.')[0])
+            if k == 'ghr' and v.count('.') == 1 and v.split('.')[0].isdigit() and hmac.compare_digest(v.encode(), signed(int(v.split('.')[0])).encode()): return int(v.split('.')[0])
         return None
 
     def _cookie(self, uid):
