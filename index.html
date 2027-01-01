@@ -202,7 +202,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growTree, leafCanvas, barkCanvas } from './js/trees.js';
 // signed in on another device too? its newer settings come first (a few seconds at most; without the server the ride just starts)
-const BUILD = 'build 188 · 01.01. 22:02';   // (written by tools/stamp.py; the start screen shows it too)
+const BUILD = 'build 189 · 01.01. 22:50';   // (written by tools/stamp.py; the start screen shows it too)
 window.RIDE_BUILD = BUILD;
 const CLOUD = await import('./js/cloud.js').catch(() => null);
 if (CLOUD && !new URLSearchParams(location.search).has('scenery')) await CLOUD.pull().catch(() => {});
@@ -4465,7 +4465,7 @@ let MASS = (() => {                      // rider, bike and kit in kg
   try { const k = localStorage.getItem('golden-hour-ride-mass'); if (k !== null && isFinite(+k)) n = +k; } catch {}
   return Math.max(40, Math.min(200, q || n));
 })();
-$('wval').value = MASS;
+$('wval').value = MASS; st.massNow = () => MASS;
 $('wval').addEventListener('keydown', e => e.stopPropagation());
 $('wval').addEventListener('change', () => {
   const v = Math.round(+$('wval').value); MASS = isFinite(v) && v >= 40 ? Math.min(200, v) : MASS; $('wval').value = MASS;

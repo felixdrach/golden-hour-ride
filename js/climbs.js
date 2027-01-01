@@ -54,6 +54,42 @@ export function bestOn(c, course, sums, skip) {
   return b && { ...b, n };
 }
 
+/* While riding: the climbs of the road one way, [{ s0, s1, a, b, h }]: from a to b metres along the way you ride (s0, s1: the same
+   as places on the road, as in a ride's samples), h the heights every 20 m from a. height(s): of the road; back: the other way */
+export function roadClimbs(height, L, loop, back) {
+  const n = Math.floor(L / GRID), at = x => { const m = loop ? x % L : Math.min(L, x); return back ? L - m : m; }, h = [];
+  for (let i = 0; i <= (loop ? 2 * n : n); i++) h.push(height(at(i * GRID)));          // (a loop twice: a climb can go over its start)
+  const out = findClimbs(h).filter(([a]) => a < n).map(([a, b]) => ({ a: a * GRID, b: b * GRID, s0: at(a * GRID), s1: at(b * GRID), h: h.slice(a, b + 1) }));
+  return out.filter(c => !out.some(d => d !== c && ((d.a <= c.a && d.b >= c.b) || (d.a <= c.a + L && d.b >= c.b + L))));
+}
+// where you are on one of them: { c, done, up, len } (metres ridden since its foot; still to climb and to ride), or null. s: on the road
+export function onClimb(climbs, s, L, loop, back) {
+  const x0 = back ? L - s : s;
+  for (const c of climbs) for (const x of loop ? [x0, x0 + L] : [x0]) if (x >= c.a && x < c.b) {
+    const k = (x - c.a) / GRID, i = Math.min(c.h.length - 2, Math.floor(k)), now = c.h[i] + (c.h[i + 1] - c.h[i]) * (k - i);
+    return { c, done: x - c.a, up: Math.max(0, c.h[c.h.length - 1] - now), len: c.b - x, k: i };
+  }
+  return null;
+}
+// seconds to its top at this power, by the same sums as the ride itself (index.html); null when you hardly pedal
+export function timeUp(q, power, mass) {
+  if (!(power >= 40)) return null;
+  let t = 0; const h = q.c.h, W = power * 0.975, step = 5;
+  for (let i = q.k; i < h.length - 1; i += step) {
+    const j = Math.min(h.length - 1, i + step), d = (j - i) * GRID, F = mass * 9.81 * ((h[j] - h[i]) / d + 0.004); let lo = 0.5, hi = 25;
+    for (let n = 0; n < 20; n++) { const v = (lo + hi) / 2; if (F * v + 0.192 * v ** 3 > W) hi = v; else lo = v; }
+    t += (i === q.k ? Math.max(0, d - q.done % GRID) : d) / lo;
+  }
+  return Math.round(t);
+}
+// seconds ridden since its foot, if you came past the foot without a skip; else null (then no time is taken; nor on a climb over a loop's start)
+export function sinceFoot(S, c) {
+  if (Math.abs(Math.abs(c.s1 - c.s0) - (c.b - c.a)) > 1) return null;
+  const way = c.s1 >= c.s0 ? 1 : -1, n = S.t.length; let i = n - 1;
+  for (; i > 0; i--) { if (jumpAt(S, i) || S.s[i] == null) return null; if ((S.s[i] - c.s0) * way < 0) break; }
+  return i > 0 || Math.abs(S.s[0] - c.s0) < 5 ? n - 1 - i : null;
+}
+
 const fmt = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const dm = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 // the ride view's row: each climb with your time against the best one before this ride

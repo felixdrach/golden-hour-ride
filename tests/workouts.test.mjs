@@ -54,5 +54,13 @@ test('climbs', () => {
   const old = { id: '2027-01-01', course: 'c', cl: C.climbSums(go(5)) }, best = C.bestOn(a[0], 'c', [old], 'x'); assert.ok(Math.abs(best.secs - 400) < 20); assert.equal(C.bestOn(a[0], 'other', [old]), null); assert.equal(C.bestOn({ s0: 3000, s1: 1000 }, 'c', [old]), null);
   assert.equal(C.rideClimbs({ samples: { ...go(4).samples, alt: go(4).samples.alt.map(() => 300) } }).length, 0);
   const j = go(4); for (let i = 500; i < j.samples.s.length; i++) j.samples.s[i] += 800; assert.ok(C.rideClimbs(j)[0].s1 <= 2100);       // skipped in the middle
+  // the same climb while riding, both ways along the road
+  const r = C.roadClimbs(H, 6000, false, false), bk = C.roadClimbs(H, 6000, false, true); assert.equal(r.length, 1); assert.ok(Math.abs(r[0].s0 - a[0].s0) < 60 && Math.abs(r[0].s1 - a[0].s1) < 60);
+  const q = C.onClimb(r, 2000, 6000, false, false); assert.ok(Math.abs(q.up - 50) < 2 && Math.abs(q.len - 1000) < 40); assert.ok(bk[0].s0 > bk[0].s1 && C.onClimb(bk, 4000, 6000, false, true).up > 20); assert.equal(C.onClimb(r, 500, 6000, false, false), null);
+  const v = q.len / C.timeUp(q, 250, 85); assert.ok(v > 4.5 && v < 5.3);            // (250 W, 85 kg, 5 %: about 18 km/h)
+  assert.equal(C.timeUp(q, 0, 85), null);
+  const l = C.roadClimbs(x => H((x + 2000) % 6000), 6000, true, false); assert.equal(l.length, 1); assert.ok(C.onClimb(l, 500, 6000, true, false) && C.onClimb(l, 5500, 6000, true, false));      // (over a loop's start: no time there)
+  const S = go(4).samples; for (const k of Object.keys(S)) S[k] = S[k].slice(0, 500); assert.ok(Math.abs(C.sinceFoot(S, r[0]) - 250) < 12); assert.equal(C.sinceFoot(S, l[0]), null);
+  S.s = S.s.map((x, i) => i < 400 ? x : x + 300); assert.equal(C.sinceFoot(S, r[0]), null);          // (skipped)
   assert.match(C.climbsRow(go(5), [{ id: '2027-01-01', course: 'c', cl: C.climbSums(go(4)) }]), /new best/);
 });

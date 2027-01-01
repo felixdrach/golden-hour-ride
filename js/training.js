@@ -11,6 +11,7 @@ import { choiceMenu } from './hovermenu.js';
 import * as BTS from './btshare.js';
 import { countIn } from './sound.js';
 import { fill } from './mywo.js';
+import { roadClimbs, onClimb, timeUp, sinceFoot, climbSums, bestOn } from './climbs.js';
 import { climbed, climbStep, climbCount, smoothHeights, jumpAt } from './climb.js';
 const BLE = BTS.bluetooth;
 
@@ -838,6 +839,33 @@ export async function init(ctx) {
   evBtn.addEventListener('click', () => { evOn = !evOn; localStorage.setItem(EVEN_KEY, evOn ? '1' : '0'); evLabel(); });
   const evenTick = lr => { const now = performance.now(), dt = (now - evAt) / 1000; evAt = now; evLabel(); evShow(lr, evRule(dt, evOn ? lr : null, !!(wo.plan && wo.free))); };
   let upI = 0, upC = climbCount(), upSum = 0;
+  // the climb you are on (js/climbs.js): what is left of it, at the top right of the chart, and at its top your time, against the
+  // best one on this road before (this browser's rides and, signed in, those of your other devices). Nothing of it in a workout
+  let clRoad = null, clOld = [], clNow = null, clSay = '', clSayAt = 0;
+  const clMake = () => { const y = s => { at(Math.min(ctx.LEN, Math.max(0, s)), pose2); return pose2.p.y; }; clRoad = [false, true].map(b => roadClimbs(y, ctx.LEN, ctx.LOOP, b)); };
+  addEventListener('ghr-world', () => { clRoad = null; });           // (better heights came in)
+  setTimeout(async () => {
+    const own = (await allRides().catch(() => [])).filter(r => r.course === course && r.samples && r.samples.t.length > 60 && r.samples.tr && r.samples.tr.reduce((a, v) => a + v, 0) > r.samples.tr.length * 0.8);
+    for (const r of own) { clOld.push({ id: r.id, course, cl: climbSums(r) }); await new Promise(ok => setTimeout(ok, 30)); }        // (one at a time: no jerk in the picture)
+  }, 15000);
+  const clBest = c => bestOn(c, course, [...clOld, ...((st.cloud && st.cloud.rides) || []).filter(x => x && !clOld.some(o => o.id === x.id))], ride.id);
+  const dur = s => { s = Math.round(s); return s >= 3600 ? clock(s) : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  function climbTick(S) {
+    if (!clRoad) clMake();
+    const q = onClimb(clRoad[st.dir < 0 ? 1 : 0], st.s, ctx.LEN, ctx.LOOP, st.dir < 0), now = performance.now();
+    if (clSay && now - clSayAt > 15000) clSay = '';
+    if (clNow && (!q || q.c !== clNow.c)) {
+      // over the top (not turned round, skipped or the road redrawn): your time
+      const c = clNow.c, way = c.s1 >= c.s0 ? 1 : -1, t = clNow.secs != null && Math.abs(st.s - c.s1) < 60 && (st.s - c.s1) * way >= -1 && S.t.length && !jumpAt(S, S.t.length - 1) ? sinceFoot(S, c) : null;
+      if (t) {
+        const real = S.tr && S.tr.slice(-t).every(v => v), b = real ? clBest(c) : null, d = b ? t - b.secs : 0, w = Math.round(S.p.slice(-t).reduce((a, v) => a + (v || 0), 0) / t);
+        clSay = `At the top: ${dur(t)}, ${w} W` + (!b ? '' : d < 0 ? `. Your best here, by ${dur(-d)}` : d === 0 ? '. As fast as your best' : `. Your best: ${dur(b.secs)}`); clSayAt = now;
+        if (real) clOld.push({ id: ride.id + '#' + S.t.length, course, cl: [[Math.round(c.s0), Math.round(c.s1), t, w, 0]] });      // (the next lap is measured against it)
+      }
+      clNow = null;
+    }
+    if (q) { clNow = clNow && clNow.c === q.c ? clNow : { c: q.c, best: S.tr && S.tr[S.tr.length - 1] ? clBest(q.c) : null }; clNow.q = q; clNow.secs = sinceFoot(S, q.c); }
+  }
   function drawBar() {
     const S = ride.samples, n = S.t.length, hrNow = performance.now() - sens.hrAt < 5000 ? sens.hr : null;
     $('rb-v').textContent = (st.v * 3.6).toFixed(1);
@@ -850,6 +878,7 @@ export async function init(ctx) {
     { let i0 = n - 1; while (i0 > 0 && i0 > n - 11 && !jumpAt(S, i0)) i0--; while (i0 >= 0 && S.alt[i0] == null) i0--;   // (not over a skip)
       const a1 = n ? S.alt[n - 1] : null, a0 = i0 >= 0 ? S.alt[i0] : null;
       $('rb-vam').textContent = a1 != null && a0 != null && n - 1 - i0 >= 3 ? Math.round(Math.max(0, (a1 - a0) * 3600 / (n - 1 - i0)) / 10) * 10 : '–'; }
+    try { climbTick(S); } catch (e) { clNow = null; if (!climbTick.said) { climbTick.said = true; console.warn('climb:', e); } }
     const gapTxt = !gapBox.hidden ? gapBox.querySelector('b').textContent : '';
     // the time ridden stands at the white "now" line, at the foot of the chart (with the ghost's gap); the gradient at its top
     const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -877,7 +906,7 @@ export async function init(ctx) {
     const lrPill = lr == null ? '' : `<div class="pl lr" id="rb-lr" title="Left/right balance: each leg's share of your power over the last 10 seconds, as the trainer measures it"><div class="pv"><small>L</small><b>${Math.round(lr)} · ${100 - Math.round(lr)}</b><small>R %</small></div></div>`;
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
-    const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;
+    const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : !wo.plan ? clSay : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;
     pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥︎ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : `<button class="hrc" id="rb-hr">♥︎ ${sens.seek ? 'Looking for the strap…' : sens.on ? 'No pulse from the strap' : 'Connect heart rate'}</button>`) + lrPill;
     const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
@@ -956,6 +985,7 @@ export async function init(ctx) {
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
       let s3 = s2, left = acc + wo.steps[s2][0] - wo.t; while (wo.steps[s3 + 1] && wo.steps[s3 + 1][2] && wo.steps[s3 + 1][2].soft) left += wo.steps[++s3][0];      // (a ramp counts as one step)
       const nxt = wo.steps[s3 + 1], soft = k => wo.steps.slice(0, k).filter(s => s[2] && s[2].soft).length;
+      $('rb-a1').hidden = false;
       $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1 - soft(s2 + 1)} OF ${wo.steps.length - soft(wo.steps.length)} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
       $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} ${nxt[2] && nxt[2].free ? nxt[2].easy ? 'FREE' : 'ALL OUT' : `AT ${targetOf(nxt)} W`} ›` : 'LAST STEP';
       const at0 = wo.at0 || Date.now() - wo.t * 1000;
@@ -1002,7 +1032,13 @@ export async function init(ctx) {
     g.fillText((gr >= 0 ? '+' : '') + gr.toFixed(1) + ' %', mx - 8, ey(el[mx]) - 8); g.shadowBlur = 0; g.textAlign = 'left';
     nowTags(mx, py(st.power));
     nowLabels(mx, n);
-    $('rb-a1').textContent = `LAST ${back / 1000} KM`; $('rb-a2').textContent = `NEXT ${ahead / 1000} KM ›`;
+    $('rb-a1').textContent = `LAST ${back / 1000} KM`; 
+    const q = clNow && clNow.q.len > 30 ? clNow.q : null; $('rb-a1').hidden = !!q && narrow;
+    if (!q) $('rb-a2').textContent = `NEXT ${ahead / 1000} KM ›`;
+    else {
+      const p = S.p.slice(-30), t = timeUp(q, p.reduce((a, v) => a + (v || 0), 0) / Math.max(1, p.length), st.massNow ? st.massNow() : 85), b = x => `<b style="font-size:13px;letter-spacing:0">${x}</b>`;
+      $('rb-a2').innerHTML = `TO THE TOP ${b(Math.round(q.up) + ' m')} UP · ${b((q.len / 1000).toFixed(1) + ' km')}${t ? ` · ${b(dur(t))}` : ''}` + (narrow || clNow.secs == null ? '' : ` &nbsp;|&nbsp; SO FAR ${b(dur(clNow.secs))}${clNow.best ? ` · BEST ${b(dur(clNow.best.secs))}` : ''}`);
+    }
     $('rb-a3').textContent = ((st.dist - back) / 1000 > 0 ? ((st.dist - back) / 1000).toFixed(1) + ' km' : '');
     $('rb-a4').textContent = ((st.dist + ahead) / 1000).toFixed(1) + ' km';
   }

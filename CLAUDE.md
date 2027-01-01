@@ -71,6 +71,8 @@ er ist der einzige Tester.
   Eine Rampe besteht aus vielen Schritten mit `soft` (keine Töne, zählt als einer). Die Fahrt merkt sich die Schritte eines eigenen Workouts (`ride.workout.steps`).
 - `js/suggest.js` — Zeile „SUGGESTED“ im Startfenster (feste Regeln, aus den Fahrt-Zusammenfassungen und dem Rat von brain2). `BEST POWER` in `js/analysis.js` (`pc` in `rideSum`).
 - `js/climbs.js` — Anstiege einer Fahrt, Zeit und Bestzeit je Anstieg (`cl` in `rideSum`), Zeile „CLIMBS“ in der Fahrt-Ansicht.
+  Beim freien Fahren oben rechts in der Leiste: Meter, Strecke und Zeit bis oben, Bestzeit (`climbTick` in `js/training.js`); im Workout nichts davon. Test: `bt/tests/climb_live.py` (W=1280|390).
+  Die Fahrt-Anzeige bleibt, wie sie ist (Felix, 1. Jan 2027: viele Details, gut lesbar); nur klein ergänzen.
   Tests: `analysen/tests/own.py`, `bt/tests/own_ride.py`.
 - `js/ftplog.js` — FTP mit Gültig-ab-Datum (Settings → FTP → History), auf allen Geräten gleich; `golden-hour-ride-ftp` bleibt der Wert von heute.
   FTP nie direkt in localStorage schreiben, immer `setFtp`. Test: `/mnt/project-files/analysen/tests/ftplog.py`.
