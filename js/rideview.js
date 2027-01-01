@@ -4,7 +4,8 @@
 // lr (left share of the power in %, 10 s mean) is there only when the trainer sent a pedal power balance.
 
 import { climbed, jumpAt } from './climb.js';
-import { pieces, piecesRow, sameRow } from './analysis.js';
+import { pieces, piecesRow, sameRow, SPANS, spanTxt, powerBest, bestOf } from './analysis.js';
+import { climbsRow } from './climbs.js';
 import { leftShare, isEven, lrTxt } from './evenlegs.js';
 
 const W = 1000;
@@ -70,7 +71,7 @@ export function balance(r, ftp) {
 function lrRow(r, list) {
   const lr = leftShare(r); if (lr == null) return '';
   const all = [...list.filter(x => x.id < r.id), { id: r.id, lr }].sort((a, b) => a.id < b.id ? -1 : 1).slice(-8); if (all.length < 2) return '';
-  return `<div class="glass sec rv-lr"><h3>LEFT / RIGHT · YOUR LAST RIDES</h3><div class="facts rv-facts">${all.map(x => `<div class="fact"><b style="color:${isEven(x.lr) ? '#53d17a' : '#ffd166'}">${lrTxt(x.lr)}</b><span>${new Date(x.id).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}${x.id === r.id ? ' · this ride' : ''}</span></div>`).join('')}</div>
+  return `<div class="glass sec rv-lr"><h3>LEFT / RIGHT · YOUR LAST RIDES</h3><div class="facts rv-facts">${all.map(x => `<div class="fact"><b style="color:${isEven(x.lr) ? '#53d17a' : '#ffd166'}">${lrTxt(x.lr)}</b><span>${new Date(x.id).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${x.id === r.id ? ' · this ride' : ''}</span></div>`).join('')}</div>
     <p class="note" style="margin:10px 0 0">Green: 48 to 52, even enough. The trainer estimates the split, so look at how it moves over the weeks. A hint while riding: Settings › Even legs.</p></div>`;
 }
 
@@ -93,18 +94,24 @@ export function drawRide(el, r, opt) {
     + (bl.easy != null && bl.hard != null ? `<div class="fact" title="${lrNote} Easy: under 75 % of FTP; hard: from there up."><b style="color:${LRC}">${Math.round(bl.easy)} → ${Math.round(bl.hard)} %</b><span>left share easy → hard</span></div>` : '')
     + (bl.first != null && bl.second != null ? `<div class="fact" title="${lrNote} A leg that tires shows as its share falling in the second half."><b style="color:${LRC}">${Math.round(bl.first)} → ${Math.round(bl.second)} %</b><span>left share 1st → 2nd half</span></div>` : '');
   const fact = (b, s, col) => `<div class="fact"><b${col ? ` style="color:${col}"` : ''}>${b}</b><span>${s}</span></div>`;
+  const bests = () => {                    // (the best of the six weeks before it, where there is something to beat)
+    const now = powerBest(r), t = +new Date(r.id), was = bestOf((opt.sums || []).filter(x => +new Date(x.id) < t && t - new Date(x.id) < 42 * 864e5)), real = !(opt.sum && opt.sum.demo);
+    return [60, 300, 1200].map(s => { const i = SPANS.indexOf(s), up = real && was[i] && now[i] > was[i].w; return now[i] ? fact(now[i] + ' W', `best ${spanTxt(s)}${up ? ' · best in 6 weeks' : ''}`, up ? '#53d17a' : '') : ''; }).join('');
+  };
   const day = new Date(S.t[0]);
   el.innerHTML = `
     <div class="glass sec"><div class="facts rv-facts">
-      ${fact(fmt(st.secs), 'riding time')}${fact(st.km.toFixed(1) + ' km', 'distance')}${fact(Math.round(st.up) + ' HM', 'climbing')}${fact(st.kmh.toFixed(1) + ' km/h', 'average speed')}
+      ${fact(fmt(st.secs), 'riding time')}${fact(st.km.toFixed(1) + ' km', 'distance')}${fact(Math.round(st.up) + ' m', 'climbing')}${fact(st.kmh.toFixed(1) + ' km/h', 'average speed')}
       ${fact(Math.round(st.pw) + ' W', 'average power')}${fact(Math.round(st.np) + ' W', 'normalised power')}${fact(Math.round(st.max) + ' W', 'best second')}${fact(Math.round(st.kj) + ' kJ', 'work')}
-      ${has.hr ? fact('♥ ' + Math.round(st.hr), 'average heart rate', '#ff8a80') + fact('♥ ' + st.hrMax, 'highest heart rate', '#ff8a80') : ''}
+      ${has.hr ? fact('♥︎ ' + Math.round(st.hr), 'average heart rate', '#ff8a80') + fact('♥︎ ' + st.hrMax, 'highest heart rate', '#ff8a80') : ''}
       ${has.cad ? fact(Math.round(st.cad) + ' rpm', 'average cadence') : ''}
+      ${bests()}
       ${lrFacts}
       ${dc != null ? `<div class="fact" title="Aerobic decoupling (Pa:HR): how much your heart rate drifted at the same power from the first half of this steady ride to the second. Under 5 % shows a good aerobic base for this length and effort."><b style="color:${dc < 5 ? '#53d17a' : dc < 8 ? '#ffd166' : '#ff8a6a'}">${dc.toFixed(1)} %</b><span>heart rate drift (${dc < 5 ? 'good base' : dc < 8 ? 'some drift' : 'base still building'})</span></div>` : ''}
-      ${fact(day.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: '2-digit' }))}
+      ${fact(day.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), day.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }))}
     </div></div>
     ${piecesRow(pieces(r, wo && opt.expand(wo), opt.warm || 0))}${sameRow(r, opt.sums || [], opt.sum)}
+    ${climbsRow(r, opt.sums || [], !!(opt.sum && opt.sum.demo))}
     ${lrRow(r, opt.lrs || [])}
     <div class="rv-top">${has.geo ? '<div class="glass sec rv-map" id="rv-map"></div>' : ''}<div class="glass sec rv-read" id="rv-read"><h3>THIS MOMENT</h3><div id="rv-now" class="note">Move over the charts to see any moment of the ride.</div></div></div>
     <div class="glass sec rv-charts" id="rv-charts"></div>`;
@@ -185,7 +192,7 @@ export function drawRide(el, r, opt) {
     now.className = 'rv-rows';
     now.innerHTML = row('time', fmt(i * k)) + row('distance', ((S.d[i] - S.d[0]) / 1000).toFixed(2) + ' km') + row('height', Math.round(S.alt[i]) + ' m · ' + grade.toFixed(1) + ' %')
       + row('power', Math.round(p3[i]) + ' W' + (free && free[i] ? ' <small>(all out)</small>' : target && target[i] != null ? ` <small>(target ${Math.round(target[i])})</small>` : ''))
-      + (has.hr ? row('heart rate', S.hr[i] != null ? '♥ ' + S.hr[i] : '–', '#ff8a80') : '') + (has.cad ? row('cadence', (S.cad[i] || 0) + ' rpm', '#8fd3ff') : '')
+      + (has.hr ? row('heart rate', S.hr[i] != null ? '♥︎ ' + S.hr[i] : '–', '#ff8a80') : '') + (has.cad ? row('cadence', (S.cad[i] || 0) + ' rpm', '#8fd3ff') : '')
       + (has.lr ? row('left / right', S.lr[i] != null ? lrTxt(S.lr[i]) + ' %' : '–', LRC) : '')
       + row('speed', (S.v[i] * 3.6).toFixed(1) + ' km/h', '#9be39b');
     mark(i);

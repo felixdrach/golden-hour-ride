@@ -2,19 +2,21 @@
 // kept on the server (serve.py, a Postgres database at Neon) as well as in this browser. At the start the newer settings win;
 // rides and routes from your other devices show up on the start screen (a route from elsewhere is built here on first use).
 import * as store from './store.js';
-import { allRides, stravaAccess, patchRide } from './training.js';
+import { allRides, stravaAccess, patchRide, loadOwn } from './training.js';
 import { climbed } from './climb.js';
 import { leftShare } from './evenlegs.js';
-import { powerSeconds, freshPulse } from './analysis.js';
+import { powerSeconds, freshPulse, powerBest, woKey } from './analysis.js';
+import { climbSums } from './climbs.js';
+import { OWN_KEY, merge as mergeOwn } from './mywo.js';
 
-const KEYS = ['ftp', 'ftplog', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs']
+const KEYS = ['ftp', 'ftplog', 'hrmax', 'mass', 'demo-w', 'weather', 'sunclock', 'liveweather', 'season', 'sound', 'radio', 'traffic', 'news', 'ghost', 'houses', 'last', 'jersey', 'bike', 'evenlegs', 'myworkouts']
   .map(k => 'golden-hour-ride-' + k);                     // not the picture detail: a phone and a 4K screen want different ones
 const AT = 'golden-hour-ride-cloud-at', SNAP = 'golden-hour-ride-cloud-snap', SENT = 'golden-hour-ride-cloud-rides2';   // (2: since the seconds of each ride go up too)
 export const cloud = { ok: false, user: null, rides: [], routes: [] };
 // a ride ridden on another device, every second of it (null: not up yet, or not signed in)
 cloud.trace = async id => { if (!cloud.ok) return null; const r = await get('/api/trace/' + encodeURIComponent(id), 10000); return r.ok ? r.json() : null; };
 
-const snap = () => { const o = {}; for (const k of KEYS) { const v = localStorage.getItem(k); if (v != null && v.length < 4000) o[k] = v; } return o; };
+const snap = () => { const o = {}; for (const k of KEYS) { const v = localStorage.getItem(k); if (v != null && v.length < (k === OWN_KEY ? 60000 : 4000)) o[k] = v; } return o; };
 async function get(url, ms = 3000) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   try { return await fetch(url, { signal: c.signal, credentials: 'same-origin' }); } finally { clearTimeout(t); }
@@ -44,8 +46,11 @@ export async function pull(ms = 3000) {
   const s = j.settings;
   try {
     if (s && s.data && s.at > +(localStorage.getItem(AT) || 0)) {
+      const mine = localStorage.getItem(OWN_KEY), both = mine && mergeOwn(mine, s.data[OWN_KEY]);      // (your own workouts of both devices, not only the newer list)
       for (const k of KEYS) if (typeof s.data[k] === 'string') localStorage.setItem(k, s.data[k]);
       localStorage.setItem(AT, String(s.at)); localStorage.setItem(SNAP, JSON.stringify(snap()));
+      if (both && both !== s.data[OWN_KEY]) localStorage.setItem(OWN_KEY, both);                         // (something only this one had: goes up with the next settings)
+      loadOwn();
     } else if (!s) pushSettings();
   } catch {}
   return true;
@@ -69,7 +74,7 @@ export function rideSum(r) {
     pw += S.p[i] || 0; if (S.hr[i] != null) { hr += S.hr[i]; hn++; }
   }
   const lr = leftShare(r);
-  return { ...(lr != null ? { lr } : {}), ph: powerSeconds(r), hp: freshPulse(r), ...(r.workout ? { wo: r.workout.id } : {}), ...(r.feelAt ? { feel: r.feel || null, feelAt: r.feelAt } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
+  return { ...(lr != null ? { lr } : {}), ph: powerSeconds(r), hp: freshPulse(r), pc: powerBest(r), cl: climbSums(r), ...(r.workout ? { wo: woKey(r.workout) } : {}), ...(r.feelAt ? { feel: r.feel || null, feelAt: r.feelAt } : {}), id: r.id, course: r.course, name: r.name, secs: n, km: (S.d[n - 1] - S.d[0]) / 1000, up, pw: pw / n, hr: hn ? hr / hn : null,
     ...(r.strava && r.strava.activity ? { sva: r.strava.activity } : {}), demo: !(S.tr && S.tr.reduce((a, v) => a + v, 0) > S.tr.length * 0.8), strava: !!r.strava };
 }
 
@@ -93,12 +98,12 @@ export async function pushRides() {
     // how it felt, said on another device since: taken over here
     const c = cloud.rides.find(x => x && x.id === r.id);
     if (c && (c.feelAt || 0) > (r.feelAt || 0)) { const f = { feel: c.feel || null, feelAt: c.feelAt }; Object.assign(r, f); await patchRide(r.id, f).catch(() => {}); }
-    const old = r.samples.t.length + (r.strava ? 's' : ''), sig = old + 'd' + (r.feelAt ? 'f' + r.feelAt : '');      // (c: climbing without skips, js/climb.js; d: with ph and hp, js/analysis.js; f: how it felt)
+    const old = r.samples.t.length + (r.strava ? 's' : ''), sig = old + 'e' + (r.feelAt ? 'f' + r.feelAt : '');      // (c: climbing without skips, js/climb.js; d: with ph and hp, e: with pc, js/analysis.js, and cl, js/climbs.js; f: how it felt)
     if (sent[r.id] === sig) continue;
     if (n++ >= 20) break;
     const sum = rideSum(r), ok = await post('/api/ride', sum).then(x => x.ok).catch(() => false);
     if (!ok) break;
-    if (typeof sent[r.id] === 'string' && sent[r.id].replace(/[cd](f\d+)?$/, '') === old) { sent[r.id] = sig; const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; continue; }   // (its seconds are up already: only the new numbers)
+    if (typeof sent[r.id] === 'string' && sent[r.id].replace(/[cde](f\d+)?$/, '') === old) { sent[r.id] = sig; const i = cloud.rides.findIndex(x => x.id === r.id); if (i >= 0) cloud.rides[i] = sum; continue; }   // (its seconds are up already: only the new numbers)
     // every second of it as well, so the ride can be looked at on another device (js/rideview.js)
     let samples = r.samples, step = 1;          // a very long ride goes up as every 2nd second (the server takes 1.5 MB at most)
     while (JSON.stringify(samples).length > 1.3e6) samples = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, Array.isArray(v) ? v.filter((_, i) => i % 2 === 0) : v])), step *= 2;

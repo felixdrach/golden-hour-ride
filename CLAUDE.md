@@ -16,6 +16,7 @@ er ist der einzige Tester.
 ## Ablauf je Änderung
 
 1. Module prüfen: `cp js/x.js /tmp/t.mjs && node --check /tmp/t.mjs`; `serve.py` mit `python3 -c "import ast; ..."`.
+   Dann `node --test tests/*.test.mjs` (Rechenregeln, ohne Browser, 1 s); neue Rechenregeln bekommen dort einen Test.
 2. Im echten Browser testen (Playwright mit Chrome), Server: `python3 serve.py 8791`, nach Änderungen neu starten.
    Headless braucht Durchreich-Routen für nominatim, brouter, routing.openstreetmap.de (urllib mit User-Agent).
    Öffentliche Kartenserver (Overpass) und api.hoehendaten.de sind aus Testumgebungen oft nicht erreichbar:
@@ -66,6 +67,11 @@ er ist der einzige Tester.
   (`hintRule`), und der Links-Anteil je Fahrt für die Reihe der letzten Fahrten. Test: `/mnt/project-files/lr/tests/even.py` (ride|none|home).
 - `js/analysis.js` — Auswertungen: Puls bei gleicher Leistung (`freshPulse`/`pulseTrend`) und Zeit je Intensität und Woche oben in History,
   Puls je Block und „The same workout before“ in der Fahrt-Ansicht. Rechnet aus den Fahrt-Zusammenfassungen (`rideSum`: `ph` Sekunden je 5 W, `hp` Watt/Puls beim Einfahren).
+- `js/mywo.js` — eigene Workouts (Editor im Startfenster, `.zwo`-Import); aus den Teilen (`blocks`) werden Schritte, die mit `loadOwn` in `WORKOUTS` stehen. Über Geräte je Workout gemischt (`merge`).
+  Eine Rampe besteht aus vielen Schritten mit `soft` (keine Töne, zählt als einer). Die Fahrt merkt sich die Schritte eines eigenen Workouts (`ride.workout.steps`).
+- `js/suggest.js` — Zeile „SUGGESTED“ im Startfenster (feste Regeln, aus den Fahrt-Zusammenfassungen und dem Rat von brain2). `BEST POWER` in `js/analysis.js` (`pc` in `rideSum`).
+- `js/climbs.js` — Anstiege einer Fahrt, Zeit und Bestzeit je Anstieg (`cl` in `rideSum`), Zeile „CLIMBS“ in der Fahrt-Ansicht.
+  Tests: `analysen/tests/own.py`, `bt/tests/own_ride.py`.
 - `js/ftplog.js` — FTP mit Gültig-ab-Datum (Settings → FTP → History), auf allen Geräten gleich; `golden-hour-ride-ftp` bleibt der Wert von heute.
   FTP nie direkt in localStorage schreiben, immer `setFtp`. Test: `/mnt/project-files/analysen/tests/ftplog.py`.
 - Verbindung zu Felix' brain2 (`serve.py`, `brain2_…`; nur sein Konto, nur wenn in Render `BRAIN2_URL`, `BRAIN2_KEY` und `BRAIN2_UID` (seine Nummer aus `/api/me`) stehen):

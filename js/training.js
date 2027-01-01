@@ -10,6 +10,7 @@ import { utmToLl } from './geo.js';
 import { choiceMenu } from './hovermenu.js';
 import * as BTS from './btshare.js';
 import { countIn } from './sound.js';
+import { fill } from './mywo.js';
 import { climbed, climbStep, climbCount, smoothHeights, jumpAt } from './climb.js';
 const BLE = BTS.bluetooth;
 
@@ -136,8 +137,8 @@ export const WARM_TEXT = {
 const WORKOUTS = [
   { id: 'rec30', goal: 'Recovery. Blood flow without strain helps the legs recover after hard days; it adds almost no fatigue.', group: 'Easy & endurance', name: 'Recovery 30 min', about: 'Spin the legs loose, very easy.', steps: [[30, 0.5]] },
   { id: 'z2', warm: 'easy', goal: 'Aerobic base. Trains fat burning, capillaries and mitochondria in the muscles: the foundation every other kind of fitness builds on.', group: 'Easy & endurance', name: 'Endurance 45 min', about: 'Steady zone 2.', steps: [...WU.easy, [35, 0.68], [5, 0.5]] },
-  { id: 'z2-60', warm: 'easy', goal: 'Aerobic base, a bit longer. Improves endurance and economy, so the same pace costs less effort over time.', group: 'Easy & endurance', name: 'Endurance 60 min', about: 'Steady zone 2, a little higher in the middle.', steps: [...WU.easy, [20, 0.66], [20, 0.7], [12, 0.6]] },
-  { id: 'z2-90', warm: 'easy', goal: 'Long endurance. Teaches the body to ride long and use fat as fuel, and builds the stamina for big days out.', group: 'Easy & endurance', name: 'Endurance 90 min', about: 'The long base ride.', steps: [...WU.easy, [70, 0.67], [10, 0.55]] },
+  { id: 'z2-60', warm: 'easy', goal: 'Aerobic base, a bit longer. Improves endurance and economy, so the same pace costs less effort over time.', group: 'Easy & endurance', name: 'Endurance 60 min', about: 'Steady zone 2, a little higher in the middle.', steps: [...WU.easy, [20, 0.66], [23, 0.7], [12, 0.6]] },
+  { id: 'z2-90', warm: 'easy', goal: 'Long endurance. Teaches the body to ride long and use fat as fuel, and builds the stamina for big days out.', group: 'Easy & endurance', name: 'Endurance 90 min', about: 'The long base ride.', steps: [...WU.easy, [75, 0.67], [10, 0.55]] },
   { id: 'z2-75spin', warm: 'easy', goal: 'Aerobic base with pedalling skill. Every ten minutes one minute at a high cadence at the same easy power: a smoother, rounder pedal stroke without adding fatigue.', group: 'Easy & endurance', name: 'Spin-ups 75 min', about: 'Zone 2; every 10 minutes one minute at 100–110 rpm.', steps: [...WU.easy, ...rep(6, [9, 0.68], [1, 0.68, { cue: 'Spin-up: 100–110 rpm, same power, hips quiet' }]), [10, 0.58]] },
   { id: 'z2-120', warm: 'easy', goal: 'The long base ride. Most of the gain in endurance comes from many hours like this: easy enough to talk, long enough to matter. Keep it steady; heart rate should drift little over the ride (the ride view shows the drift).', group: 'Easy & endurance', name: 'Endurance 2 h', about: 'Two hours of steady zone 2.', steps: [...WU.easy, [105, 0.67], [10, 0.55]] },
   { id: 'long2h', warm: 'easy', goal: 'Endurance with some pressure. The long zone 2 builds the base; the tempo blocks teach you to push on when already tired, like on a long climb late in a ride.', group: 'Easy & endurance', name: 'Long ride 2 h with tempo', about: 'Zone 2 with three 10-minute tempo blocks.', steps: [...WU.easy, ...rep(3, [25, 0.67], [10, 0.8]), [5, 0.6], [10, 0.5]] },
@@ -181,7 +182,7 @@ const WORKOUTS = [
   { id: '3030', warm: 'hard', goal: 'VO2max the gentler way. Short on/off efforts keep you near maximum oxygen uptake for a long time with less strain per effort.', group: 'VO2max & short', name: '30/30 2×10', about: 'Thirty seconds hard, thirty easy.', steps: [...WU.hard, ...rep(10, [0.5, 1.3], [0.5, 0.5]), [5, 0.5], ...rep(10, [0.5, 1.3], [0.5, 0.5]), [6, 0.5]] },
   { id: '4020', warm: 'hard', goal: 'Anaerobic capacity and VO2max. Short hard efforts with short rests: for attacks, accelerations and hard repeated efforts.', group: 'VO2max & short', name: '40/20 3×8', about: 'Micro intervals, forty on, twenty off.', steps: [...WU.hard, ...[0, 1, 2].flatMap(() => [...rep(8, [40 / 60, 1.2], [20 / 60, 0.5]), [4, 0.5]]), [5, 0.5]] },
   { id: 'sprint', warm: 'sprint', goal: 'Neuromuscular power. Maximal short sprints train top power and recruitment of all muscle fibres; the long rests keep each one fresh. In the sprints the trainer lets go of the power (no ERG): shift up and go as hard as you can; the peak shows afterwards.', group: 'VO2max & short', name: 'Sprints 8×15 s', about: 'All-out bursts, long rests.', steps: [...WU.sprint, ...rep(8, [0.25, 1.8, { free: true, cue: 'All out!' }], [3.75, 0.5]), [5, 0.5]] },
-  { id: 'quick20', warm: 'short', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [...WU.short, ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [3, 0.5]] },
+  { id: 'quick20', warm: 'short', goal: 'A short session when time is short: wakes the legs up with a few hard minutes. Also good the day before a big ride.', group: 'VO2max & short', name: 'Quick 20 min', about: 'When there is little time: a few hard minutes.', steps: [...WU.short, ...rep(4, [1, 1.1], [1, 0.55]), [4, 0.85], [4, 0.5]] },
   { id: 'ramp', goal: 'A test, not a training. Finds your current FTP, so that all workouts and zones are set to the right power. Repeat it every 4 to 6 weeks. The 75 % fits most riders, but it reads high if you have a strong sprint or short punch, and low if you are a steady "diesel". If the workouts then feel too hard or too easy, the 20-minute test is closer.', group: 'Test', name: 'Ramp test (FTP)', about: 'One-minute steps getting harder until you cannot hold them. Your FTP: 75 % of your best minute.', test: 'ramp', steps: [[5, 0.45], ...ramp] },
   { id: 'ftp20', warm: 'hard', goal: 'A test, not a training: 20 minutes as hard as you can hold them evenly. Your FTP is 95 % of the average. Harder to pace than the ramp, but closer for most riders, especially steady ones. No shifting needed: in the test the trainer’s power follows your cadence like a fixed gear (your FTP at 90 rpm, more when you spin faster), so you set the pace with your legs. Start at about your FTP, and only push on in the last five minutes.', group: 'Test', name: '20-minute test (FTP)', about: 'Twenty minutes all you can hold. Your FTP: 95 % of the average.', test: 'ftp20', steps: [...WU.hard, [5, 0.55], [20, 1.0, { free: true, cue: 'Even pace: start near FTP, push on in the last 5 minutes' }], [10, 0.5]] },
   // RPO 1-12 (Gotti, Filipas et al., University of Milan, Int J Sports Med 2026): 1 minute all out, 20 minutes easy (about
@@ -196,7 +197,9 @@ const WORKOUTS = [
 // a step comes out as [seconds, share of FTP, options or undefined]
 const expand = w => w.steps.flatMap(([m, f, o]) => f === 'ou' ? rep(3, [1, 1.05], [2, 0.92]).map(([mm, ff]) => [mm * 60, ff]) : [[m * 60, f, o]]);
 
+fill(WORKOUTS);                                            // your own ones (js/mywo.js)
 export { WORKOUTS, expand, allRides };
+export const loadOwn = () => fill(WORKOUTS);
 export const warmSteps = w => w.warm && WU[w.warm] ? expand({ steps: WU[w.warm] }).length : 0;      // how many steps are the warm-up
 export const deleteRide = id => delRide(id);
 
@@ -565,7 +568,7 @@ export async function init(ctx) {
     if (st.hold || n < 60 || !finCard.hidden || pauseOff || document.body.classList.contains('home')) return;
     if (++still >= 6 && pauseCard.hidden) {
       const S = ride.samples, km = (S.d[n - 1] - S.d[0]) / 1000;
-      $('pc-sum').textContent = `${km.toFixed(1)} km · ${Math.round(n / 60)} min · ${Math.round(upSum)} HM${wo.plan ? ' · ' + wo.name : ''}${sv.tok ? '' : ' · not signed in to Strava'}`;
+      $('pc-sum').textContent = `${km.toFixed(1)} km · ${Math.round(n / 60)} min · ${Math.round(upSum)} m up${wo.plan ? ' · ' + wo.name : ''}${sv.tok ? '' : ' · not signed in to Strava'}`;
       pauseCard.hidden = false;
     }
   }, 1000);
@@ -593,7 +596,7 @@ export async function init(ctx) {
   ftpIn.addEventListener('change', () => { const v = Math.round(+ftpIn.value); if (v >= 80 && v <= 500) { FTP = v; setFtp(v); } ftpIn.value = FTP; draw(); });
   // in a workout the power slider gives way to − and + : the whole workout harder or easier, 2 % a tap, from now on
   const bias = document.createElement('div'); bias.id = 'wobias';
-  bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button><button class="skip" title="Skip to the next step (the warm-up to the first block)">⏭</button>';
+  bias.innerHTML = '<button aria-label="Easier">−</button><span><b>100 %</b><small>WORKOUT</small></span><button aria-label="Harder">+</button><button class="skip" title="Skip to the next step (the warm-up to the first block)">⏭︎</button>';
   $('pwr').after(bias);
   const biasLabel = () => { const v = Math.round((wo.bias || 1) * 100); bias.querySelector('b').textContent = v + ' %'; bias.querySelector('small').textContent = v === 100 ? 'WORKOUT' : `FTP ${Math.round(FTP * (wo.bias || 1))} W`; };
   const nudge = d => { wo.bias = Math.max(0.5, Math.min(1.5, Math.round(((wo.bias || 1) + d) * 100) / 100)); biasLabel(); draw(); };
@@ -605,6 +608,7 @@ export async function init(ctx) {
     const warmN = wo.plan.warm && WU[wo.plan.warm] ? expand({ steps: WU[wo.plan.warm] }).length : 0;
     let acc = 0, k = 0; while (k < wo.steps.length - 1 && acc + wo.steps[k][0] <= wo.t) acc += wo.steps[k++][0];
     let to = k + 1; if (k < warmN) to = warmN;
+    while (to < wo.steps.length - 1 && wo.steps[to][2] && wo.steps[to][2].soft) to++;      // (a ramp is one step to you)
     let t = 0; for (let i = 0; i < Math.min(to, wo.steps.length - 1); i++) t += wo.steps[i][0];
     wo.t = t + 0.01; draw();
   };
@@ -613,8 +617,8 @@ export async function init(ctx) {
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
   const stop = () => { wo.plan = null; st.erg = null; st.ergFree = st.lowCadence = false; st.fixGrade = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
-  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.marks = {}; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
-  choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
+  const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.marks = {}; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP, ...(w.own ? { name: w.name, steps: w.steps } : {}) }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
+  choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${Math.round(expand(w).reduce((a, s) => a + s[0], 0) / 60)} min)`, on: wo.plan && wo.plan.id === w.id }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
   woBtn.addEventListener('click', () => wo.plan ? stop() : start(WORKOUTS[2]));
   // for the start screen
@@ -742,8 +746,8 @@ export async function init(ctx) {
     const left = acc + wo.steps[k][0] - wo.t, now = performance.now(), nx = wo.steps[k + 1];
     if (cd && Math.abs((cd.k === k ? left : 0) - Math.max(0, (cd.at - now) / 1000)) > 0.8) off();
     if (cd && cd.k !== k) { cd = null; return; }           // (the change has come: the last tone rings out)
-    if (!cd && left <= 3.6 && left > 0.2 && runs) {
-      const f = s => s[2] && s[2].free ? 9 : s[1];
+    if (!cd && left <= 3.6 && left > 0.2 && runs && !(nx && nx[2] && nx[2].soft)) {
+      const f = s => s[2] && s[2].free && !s[2].easy ? 9 : s[1];
       cd = { k, at: now + left * 1000, stop: countIn(left, !nx ? 'end' : f(nx) > f(wo.steps[k]) ? 'harder' : 'easier') };
     }
   }
@@ -811,7 +815,7 @@ export async function init(ctx) {
       #rbar .ch { flex: none; height: 150px; } #rbar.fold .ch { height: auto; } #rbar .pv b { font-size: 19px; } body.rbar #refine { bottom: 248px; } body.rbar.rbfold #refine { bottom: 150px; } }`;
   document.head.append(css2);
   const rb = document.createElement('div'); rb.id = 'rbar';
-  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>HM</span></div></div><div class="top sm"><div><b id="rb-avg">0.0</b><span>Ø KM/H</span></div><div class="cd up"><b id="rb-vam">0</b><span>VAM M/H</span></div></div></div>
+  rb.innerHTML = `<div class="lf"><div class="top"><div><b id="rb-v">0.0</b><span>KM/H</span></div><div class="cd" id="rb-cd" hidden><b id="rb-c">0</b><span>RPM</span></div></div><div class="top sm"><div><b id="rb-d">0.0</b><span id="rb-dl">KM</span></div><div class="cd up"><b id="rb-up">0</b><span>M UP</span></div></div><div class="top sm"><div><b id="rb-avg">0.0</b><span>Ø KM/H</span></div><div class="cd up"><b id="rb-vam">0</b><span>VAM M/H</span></div></div></div>
     <div class="ch"><canvas></canvas><div class="pls"></div><div class="ax" id="rb-a1" style="left:10px;top:7px"></div><div class="ax" id="rb-a2" style="right:10px;top:7px"></div>
     <div class="ax" id="rb-a3" style="left:10px;bottom:5px"></div><div class="ax" id="rb-a4" style="right:10px;bottom:5px"></div><div class="cue" id="rb-cue" hidden></div></div>`;
   document.body.append(rb); document.body.classList.add('rbar');
@@ -874,7 +878,7 @@ export async function init(ctx) {
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
     const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;
-    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : `<button class="hrc" id="rb-hr">♥ ${sens.seek ? 'Looking for the strap…' : sens.on ? 'No pulse from the strap' : 'Connect heart rate'}</button>`) + lrPill;
+    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥︎ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : `<button class="hrc" id="rb-hr">♥︎ ${sens.seek ? 'Looking for the strap…' : sens.on ? 'No pulse from the strap' : 'Connect heart rate'}</button>`) + lrPill;
     const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
     const plsW = () => { const e = $('rb-lr'); return pls.offsetWidth + (e ? e.offsetWidth + 6 : 0); };
@@ -919,7 +923,7 @@ export async function init(ctx) {
     };
     const nowTags = (x, pY) => tags(x, [
       { y: pY, col: '#ffcf8f', txt: Math.round(st.power) + ' W' },
-      hrNow ? { y: hy(hrNow), col: HZ.c[zoneOf(hrNow / HRMAX, HZ)], txt: '♥ ' + hrNow } : null,
+      hrNow ? { y: hy(hrNow), col: HZ.c[zoneOf(hrNow / HRMAX, HZ)], txt: '♥︎ ' + hrNow } : null,
       sens.cad ? { y: cyy(sens.cad), col: '#9fd3ff', txt: '↻ ' + sens.cad } : null].filter(Boolean));
     const line = (xs, ys, col, w) => { g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); let on = false;
       for (let i = 0; i < xs.length; i++) { if (ys[i] == null) { on = false; continue; } if (!on) { g.moveTo(xs[i], ys[i]); on = true; } else g.lineTo(xs[i], ys[i]); }
@@ -950,9 +954,10 @@ export async function init(ctx) {
       sideLabels(nx, clock(now) + (gapTxt ? ' · ghost ' + gapTxt : ''), '−' + clock(Math.max(0, total - now)));      // ridden | still to go
       // (the gradient stands at the marker in the minimap's height profile)
       let acc = 0, s2 = 0; while (s2 < wo.steps.length - 1 && acc + wo.steps[s2][0] <= wo.t) acc += wo.steps[s2++][0];
-      const left = acc + wo.steps[s2][0] - wo.t, nxt = wo.steps[s2 + 1];
-      $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1} OF ${wo.steps.length} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
-      $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} ${nxt[2] && nxt[2].free ? 'ALL OUT' : `AT ${targetOf(nxt)} W`} ›` : 'LAST STEP';
+      let s3 = s2, left = acc + wo.steps[s2][0] - wo.t; while (wo.steps[s3 + 1] && wo.steps[s3 + 1][2] && wo.steps[s3 + 1][2].soft) left += wo.steps[++s3][0];      // (a ramp counts as one step)
+      const nxt = wo.steps[s3 + 1], soft = k => wo.steps.slice(0, k).filter(s => s[2] && s[2].soft).length;
+      $('rb-a1').innerHTML = `${wo.name.toUpperCase()} · ${s2 + 1 - soft(s2 + 1)} OF ${wo.steps.length - soft(wo.steps.length)} · <b style="font-size:14px;letter-spacing:0">${clock(left)}</b> LEFT`;
+      $('rb-a2').textContent = nxt ? `NEXT: ${clock(nxt[0])} ${nxt[2] && nxt[2].free ? nxt[2].easy ? 'FREE' : 'ALL OUT' : `AT ${targetOf(nxt)} W`} ›` : 'LAST STEP';
       const at0 = wo.at0 || Date.now() - wo.t * 1000;
       $('rb-a3').textContent = hhmm(at0); $('rb-a4').innerHTML = `${clock(total)}<br>${hhmm(Date.now() + (total - wo.t) * 1000)}`;
       return;
@@ -1016,7 +1021,7 @@ export async function init(ctx) {
     let best = null, bv = 0;
     for (const r of list) { const d = r.samples.d, v = (d[d.length - 1] - d[0]) / d.length; if (d[d.length - 1] - d[0] > 1000 && v > bv) { bv = v; best = r; } }
     ghost = best && { d: best.samples.d.map(x => x - best.samples.d[0]), when: best.id };
-    ghostBtn.textContent = ghostOn ? (ghost ? 'Ghost: ' + new Date(ghost.when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'Ghost: no earlier ride') : 'Ghost: off';
+    ghostBtn.textContent = ghostOn ? (ghost ? 'Ghost: ' + new Date(ghost.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Ghost: no earlier ride') : 'Ghost: off';
   };
   await pickGhost();
   ghostBtn.addEventListener('click', () => { ghostOn = !ghostOn; localStorage.setItem(GHOST_KEY, ghostOn ? '1' : '0'); pickGhost(); });

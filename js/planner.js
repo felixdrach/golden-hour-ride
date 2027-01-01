@@ -166,7 +166,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt, strava }
       tr.innerHTML = `<td><button class="star" title="Favourite: listed first in the course menu">${c.fav ? '★' : '☆'}</button></td>
         <td class="n"></td><td><button>${c.id === current ? 'Riding' : 'Ride'}</button></td><td><button class="x" title="Save this route as a file">⬇</button></td><td><button class="x" title="Delete">🗑</button></td>`;
       const n = tr.querySelector('.n'); n.textContent = c.name;
-      const sm = document.createElement('small'); sm.textContent = `${c.km} km · ${c.climb} m up` + (c.places ? ' · ' + c.places.join(' → ') : '') + (c.last ? ' · ridden ' + new Date(c.last).toLocaleDateString() : ''); n.append(sm);
+      const sm = document.createElement('small'); sm.textContent = `${c.km} km · ${c.climb} m up` + (c.places ? ' · ' + c.places.join(' → ') : '') + (c.last ? ' · ridden ' + new Date(c.last).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''); n.append(sm);
       n.title = 'Double-click to rename'; n.ondblclick = async () => { const v = prompt('Name for this route', c.name); if (v && v.trim()) { await store.rename(c.id, v.trim()); drawList(); } };
       const [star, rideBtn, save, del] = tr.querySelectorAll('button');
       save.onclick = async () => {
@@ -278,7 +278,7 @@ export async function togglePlanner({ current, embed, onClose, onBuilt, strava }
       if (building) svButtons(true);
     };
     const day = s => { const d = new Date(String(s).slice(0, 10) + 'T12:00');      // (Strava's local time, marked as if UTC)
-      return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
+      return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
     await table($('pl-svr'), svRides.map(x => ({ id: 'my-sva' + x.id, name: x.name, sub: [day(x.start_date_local), fmtKm(x.distance || 0), Math.round(x.total_elevation_gain || 0) + ' m up'].filter(Boolean).join(' · '),
       get: async () => {
         log('Strava: the track of “' + (x.name || 'your ride') + '”…');

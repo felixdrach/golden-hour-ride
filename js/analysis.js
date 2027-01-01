@@ -8,6 +8,18 @@ const roll = (a, w) => { const out = new Array(a.length); let s = 0, k = 0; for 
 const mean = a => a.reduce((x, v) => x + v, 0) / a.length;
 const median = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
 
+// the best average power over 5 s … 60 min of a ride, [W, …] in the order of SPANS (null: the ride was shorter)
+export const SPANS = [5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+export const spanTxt = s => s < 60 ? s + ' s' : s / 60 + ' min';
+export function powerBest(r) {
+  const k = r.step || 1, sum = [0]; for (const p of r.samples.p) sum.push(sum[sum.length - 1] + (p > 0 && p < 2500 ? p : 0));
+  return SPANS.map(s => { const w = Math.round(s / k); if (w < 1 || w >= sum.length || (k > 1 && s < 10)) return null; let b = 0; for (let i = w; i < sum.length; i++) b = Math.max(b, sum[i] - sum[i - w]); return Math.round(b / w); });
+}
+// over several rides: { w, x } for each span (x: the ride it was)
+export const bestOf = list => SPANS.map((_, i) => list.reduce((b, x) => !x.demo && x.pc && x.pc[i] && (!b || x.pc[i] > b.w) ? { w: x.pc[i], x } : b, null));
+// one workout and the same again: your own ones can be changed, so their steps are part of it
+export const woKey = w => w.steps ? w.id + '~' + JSON.stringify(w.steps).split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36) : w.id;
+
 const STEP = 5, TOP = 120;
 export function powerSeconds(r) {
   const S = r.samples, k = r.step || 1, h = [];
@@ -88,7 +100,7 @@ export function pieces(r, steps, warm = 0) {
 
 const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const hm = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h` : `${m} min`; };
-const dm = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+const dm = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 // the ride view's two rows: heart rate block by block, and the same workout before
 export function piecesRow(q) {
@@ -102,19 +114,43 @@ export function piecesRow(q) {
       : d <= -3 ? `At the same power your heart rate ended ${-d} bpm lower in the last block than in the first.` : 'Your heart rate ended about the same in the first and the last block: evenly held.';
   }
   return `<div class="glass sec an-p"><h3>HEART RATE ${block ? 'BLOCK BY BLOCK' : 'THROUGH THE RIDE'}</h3><div class="facts rv-facts">${q.list.map((x, i) => `<div class="fact"><span>${block ? 'Block ' + (i + 1) : 'from ' + fmt(x.from)} · ${fmt(x.secs)}</span>
-      <b style="color:#ff8a80">${x.hr ? '♥ ' + Math.round(x.hr) : '♥ –'}</b><span>${Math.round(x.w)} W${block && x.end ? ` · end ♥ ${Math.round(x.end)}` : ''}</span></div>`).join('')}</div>${say ? `<p class="note" style="margin:10px 0 0">${say}</p>` : ''}</div>`;
+      <b style="color:#ff8a80">${x.hr ? '♥︎ ' + Math.round(x.hr) : '♥︎ –'}</b><span>${Math.round(x.w)} W${block && x.end ? ` · end ♥︎ ${Math.round(x.end)}` : ''}</span></div>`).join('')}</div>${say ? `<p class="note" style="margin:10px 0 0">${say}</p>` : ''}</div>`;
 }
 export function sameRow(r, list, now) {
-  const id = r.workout && r.workout.id; if (!id || !now) return '';
+  const id = r.workout && woKey(r.workout); if (!id || !now) return '';
   const all = [...list.filter(x => x.wo === id && !x.demo && x.id < r.id && x.secs >= 300).sort((a, b) => a.id < b.id ? -1 : 1).slice(-5), { ...now, me: true }]; if (all.length < 2) return '';
-  return `<div class="glass sec an-s"><h3>THE SAME WORKOUT BEFORE</h3><div class="facts rv-facts">${all.map(x => `<div class="fact"><span>${dm(x.id)}${x.me ? ' · this ride' : ''} · ${hm(x.secs)}</span><b>${Math.round(x.pw)} W${x.hr ? ` <small style="color:#ff8a80">♥ ${Math.round(x.hr)}</small>` : ''}</b><span${x.feel ? ` style="opacity:1;color:${feelCol(x.feel)}"` : ''}>${feelTxt(x.feel) || 'not rated'}</span></div>`).join('')}</div>
+  return `<div class="glass sec an-s"><h3>THE SAME WORKOUT BEFORE</h3><div class="facts rv-facts">${all.map(x => `<div class="fact"><span>${dm(x.id)}${x.me ? ' · this ride' : ''} · ${hm(x.secs)}</span><b>${Math.round(x.pw)} W${x.hr ? ` <small style="color:#ff8a80">♥︎ ${Math.round(x.hr)}</small>` : ''}</b><span${x.feel ? ` style="opacity:1;color:${feelCol(x.feel)}"` : ''}>${feelTxt(x.feel) || 'not rated'}</span></div>`).join('')}</div>
     <p class="note" style="margin:10px 0 0">Average power, average heart rate and how it felt. The same power at a lower heart rate, or feeling easier: you got fitter.</p></div>`;
 }
 
-// the History page's two panels. opt: { ftp, tip(text), open(id) }
+// best power over each length of time: the last six weeks against everything before
+function curve(list, opt, now = Date.now()) {
+  const cut = now - 42 * 864e5, late = bestOf(list.filter(x => +new Date(x.id) >= cut)), old = bestOf(list.filter(x => +new Date(x.id) < cut));
+  const n = SPANS.filter((_, i) => late[i] || old[i]).length; if (n < 3) return null;
+  const top = Math.ceil(Math.max(...[...late, ...old].map(q => q ? q.w : 0)) * 1.06 / 100) * 100, lx = s => Math.log(s), X = i => 2 + (lx(SPANS[i]) - lx(5)) / (lx(3600) - lx(5)) * 96, Y = w => (1 - w / top) * 100;
+  const line = (a, c, w) => { const p = a.map((q, i) => q ? `${X(i).toFixed(2)},${Y(q.w).toFixed(2)}` : null).filter(Boolean); return p.length > 1 ? `<polyline points="${p.join(' ')}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` : ''; };
+  const has = old.some(Boolean), hit = SPANS.map((_, i) => late[i] && old[i] && late[i].w > old[i].w), g = hit.map((v, i) => v ? spanTxt(SPANS[i]) : null).filter(Boolean);
+  const say = !late.some(Boolean) ? 'No rides in the last six weeks.' : !has ? 'From your rides of the last six weeks. Older ones would show as a second line.' : g.length ? `Better than ever before over ${g.length > 2 ? g.slice(0, -1).join(', ') + ' and ' + g[g.length - 1] : g.join(' and ')}.` : 'No new best in the last six weeks.';
+  const tx = (i, a) => a[i] ? a[i].w + ' W' : '–';
+  const html = `<div class="glass sec an-pc"><h3><span>BEST POWER ${opt.tip('The highest average you held for each length of time. Workouts hold you at a set power, so your real best shows after tests, sprints and free rides.')}</span></h3>
+    <div class="an-leg"><span><i style="background:#ffcf8f"></i>Last six weeks</span>${has ? '<span><i style="background:#8f8880"></i>Before that</span>' : ''}</div>
+    <div class="an-plot"><div class="an-y"><span>${top}</span><span>0</span></div><div class="an-in"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><line x1="0" x2="100" y1="50" y2="50" stroke="rgba(255,255,255,.1)" vector-effect="non-scaling-stroke"/>${line(old, '#8f8880', 2)}${line(late, '#ffcf8f', 2)}</svg>
+      ${late.map((q, i) => q ? `<i class="an-pt" style="left:${X(i).toFixed(2)}%;top:${Y(q.w).toFixed(2)}%"></i>` : '').join('')}</div></div>
+    <div class="an-tw"><table><tr><th></th>${SPANS.map(s => `<th>${spanTxt(s)}</th>`).join('')}</tr><tr><th>Last six weeks</th>${SPANS.map((_, i) => `<td>${late[i] ? `<button data-pr="${opt.esc(late[i].x.id)}" title="${dm(late[i].x.id)}: see the ride"${hit[i] ? ' class="up"' : ''}>${late[i].w}</button>` : '–'}</td>`).join('')}</tr>
+      ${has ? `<tr><th>Before that</th>${SPANS.map((_, i) => `<td>${old[i] ? `<button data-pr="${opt.esc(old[i].x.id)}" title="${dm(old[i].x.id)}: see the ride">${old[i].w}</button>` : '–'}</td>`).join('')}</tr>` : ''}</table></div><p class="note" id="an-c">${say}</p></div>`;
+  return { html, wire(el, opt) {
+    for (const b of el.querySelectorAll('[data-pr]')) b.onclick = () => opt.open(b.dataset.pr);
+    const box = el.querySelector('.an-pc .an-in'), N = el.querySelector('#an-c');
+    box.onpointermove = e => { const q = box.getBoundingClientRect(), u = (e.clientX - q.left) / q.width * 100; let i = 0; SPANS.forEach((_, j) => { if (Math.abs(X(j) - u) < Math.abs(X(i) - u)) i = j; });
+      N.textContent = `${spanTxt(SPANS[i])}: ${tx(i, late)}${late[i] ? ' on ' + dm(late[i].x.id) : ''}${has ? ` · before ${tx(i, old)}${old[i] ? ' on ' + dm(old[i].x.id) : ''}` : ''}`; };
+    box.onpointerleave = () => { N.textContent = say; };
+  } };
+}
+
+// the History page's panels. opt: { ftp, tip(text), open(id) }
 export function drawTrends(el, list, opt) {
   const T = pulseTrend(list), wk = weeks(list, opt.ftp), any = wk.some(w => w.rides);
-  if (!any && !T.n) { el.innerHTML = ''; return; }
+  if (!any && !T.n && !bestOf(list).some(Boolean)) { el.innerHTML = ''; return; }
   // heart rate at the same power
   let left;
   if (!T.pts) left = `<p class="note">Shows once 4 rides have a heart rate and a steady warm-up (${T.n} so far).</p>`;
@@ -122,7 +158,7 @@ export function drawTrends(el, list, opt) {
     const vs = T.pts.map(q => q.v), lo = Math.floor((Math.min(...vs) - 3) / 5) * 5, hi = Math.ceil((Math.max(...vs) + 3) / 5) * 5, t0 = T.pts[0].at, t1 = Math.max(t0 + 864e5, T.pts[T.pts.length - 1].at);
     const X = t => 2 + (t - t0) / (t1 - t0) * 96, Y = v => (hi - v) / (hi - lo) * 100, ma = T.pts.map((q, i) => [q.at, mean(vs.slice(Math.max(0, i - 2), i + 1))]), d = T.diff == null ? null : Math.round(T.diff);
     const say = d == null ? 'Whether it goes down shows after about two months of rides.' : Math.abs(d) < 3 ? 'About the same as in the four weeks before.' : d < 0 ? `${-d} bpm lower than in the four weeks before: your base is getting better.` : `${d} bpm higher than in the four weeks before. Tiredness, heat or a cold do that too.`;
-    left = `<div class="an-big"><b>♥ ${Math.round(ma[ma.length - 1][1])}</b><span>at ${T.ref} W, your last ${Math.min(3, vs.length)} rides</span></div>
+    left = `<div class="an-big"><b>♥︎ ${Math.round(ma[ma.length - 1][1])}</b><span>at ${T.ref} W, your last ${Math.min(3, vs.length)} rides</span></div>
       <div class="an-plot"><div class="an-y"><span>${hi}</span><span>${lo}</span></div><div class="an-in"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="${ma.map(([t, v]) => X(t).toFixed(2) + ',' + Y(v).toFixed(2)).join(' ')}" fill="none" stroke="#ff8a80" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
         ${T.pts.map((q, i) => `<button class="an-dot" data-i="${i}" style="left:${X(q.at).toFixed(2)}%;top:${Y(q.v).toFixed(2)}%" aria-label="${dm(q.at)}: ${Math.round(q.v)} bpm"></button>`).join('')}</div></div>
       <div class="an-x"><span>${dm(t0)}</span><span>${dm(t1)}</span></div><p class="note" id="an-l">${say}</p>`;
@@ -136,8 +172,9 @@ export function drawTrends(el, list, opt) {
       <div class="an-leg">${LEVELS.map(([n, s, c]) => `<span title="${s}"><i style="background:${c}"></i>${n}</span>`).join('')}</div>
       <div class="an-wk">${wk.map((w, i) => { const t = w.z.reduce((a, v) => a + v, 0); return `<button data-w="${i}" aria-label="${wTxt(w)}"><em>${t >= 30 ? (t / 3600).toFixed(1) + ' h' : ''}</em><span class="st" style="height:${(t / max * 100).toFixed(1)}px">${[2, 1, 0].filter(j => w.z[j] >= 30).map(j => `<i style="flex:${w.z[j]} 1 0;background:${LEVELS[j][2]}"></i>`).join('')}</span><small>${dm(w.from)}</small></button>`; }).join('')}</div>
       <p class="note" id="an-w">${sum}</p></div></div>`;
+  const P = curve(list, opt); if (P) el.insertAdjacentHTML('beforeend', P.html), P.wire(el, opt);
   const L = el.querySelector('#an-l'), R = el.querySelector('#an-w'), l0 = L && L.textContent, r0 = R.textContent;
-  for (const b of el.querySelectorAll('.an-dot')) { const q = T.pts[+b.dataset.i], on = () => { L.textContent = `${dm(q.at)}: ♥ ${Math.round(q.v)} at ${T.ref} W${q.x.feel ? ' · felt ' + feelTxt(q.x.feel).toLowerCase() : ''}`; };
+  for (const b of el.querySelectorAll('.an-dot')) { const q = T.pts[+b.dataset.i], on = () => { L.textContent = `${dm(q.at)}: ♥︎ ${Math.round(q.v)} at ${T.ref} W${q.x.feel ? ' · felt ' + feelTxt(q.x.feel).toLowerCase() : ''}`; };
     b.onpointerenter = b.onfocus = on; b.onpointerleave = b.onblur = () => { L.textContent = l0; }; b.onclick = () => opt.open(q.x.id); }
   for (const b of el.querySelectorAll('[data-w]')) { const on = () => { R.textContent = wTxt(wk[+b.dataset.w]); }; b.onpointerenter = b.onfocus = b.onclick = on; b.onpointerleave = b.onblur = () => { R.textContent = r0; }; }
 }
@@ -152,6 +189,9 @@ export const CSS = `
   #home .an-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-bottom: 8px; } #home .an-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
   #home .an-wk { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; align-items: end; height: 136px; } #home .an-wk button { all: unset; cursor: pointer; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
   #home .an-wk em { font-style: normal; font-size: 11px; white-space: nowrap; } #home .an-wk small { font-size: 10px; opacity: .6; } #home .an-wk .st { width: 100%; max-width: 24px; display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; } #home .an-wk .st i { display: block; min-height: 1px; } #home .an-wk button:hover .st, #home .an-wk button:focus-visible .st { filter: brightness(1.2); }
+  #home .an-pt { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #ffcf8f; pointer-events: none; } #home .an-pc { margin-top: 16px; } #home .an-pc .an-plot { height: 150px; }
+  #home .an-tw { overflow-x: auto; margin: 10px 0 0; } #home .an-tw table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; } #home .an-tw th { font-weight: 400; opacity: .65; text-align: right; white-space: nowrap; padding: 4px 6px; } #home .an-tw th:first-child { text-align: left; }
+  #home .an-tw td { text-align: right; padding: 2px 0; } #home .an-tw td button { all: unset; cursor: pointer; padding: 6px; } #home .an-tw td button:hover { text-decoration: underline; } #home .an-tw td button:focus-visible { outline: 2px solid #fff; } #home .an-tw .up { color: #53d17a; font-weight: 600; }
   #home .an-p .fact b, #home .an-s .fact b { margin: 2px 0; } #home .an-s .fact b small { font-size: 14px; margin-left: 6px; }
   @media (max-width: 760px) { #home .an-two { grid-template-columns: minmax(0, 1fr); } }
 `;
