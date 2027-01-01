@@ -54,6 +54,10 @@ er ist der einzige Tester.
   Trikot-/Radfarbe, `?view=behind`), Lenkersicht ist Standard; auf Low und für Mitfahrer die leichte Fassung.
   Haltung: `LEAN` und `drops(0..1)`; in den Unterlenker geht er von selbst (`dropsRule`: ab FTP oder über 45 km/h), die Gruppe sieht es (`st.lo`).
   Lädt der Fahrer nicht, bleibt die Lenkersicht. Tests: `/mnt/project-files/grafik/tests` (`rv.py`, `sweep.py`, `live2.py`, `edge.py`).
+- Aussetzer (`index.html`, `trainerWatch`/`rejoin`/`ergSoft`; Pulsgurt `lookAgain` in `js/training.js`): Trainer und Pulsgurt werden gesucht, bis sie wieder da sind.
+  `st.trainerLost`/`st.noPower`: 0 W statt erfundener Watt, das Workout wartet, eine Zeile oben sagt es. Unter 50 rpm (im Kraftworkout 40) lässt ERG nach und kommt in 8 s zurück.
+  Tests: `/mnt/project-files/bt/tests` (`drop.py` trainer|mute|refuse|strap, `ease.py` cad ss|cad torque|free).
+- Freundes-Link (`friend_token`) und Anmeldung (`signed`) in `serve.py` haben getrennte Codes: nie den einen für das andere nehmen.
 - `js/training.js` — Workouts, Aufzeichnung (1 Wert je Sekunde), Strava-Upload. `js/rideview.js` — Fahrt ansehen.
 - `js/evenlegs.js` — Option „Even legs“ (Fahrt-Menü, Settings; Standard aus): kurzer Hinweis, wenn links/rechts länger außerhalb 48–52 liegt
   (`hintRule`), und der Links-Anteil je Fahrt für die Reihe der letzten Fahrten. Test: `/mnt/project-files/lr/tests/even.py` (ride|none|home).

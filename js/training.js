@@ -317,24 +317,39 @@ export async function init(ctx) {
   };
   const SENSOR_KEY = 'golden-hour-ride-sensor';
   const hrBtn = button('hrbtn', 'Heart rate / cadence', 'Connect a heart rate strap or a cadence sensor over Bluetooth');
+  const limit = (p, ms) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timed out')), ms); p.then(v => { clearTimeout(t); ok(v); }, e => { clearTimeout(t); no(e); }); });
+  const seen = new WeakSet(); let strap = null, looking = false;       // strap: the sensor in use, looked for again when it drops out
+  async function lookAgain(dev) {
+    if (looking) return; looking = true;
+    try {
+      for (let n = 0; !sens.on && strap === dev; n++) {
+        hrBtn.textContent = 'Looking for the sensor…'; sens.seek = true;
+        await new Promise(r => setTimeout(r, n < 1 ? 1000 : n < 10 ? 3000 : 8000));
+        if (sens.on || strap !== dev) break;
+        try { await useSensor(dev); } catch { if (!sens.on) try { dev.gatt.disconnect(); } catch {} }
+      }
+    } finally { looking = sens.seek = false; }
+  }
   async function useSensor(dev) {
-    const server = await dev.gatt.connect();
+    const server = await limit(dev.gatt.connect(), 10000);
     let any = false;
+    await limit((async () => {
     try {
       const ch = await (await server.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
       await ch.startNotifications(); any = true;
-      BTS.listen(ch, 'characteristicvaluechanged', e => { const d = e.target.value; sens.hr = d.getUint8(0) & 1 ? d.getUint16(1, true) : d.getUint8(1); sens.hrAt = performance.now(); });
+      BTS.listen(ch, 'characteristicvaluechanged', e => { const d = e.target.value, v = d.getUint8(0) & 1 ? d.getUint16(1, true) : d.getUint8(1); if (v > 0) { sens.hr = v; sens.hrAt = performance.now(); } });      // (0: no contact with the skin)
     } catch {}
     try {
       const ch = await (await server.getPrimaryService('cycling_speed_and_cadence')).getCharacteristic('csc_measurement');
       await ch.startNotifications(); any = true;
       BTS.listen(ch, 'characteristicvaluechanged', e => { const d = e.target.value, f = d.getUint8(0), o = f & 1 ? 7 : 1; if (f & 2) cadFrom(d.getUint16(o, true), d.getUint16(o + 2, true)); });
     } catch {}
+    })(), 12000);
     if (!any) throw new Error('no heart rate or cadence');
     try { localStorage.setItem(SENSOR_KEY, dev.id); } catch {}
     hrBtn.textContent = 'Sensor: ' + (dev.name || 'connected'); sens.on = true; try { sessionStorage.removeItem('golden-hour-ride-sensor-was'); } catch {}
-    BTS.keep('sensor', dev);
-    BTS.listen(dev, 'gattserverdisconnected', () => { hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; });
+    BTS.keep('sensor', dev); strap = dev;
+    if (!seen.has(dev)) { seen.add(dev); BTS.listen(dev, 'gattserverdisconnected', () => { if (strap !== dev) return; hrBtn.textContent = 'Reconnect sensor'; sens.hr = null; sens.on = false; lookAgain(dev); }); }
   }
   hrBtn.addEventListener('click', async () => {
     if (!BLE) { hrBtn.textContent = 'Needs Chrome or Edge'; return; }
@@ -380,7 +395,7 @@ export async function init(ctx) {
     S.t.push(Date.now()); S.d.push(+st.dist.toFixed(1)); S.s.push(+st.s.toFixed(1)); S.v.push(+st.v.toFixed(2)); S.p.push(Math.round(st.power));
     S.hr.push(now - sens.hrAt < 5000 ? sens.hr : null); S.cad.push(sens.cad); S.alt.push(+pose.p.y.toFixed(1));
     S.lat.push(lat == null ? null : +lat.toFixed(6)); S.lon.push(lon == null ? null : +lon.toFixed(6));
-    (S.tr || (S.tr = [])).push(st.trainer ? 1 : 0);
+    (S.tr || (S.tr = [])).push(st.trainer || st.trainerLost ? 1 : 0);      // (rolling out while the trainer is lost: 0 W, nothing made up)
     (S.wt || (S.wt = [])).length = S.t.length - 1; S.wt.push(wo.plan ? Math.round(wo.t) : null);
     const lr = sens.lr(); if (lr != null || S.lr) { if (!S.lr) S.lr = new Array(S.t.length - 1).fill(null); S.lr.push(lr); }   // (no holes: the cloud's thinning skips them)   // left share in %, only for a trainer that sends it
     dirty = true;
@@ -596,7 +611,7 @@ export async function init(ctx) {
       #wobias button { width: 42px; height: 40px; border-radius: 20px; font: inherit; font-size: 20px; line-height: 1; color: #fff; background: rgba(20,16,12,.6); border: 1px solid rgba(255,255,255,.45); cursor: pointer; touch-action: manipulation; }
       #wobias span { min-width: 64px; text-align: center; } #wobias b { display: block; font-size: 17px; font-weight: 500; } #wobias small { display: block; font-size: 9px; letter-spacing: .12em; opacity: .8; }
       @media (max-width: 640px) { body.in-workout #ctl > #wobias { flex: 1; justify-content: space-between; } }`; document.head.append(c); }
-  const stop = () => { wo.plan = null; st.erg = null; st.fixGrade = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
+  const stop = () => { wo.plan = null; st.erg = null; st.ergFree = st.lowCadence = false; st.fixGrade = null; st.inWorkout = false; box.hidden = true; woBtn.textContent = 'Workout: off'; };
   const start = w => { st.inWorkout = true; wo.bias = 1; wo.low = 0; wo.cut = 1; wo.over = 0; wo.cutAt = 0; wo.fk = -1; wo.marks = {}; wo.lastFree = null; biasLabel(); wo.plan = w; wo.steps = expand(w); wo.t = 0; wo.at0 = Date.now(); wo.name = w.name; wo.i0 = ride.samples.t.length; ride.workout = { id: w.id, ftp: FTP }; box.hidden = false; woBtn.textContent = 'Workout: ' + w.name; draw(); };
   choiceMenu(woBtn, () => [{ id: 'off', label: 'No workout', on: !wo.plan }, { sep: true }, ...WORKOUTS.map(w => ({ id: w.id, label: `${w.name} (${w.steps.reduce((a, s) => a + s[0], 0)} min)`, on: wo.plan === w }))],
     k => k === 'off' ? stop() : start(WORKOUTS.find(w => w.id === k)));
@@ -608,6 +623,7 @@ export async function init(ctx) {
   st.allRides = () => allRides();
   st.ftpNow = () => FTP;
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  st.cadNow = () => sens.cadAt > 0 && performance.now() - sens.cadAt < 10000 ? sens.cad : null;       // (for the trainer's ERG: index.html, ergSoft)
   const ERG_LEAD = 2;                                        // seconds
   // a step's target in watts: FTP, the − / + share and, in a workout with a heart rate ceiling, how much it held the blocks back
   const targetOf = ([, f]) => Math.round(FTP * f * (wo.bias || 1) * (wo.plan && wo.plan.hrCap && f >= 0.85 ? wo.cut || 1 : 1) / 5) * 5;
@@ -645,7 +661,7 @@ export async function init(ctx) {
     // what the ride bar shows: this step's target (or how hard you go in a free step) and a few words for the step
     wo.free = free; wo.shown = target;
     wo.fNow = free ? (dur >= 60 ? `AVG ${Math.round(fAvg)} W` : `PEAK ${Math.round(fPeak)} W`) : '';
-    wo.cues = [opt && opt.cue,
+    wo.cues = [st.ergEased && !free && st.ergOn && st.ergOn() && !st.noPower && !st.hold && 'The trainer eases off: spin up, the watts come back gently', opt && opt.cue,
       after && (wo.steps[after.k][0] < 60 ? `That one: peak ${Math.round(after.peak)} W` : `That one: average ${Math.round(after.avg)} W`),
       free && dur >= 60 && (cadFresh() ? `No shifting: spin faster for more power · at ${CAD_REF} rpm ${target} W` : 'No cadence from the trainer: a steady 2 % instead of the road'),
       cap && `Heart rate ceiling ${cap} bpm${wo.cut < 1 ? ` · blocks ${Math.round((1 - wo.cut) * 100)} % easier` : ''}`].filter(Boolean);
@@ -664,9 +680,10 @@ export async function init(ctx) {
     // so a 15-second rest is a rest (and the trainer lets go before a sprint, never brakes into one)
     const lead = next && !free && (dur <= 60 || next[0] <= 60) && left <= ERG_LEAD;
     const ergNow = lead ? (next[2] && next[2].free ? (longFree(next) ? freeW(next) : null) : targetOf(next)) : free ? (longFree(wo.steps[k]) ? freeW(wo.steps[k]) : null) : target;
-    st.erg = ergNow;
+    st.erg = ergNow; st.ergFree = ergNow != null && (lead ? longFree(next) : longFree(wo.steps[k]));
     st.fixGrade = ergNow == null && (lead ? longFree(next) : longFree(wo.steps[k])) ? 2 : null;
-    if (!st.trainer) st.target = target;                     // on the slider: ride the plan without touching it
+    st.lowCadence = wo.plan.id === 'torque';
+    if (!st.trainer && !st.trainerLost) st.target = target;                     // on the slider: ride the plan without touching it
     if (wo.t >= total) { if (wo.plan.test) testDone(); else stop(); return; }
     // the ramp test ends when the step can no longer be held for eight seconds
     if (wo.plan && wo.plan.test === 'ramp' && k > 0) { wo.low = st.power < target * 0.6 ? (wo.low || 0) + 0.5 : 0; if (wo.low >= 8) testDone(); }
@@ -719,7 +736,7 @@ export async function init(ctx) {
   setInterval(() => {
     const now = performance.now(), dt = (now - woLast) / 1000; woLast = now;
     if (!wo.plan || document.hidden) return;
-    if (!st.hold && (st.v > 0.3 || st.power > 5)) wo.t += Math.min(dt, 2);   // (not while waiting at the start)
+    if (!st.hold && !st.trainerLost && !st.noPower && (st.v > 0.3 || st.power > 5)) wo.t += Math.min(dt, 2);   // (not while waiting at the start, nor while the trainer is gone)
     hrCeiling(Math.min(dt, 2));
     draw();
   }, 500);
@@ -841,7 +858,7 @@ export async function init(ctx) {
     const target = !wo.plan || !wo.shown ? '' : wo.free ? `<div class="pv"><b style="color:#ff6b4a;font-size:15px">ALL OUT</b><small>${wo.fNow}</small></div>`
       : `<div class="pv"><small style="opacity:.75">TARGET</small><b style="color:${PZ.c[zoneOf(wo.shown / FTP, PZ)]};font-size:17px">${wo.shown}</b><small>W</small></div>`;
     const cueTxt = wo.plan && wo.cues ? wo.cues.join('<br>') : ''; if (rbCue.innerHTML !== cueTxt) rbCue.innerHTML = cueTxt; rbCue.hidden = !cueTxt;
-    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : '<button class="hrc" id="rb-hr">♥ Connect heart rate</button>') + lrPill;
+    pls.innerHTML = pill('#ffcf8f', Math.round(st.power), 'W', pz, zoneBar(st.power / FTP, PZ), cad, target) + (hz ? pill(hz.c, '♥ ' + hrNow, 'bpm', hz, zoneBar(hrNow / HRMAX, HZ)) : `<button class="hrc" id="rb-hr">♥ ${sens.seek ? 'Looking for the strap…' : sens.on ? 'No pulse from the strap' : 'Connect heart rate'}</button>`) + lrPill;
     const hb = $('rb-hr'); if (hb) hb.onclick = e => { e.stopPropagation(); hrBtn.click(); };
     if (fold) return;
     const plsW = () => { const e = $('rb-lr'); return pls.offsetWidth + (e ? e.offsetWidth + 6 : 0); };
